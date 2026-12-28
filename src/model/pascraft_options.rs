@@ -122,6 +122,7 @@ pub const ZOOM: std::ops::RangeInclusive<f32> = 0.75..=2.0;
 pub const FONT_SIZE: std::ops::RangeInclusive<f32> = 8.0..=36.0;
 pub const LINE_HEIGHT: std::ops::RangeInclusive<f32> = 1.0..=2.0;
 pub const MARGIN: std::ops::RangeInclusive<usize> = 20..=400;
+pub const MINIMAP_WIDTH: std::ops::RangeInclusive<f32> = 60.0..=300.0;
 pub const INDENT: std::ops::RangeInclusive<usize> = 1..=8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,6 +137,10 @@ pub struct EditorOptions {
     /// Linha vertical na margem direita.
     pub show_margin: bool,
     pub margin: usize,
+    /// Continua na linha de baixo o que passa da margem direita.
+    pub wrap: bool,
+    pub minimap: bool,
+    pub minimap_width: f32,
     /// Espaços de um Tab.
     pub indent: usize,
 }
@@ -150,6 +155,9 @@ impl Default for EditorOptions {
             current_line: true,
             show_margin: false,
             margin: 100,
+            wrap: false,
+            minimap: false,
+            minimap_width: 110.0,
             indent: 2,
         }
     }
@@ -190,6 +198,7 @@ impl Options {
         clamp(&mut self.editor.line_height, &LINE_HEIGHT);
         clamp(&mut self.editor.margin, &MARGIN);
         clamp(&mut self.editor.indent, &INDENT);
+        clamp(&mut self.editor.minimap_width, &MINIMAP_WIDTH);
     }
 
     /// O tema em uso, se a pessoa pode mudar as cores dele.

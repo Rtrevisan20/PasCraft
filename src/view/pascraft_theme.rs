@@ -110,12 +110,8 @@ pub fn apply_colors(ctx: &egui::Context, palette: Palette) {
         widget.weak_bg_fill = widget.bg_fill;
         widget.fg_stroke.color = text();
     }
-    let (theme, system) = match dark {
-        true => (egui::Theme::Dark, egui::SystemTheme::Dark),
-        false => (egui::Theme::Light, egui::SystemTheme::Light),
-    };
+    let theme = if dark { egui::Theme::Dark } else { egui::Theme::Light };
+    // O egui avisa o Windows, que muda a barra de título
     ctx.set_theme(theme);
     ctx.set_visuals_of(theme, visuals);
-    // A barra de título do Windows
-    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(system));
 }

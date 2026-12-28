@@ -9,7 +9,8 @@ use super::pascraft_theme as theme;
 use crate::controller::pascraft_options_manager::{export_theme, import_theme};
 use crate::model::pascraft_fonts::{FontFile, code_fonts, font_info};
 use crate::model::pascraft_options::{
-    EditorOptions, FONT_SIZE, INDENT, LINE_HEIGHT, MARGIN, Options, Rgb, THEMES, Theme, ZOOM,
+    EditorOptions, FONT_SIZE, INDENT, LINE_HEIGHT, MARGIN, MINIMAP_WIDTH, Options, Rgb, THEMES, Theme,
+    ZOOM,
 };
 
 const BUILT_IN_FONT: &str = "JetBrains Mono (padrão)";
@@ -235,9 +236,16 @@ impl PasCraftOptionsView {
             ui.end_row();
             ui.label("Margem direita");
             ui.horizontal(|ui| {
-                ui.checkbox(&mut editor.show_margin, "Mostrar na coluna");
-                let column = egui::DragValue::new(&mut editor.margin).range(MARGIN);
-                ui.add_enabled(editor.show_margin, column);
+                ui.add(egui::DragValue::new(&mut editor.margin).range(MARGIN));
+                ui.checkbox(&mut editor.show_margin, "Mostrar");
+                ui.checkbox(&mut editor.wrap, "Quebrar as linhas nela");
+            });
+            ui.end_row();
+            ui.label("Minimapa");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut editor.minimap, "Mostrar");
+                let width = Slider::new(&mut editor.minimap_width, MINIMAP_WIDTH).step_by(10.0);
+                ui.add_enabled(editor.minimap, width.text("largura"));
             });
             ui.end_row();
         });

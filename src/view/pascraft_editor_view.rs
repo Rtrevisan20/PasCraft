@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use super::pascraft_completion_view::PasCraftCompletionView;
-use super::pascraft_theme as theme;
+use super::{pascraft_minimap_view as minimap, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_workspace::Document;
 use crate::model::pascraft_analysis::Completion;
@@ -17,6 +17,7 @@ use crate::model::pascraft_highlight::{State, tokens};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_options::EditorOptions;
 use crate::model::pascraft_text::{Pos, TextBuffer};
+use crate::model::pascraft_wrap::{Rows, Segment, segment_of, segments};
 
 const GUTTER_PADDING: f32 = 10.0;
 /// Espaço dos pontos de parada, à esquerda dos números.
@@ -57,6 +58,11 @@ pub struct PasCraftEditorView {
     /// Pedidos feitos neste quadro.
     requests: EditorRequests,
     font: FontId,
+    char_width: f32,
+    /// Onde cada linha aparece, com a quebra na margem.
+    pub rows: Rows,
+    /// Rolagem pedida pelo minimapa.
+    jump: Option<f32>,
     /// Giro da roda que ainda não completou um passo.
     wheel: f32,
 }
@@ -91,7 +97,58 @@ fn byte_at(galley: &Galley, line: &str, x: f32) -> usize {
     line.char_indices().nth(index).map_or(line.len(), |(byte, _)| byte)
 }
 
+/// O estado das cores no começo de uma linha.
+pub fn state_at(document: &mut Document, index: usize) -> State {
+    let Document { buffer, states, language, .. } = document;
+    let mut dirty = std::mem::replace(&mut buffer.dirty_from, usize::MAX);
+    states.at(buffer.lines(), index, &mut dirty, *language)
+}
+
+/// O que está em um ponto da tela.
+struct Hit {
+    pos: Pos,
+    /// Sobre o texto, e não depois do fim dele.
+    near: bool,
+}
+
 impl PasCraftEditorView {
+    fn update_rows(&mut self, document: &Document) {
+        let limit = self.rows.limit();
+        self.rows.update((document.id, document.buffer.revision), document.buffer.lines(), limit);
+    }
+
+    /// Quanto uma parte da linha anda para o lado, em relação à linha inteira.
+    fn shift(&self, galley: &Galley, line: &str, part: &Segment) -> f32 {
+        part.indent as f32 * self.char_width - x_of(galley, line, part.from)
+    }
+
+    /// Distância do começo do texto e linha da tela em que uma posição aparece.
+    fn place(&self, ui: &Ui, document: &Document, pos: Pos) -> (f32, usize) {
+        let line = &document.buffer.lines()[pos.line];
+        let galley = layout(ui, &self.font, line, State::Code, document);
+        let parts = segments(line, self.rows.limit());
+        let part = segment_of(&parts, pos.byte);
+        let x = self.shift(&galley, line, &parts[part]) + x_of(&galley, line, pos.byte);
+        (x, self.rows.first(pos.line) + part)
+    }
+
+    /// O contrário de `place`.
+    fn hit(&self, ui: &Ui, document: &Document, x: f32, row: usize) -> Hit {
+        let (index, part) = self.rows.line_at(row);
+        let line = &document.buffer.lines()[index];
+        let galley = layout(ui, &self.font, line, State::Code, document);
+        let parts = segments(line, self.rows.limit());
+        let last = part + 1 >= parts.len();
+        let part = parts[part.min(parts.len() - 1)];
+        let x = x - self.shift(&galley, line, &part);
+        let mut byte = byte_at(&galley, line, x).max(part.from);
+        if !last && byte >= part.to {
+            // O fim desta parte já é o começo da próxima
+            byte = line[..part.to].char_indices().next_back().map_or(part.from, |(at, _)| at);
+        }
+        Hit { pos: Pos::new(index, byte), near: x <= x_of(&galley, line, part.to) + self.font.size }
+    }
+
     pub fn scroll_to_cursor(&mut self) {
         self.scroll = true;
     }
@@ -114,6 +171,13 @@ impl PasCraftEditorView {
             let height = f.row_height(&self.font) * options.line_height;
             (f.glyph_width(&self.font, '0'), height.round())
         });
+        self.char_width = char_width;
+        let limit = options.wrap.then_some(options.margin);
+        self.rows.update(
+            (document.id, document.buffer.revision),
+            document.buffer.lines(),
+            limit,
+        );
         let digits = document.buffer.lines().len().to_string().len().max(3);
         let digits = if options.line_numbers { digits } else { 0 };
         let gutter = GUTTER_MARKS + digits as f32 * char_width + GUTTER_PADDING * 2.0;
@@ -125,12 +189,24 @@ impl PasCraftEditorView {
         }
         // Estimativa barata; uma linha com muitos tabs só ganha rolagem a mais
         let widest = document.buffer.lines().iter().map(String::len).max().unwrap_or(0);
+        let widest = limit.map_or(widest, |l| widest.min(l));
+        let full = ui.available_rect_before_wrap();
+        let mut code = full;
+        if options.minimap {
+            code.max.x -= options.minimap_width.min(full.width() * 0.4);
+        }
 
         let id = ui.make_persistent_id(("editor", document.id));
-        egui::ScrollArea::both().id_salt(document.id).auto_shrink(false).show_viewport(
-            ui,
+        let mut scroll_area = egui::ScrollArea::both().id_salt(document.id).auto_shrink(false);
+        if let Some(offset) = self.jump.take() {
+            scroll_area = scroll_area.vertical_scroll_offset(offset);
+        }
+        let mut code_ui = ui.new_child(egui::UiBuilder::new().max_rect(code));
+        code_ui.set_clip_rect(code.intersect(ui.clip_rect()));
+        let output = scroll_area.show_viewport(
+            &mut code_ui,
             |ui, viewport| {
-                let lines = document.buffer.lines().len();
+                let lines = self.rows.total();
                 let size = vec2(
                     gutter + (widest + 4) as f32 * char_width,
                     lines as f32 * row + (viewport.height() - row).max(0.0),
@@ -150,8 +226,8 @@ impl PasCraftEditorView {
                 if response.clicked()
                     && let Some(pos) = response.interact_pointer_pos().filter(|p| in_gutter(*p))
                 {
-                    let line = ((pos.y - text.y) / row).max(0.0) as usize;
-                    self.requests.breakpoint = Some(line.min(lines - 1));
+                    let row = ((pos.y - text.y) / row).max(0.0) as usize;
+                    self.requests.breakpoint = Some(self.rows.line_at(row).0);
                 }
                 let mut moved = std::mem::take(reveal);
                 if moved {
@@ -175,18 +251,14 @@ impl PasCraftEditorView {
                     moved |= self.keyboard(ui, document, page, options.indent);
                 }
 
+                self.update_rows(document);
                 self.paint(ui, document, text, row, gutter, response.has_focus(), marks, options);
                 if !response.hover_pos().is_some_and(in_gutter) {
                     self.hover(ui, &response, document, text, row, marks);
                 }
 
-                let cursor = document.buffer.cursor();
-                let line = &document.buffer.lines()[cursor.line];
-                let galley = layout(ui, &self.font, line, State::Code, document);
-                let caret = Rect::from_min_size(
-                    text + vec2(x_of(&galley, line, cursor.byte), cursor.line as f32 * row),
-                    vec2(2.0, row),
-                );
+                let (x, at) = self.place(ui, document, document.buffer.cursor());
+                let caret = Rect::from_min_size(text + vec2(x, at as f32 * row), vec2(2.0, row));
                 if self.completion.as_mut().is_some_and(|list| !list.update(document)) {
                     self.completion = None;
                 }
@@ -215,6 +287,19 @@ impl PasCraftEditorView {
                 }
             },
         );
+        ui.advance_cursor_after_rect(full);
+        if options.minimap {
+            self.update_rows(document);
+            let area = Rect::from_min_max(pos2(code.right(), full.top()), full.max);
+            let height = output.inner_rect.height();
+            let max = output.content_size.y - height;
+            let scroll = minimap::Scroll { offset: output.state.clamped_offset().y, max, height, row };
+            self.jump = minimap::show(ui, area, document, &self.rows, marks, &scroll);
+            if self.jump.is_some() {
+                ui.memory_mut(|m| m.request_focus(id));
+                ui.ctx().request_repaint();
+            }
+        }
         std::mem::take(&mut self.requests)
     }
 
@@ -229,11 +314,13 @@ impl PasCraftEditorView {
         marks: &EditorMarks,
     ) {
         let Some(pointer) = response.hover_pos() else { return };
-        let line = ((pointer.y - text.y) / row).max(0.0) as usize;
-        let Some(content) = document.buffer.lines().get(line) else { return };
-        let galley = layout(ui, &self.font, content, State::Code, document);
-        let byte = byte_at(&galley, content, pointer.x - text.x);
-        let near = pointer.x - text.x <= galley.size().x + row;
+        let at = ((pointer.y - text.y) / row).max(0.0) as usize;
+        if at >= self.rows.total() {
+            return;
+        }
+        let Hit { pos: Pos { line, byte }, near } =
+            self.hit(ui, document, pointer.x - text.x, at);
+        let content = &document.buffer.lines()[line];
         if let Some(values) = marks.values
             && near
             && let Some(name) = expression_at(content, byte)
@@ -271,9 +358,9 @@ impl PasCraftEditorView {
             (i.pointer.primary_pressed(), i.pointer.primary_down(), i.modifiers.shift)
         });
         let lines = document.buffer.lines();
-        let line = (((pointer.y - text.y) / row).max(0.0) as usize).min(lines.len() - 1);
-        let galley = layout(ui, &self.font, &lines[line], State::Code, document);
-        let pos = Pos::new(line, byte_at(&galley, &lines[line], pointer.x - text.x));
+        let at = ((pointer.y - text.y) / row).max(0.0) as usize;
+        let pos = self.hit(ui, document, pointer.x - text.x, at).pos;
+        let line = pos.line;
         if response.triple_clicked() {
             let next = Pos::new(line + 1, 0);
             let end = if line + 1 < lines.len() { next } else { document.buffer.end() };
@@ -370,20 +457,18 @@ impl PasCraftEditorView {
     }
 
     fn vertical(&mut self, ui: &Ui, document: &mut Document, step: usize, up: bool, extend: bool) {
-        let cursor = document.buffer.cursor();
-        let lines = document.buffer.lines();
-        let current = layout(ui, &self.font, &lines[cursor.line], State::Code, document);
-        let x = *self.wanted_x.get_or_insert(x_of(&current, &lines[cursor.line], cursor.byte));
-        let last = lines.len() - 1;
-        let pos = if up && cursor.line == 0 {
+        // Uma tecla anterior deste mesmo quadro pode ter mudado o texto
+        self.update_rows(document);
+        let (x, row) = self.place(ui, document, document.buffer.cursor());
+        let x = *self.wanted_x.get_or_insert(x);
+        let last = self.rows.total() - 1;
+        let pos = if up && row == 0 {
             Pos::default()
-        } else if !up && cursor.line == last {
+        } else if !up && row == last {
             document.buffer.end()
         } else {
-            let line =
-                if up { cursor.line.saturating_sub(step) } else { (cursor.line + step).min(last) };
-            let galley = layout(ui, &self.font, &lines[line], State::Code, document);
-            Pos::new(line, byte_at(&galley, &lines[line], x))
+            let row = if up { row.saturating_sub(step) } else { (row + step).min(last) };
+            self.hit(ui, document, x, row).pos
         };
         document.buffer.move_to(pos, extend);
     }
@@ -402,8 +487,9 @@ impl PasCraftEditorView {
     ) {
         let clip = ui.clip_rect();
         let count = document.buffer.lines().len();
-        let first = (((clip.top() - text.y) / row).max(0.0) as usize).min(count - 1);
-        let last = (((clip.bottom() - text.y) / row).max(0.0) as usize).min(count - 1);
+        let visible = |y: f32| ((y - text.y) / row).max(0.0) as usize;
+        let first = self.rows.line_at(visible(clip.top())).0;
+        let last = self.rows.line_at(visible(clip.bottom())).0.min(count - 1);
         let text_clip = Rect::from_min_max(pos2(clip.left() + gutter, clip.top()), clip.max);
         let painter = ui.painter().with_clip_rect(clip);
         let code = ui.painter().with_clip_rect(text_clip);
@@ -419,52 +505,68 @@ impl PasCraftEditorView {
         }
         let mut shapes = Vec::new();
         for index in first..=last {
-            let top = text.y + index as f32 * row;
-            let band = Rect::from_min_size(pos2(clip.left(), top), vec2(clip.width(), row));
+            let state = state_at(document, index);
+            let line = &document.buffer.lines()[index];
+            let parts = segments(line, self.rows.limit());
+            let top = text.y + self.rows.first(index) as f32 * row;
+            let height = row * parts.len() as f32;
+            let band = Rect::from_min_size(pos2(clip.left(), top), vec2(clip.width(), height));
             if marks.execution == Some(index) {
                 shapes.push(egui::Shape::rect_filled(band, 0.0, theme::execution()));
             } else if index == cursor.line && selection.is_none() && options.current_line {
                 shapes.push(egui::Shape::rect_filled(band, 0.0, theme::current_line()));
             }
 
-            let Document { buffer, states, language, .. } = document;
-            let mut dirty = std::mem::replace(&mut buffer.dirty_from, usize::MAX);
-            let state = states.at(buffer.lines(), index, &mut dirty, *language);
-            let line = &document.buffer.lines()[index];
             let galley = layout(ui, &self.font, line, state, document);
-            if let Some((from, to)) = selection
-                && (from.line..=to.line).contains(&index)
-            {
-                let start = if from.line == index { x_of(&galley, line, from.byte) } else { 0.0 };
-                let end = if to.line == index {
-                    x_of(&galley, line, to.byte)
-                } else {
-                    galley.size().x + row * 0.4 // mostra que a quebra também está selecionada
-                };
-                let rect = Rect::from_min_max(
-                    pos2(text.x + start, top),
-                    pos2(text.x + end, top + row),
-                );
-                code.rect_filled(rect, 0.0, theme::selection());
-            }
             let offset = (row - galley.size().y) / 2.0;
-            if index == cursor.line && focused {
-                let x = text.x + x_of(&galley, line, cursor.byte);
-                let caret = Rect::from_min_size(pos2(x, top), vec2(2.0, row));
-                code.rect_filled(caret, 0.0, theme::caret());
-            }
+            let cursor_part = segment_of(&parts, cursor.byte);
             let mut severity = None;
             for problem in document.problems.iter().filter(|p| p.line == index + 1) {
-                let (from, to) = problem_range(problem, line);
-                let color = theme::severity_color(problem.severity);
-                let start = text.x + x_of(&galley, line, from);
-                let end = (text.x + x_of(&galley, line, to)).max(start + row * 0.4);
-                squiggle(&code, start, end, top + row - 2.0, color);
                 if severity != Some(Severity::Error) {
                     severity = Some(problem.severity);
                 }
             }
-            code.galley(pos2(text.x, top + offset), galley, theme::caret());
+            for (number, part) in parts.iter().enumerate() {
+                let top = top + number as f32 * row;
+                let left = text.x + self.shift(&galley, line, part);
+                let x = |byte: usize| left + x_of(&galley, line, byte.clamp(part.from, part.to));
+                let last_part = number + 1 == parts.len();
+                if let Some((from, to)) = selection
+                    && (from.line..=to.line).contains(&index)
+                {
+                    let start = if from.line == index { from.byte } else { 0 };
+                    let end = if to.line == index { to.byte } else { line.len() };
+                    // Mostra que a quebra de linha do arquivo também está selecionada
+                    let more = if to.line > index && last_part { row * 0.4 } else { 0.0 };
+                    let rect =
+                        Rect::from_min_max(pos2(x(start), top), pos2(x(end) + more, top + row));
+                    code.rect_filled(rect, 0.0, theme::selection());
+                }
+                if index == cursor.line && focused && number == cursor_part {
+                    let caret = Rect::from_min_size(pos2(x(cursor.byte), top), vec2(2.0, row));
+                    code.rect_filled(caret, 0.0, theme::caret());
+                }
+                for problem in document.problems.iter().filter(|p| p.line == index + 1) {
+                    let (from, to) = problem_range(problem, line);
+                    // Só na parte em que a palavra começa
+                    if segment_of(&parts, from) == number {
+                        let color = theme::severity_color(problem.severity);
+                        let end = x(to).max(x(from) + row * 0.4);
+                        squiggle(&code, x(from), end, top + row - 2.0, color);
+                    }
+                }
+                // Cada parte é a linha inteira, recortada
+                let shown = if parts.len() == 1 {
+                    code.clone()
+                } else {
+                    let cut = Rect::from_min_max(
+                        pos2(x(part.from), top),
+                        pos2(x(part.to), top + row),
+                    );
+                    code.with_clip_rect(cut.intersect(text_clip))
+                };
+                shown.galley(pos2(left, top + offset), galley.clone(), theme::caret());
+            }
 
             if let Some((_, valid)) = marks.breakpoints.iter().find(|(line, _)| *line == index) {
                 let center = pos2(clip.left() + GUTTER_MARKS, top + row / 2.0);

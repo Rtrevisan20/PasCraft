@@ -13,3 +13,4 @@ pub mod pascraft_plugin_api;
 pub mod pascraft_project;
 pub mod pascraft_text;
 pub mod pascraft_unit_sync;
+pub mod pascraft_wrap;

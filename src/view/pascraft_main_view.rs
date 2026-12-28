@@ -64,6 +64,8 @@ pub struct PasCraftMainView {
     pub options: PasCraftOptionsView,
     /// As opções que a janela já usa.
     applied: Option<Options>,
+    /// Quadros até refazer a moldura da janela, depois de trocar o tema.
+    refresh_frame: u8,
     tool: Option<String>,
     palette_filter: String,
     window_title: String,
@@ -111,6 +113,7 @@ impl PasCraftMainView {
             packages: PasCraftPackagesView::default(),
             options: PasCraftOptionsView::default(),
             applied: None,
+            refresh_frame: 0,
             tool: None,
             palette_filter: String::new(),
             window_title: String::new(),
@@ -130,6 +133,7 @@ impl PasCraftMainView {
             let new = &manager.options;
             if old.map(|o| o.palette()) != Some(new.palette()) {
                 theme::apply_colors(ctx, new.palette());
+                self.refresh_frame = 3;
             }
             if old.map(|o| &o.editor.font) != Some(&new.editor.font)
                 && let Err(error) = theme::apply_font(ctx, new.editor.font.as_deref())
@@ -138,6 +142,15 @@ impl PasCraftMainView {
             }
             ctx.set_zoom_factor(new.zoom);
             self.applied = Some(new.clone());
+            ctx.request_repaint();
+        }
+        // O Windows nem sempre redesenha a barra de título com o tema novo. Mudar a moldura obriga
+        if self.refresh_frame > 0 {
+            self.refresh_frame -= 1;
+            if self.refresh_frame == 0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(true));
+            }
             ctx.request_repaint();
         }
         // Só no fim de um arraste, para não gravar a cada quadro

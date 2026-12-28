@@ -57,6 +57,8 @@ desmarque a opção.
 O botão de controles deslizantes, depois de Pacotes, abre as Opções. Há três temas: Escuro, Claro e
 Azul clássico. Copie um deles para mudar cada cor, e exporte o seu para compartilhar em um arquivo.
 Na página Editor ficam a fonte, o tamanho, a altura da linha, os espaços do Tab e a margem direita.
+A quebra na margem direita é só visual: o arquivo não muda. O minimapa mostra o arquivo em miniatura,
+com os erros e os pontos de parada; clique para ir a um trecho ou arraste para rolar.
 As escolhas são guardadas em `%LOCALAPPDATA%\PasCraft\options.json`.
 
 ## Componentes e plugins
