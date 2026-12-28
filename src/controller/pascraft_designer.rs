@@ -49,6 +49,8 @@ pub struct Form {
     pub lfm: String,
     pub modified: bool,
     components: Vec<Component>,
+    /// Métodos que os eventos chamam. Vazio até o formulário ser aberto no designer.
+    pub events: Vec<String>,
     /// O .lfm como está no disco, na forma em que o designer o grava.
     saved: Option<String>,
     undo: Vec<String>,
@@ -159,6 +161,23 @@ impl PasCraftDesigner {
             form.modified = false;
             form.saved = Some(form.lfm.clone());
         }
+    }
+
+    /// Desliga os eventos que chamam estes métodos. Falso se nenhum chamava.
+    /// Edita o texto, porque o formulário pode nem estar aberto no processo.
+    pub fn unlink(&mut self, id: u64, methods: &[String]) -> bool {
+        let Some(form) = self.forms.get_mut(&id) else { return false };
+        let Some(lfm) = remove_links(&form.lfm, methods) else { return false };
+        form.modified = form.saved.as_ref() != Some(&lfm);
+        form.lfm = lfm;
+        form.events.retain(|e| !methods.iter().any(|m| m.eq_ignore_ascii_case(e)));
+        form.gesture = 0;
+        if self.current == Some(id) && self.loaded == Some(id) {
+            let command =
+                json!({"cmd": "load", "lfm": form.lfm, "selected": self.design.selected});
+            self.send(command, Request::Load);
+        }
+        true
     }
 
     fn clear(&mut self) {
@@ -341,6 +360,7 @@ impl PasCraftDesigner {
             }
             form.lfm = lfm;
             form.components = reply.components.clone();
+            form.events = reply.events;
         }
         if let Some(method) = reply.method {
             let class = reply.form_class.clone();
@@ -360,5 +380,36 @@ impl PasCraftDesigner {
             self.image = reply.image;
             self.image_version += 1;
         }
+    }
+}
+
+/// Tira do .lfm as linhas `OnClick = Metodo` destes métodos. None se não há nenhuma.
+fn remove_links(lfm: &str, methods: &[String]) -> Option<String> {
+    let linked = |line: &str| {
+        line.split_once(" = ").is_some_and(|(prop, value)| {
+            let prop = prop.trim();
+            prop.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                && methods.iter().any(|m| m.eq_ignore_ascii_case(value.trim()))
+        })
+    };
+    let result: String = lfm.split_inclusive('\n').filter(|line| !linked(line)).collect();
+    (result.len() < lfm.len()).then_some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removes_only_the_links() {
+        let lfm = "object Form1: TForm1\r\n  Caption = 'OnClick = AClick'\r\n  OnClick = AClick\r\n\
+                   \x20 object B: TButton\r\n    OnClick = aclick\r\n    OnEnter = AClick2\r\n  end\r\nend\r\n";
+        let result = remove_links(lfm, &["AClick".to_owned()]).unwrap();
+        assert_eq!(
+            result,
+            "object Form1: TForm1\r\n  Caption = 'OnClick = AClick'\r\n\
+             \x20 object B: TButton\r\n    OnEnter = AClick2\r\n  end\r\nend\r\n"
+        );
+        assert!(remove_links(&result, &["AClick".to_owned()]).is_none());
     }
 }

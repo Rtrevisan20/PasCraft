@@ -287,6 +287,113 @@ pub fn add_method(
     Some((with_units, line))
 }
 
+/// Um método publicado sem nada dentro, e os trechos dele no código.
+#[derive(Debug, PartialEq)]
+pub struct EmptyMethod {
+    pub name: String,
+    pub declaration: Range<usize>,
+    pub body: Range<usize>,
+}
+
+/// O ponto e vírgula que fecha um cabeçalho, fora dos parênteses.
+fn header_end(tokens: &[Token], start: usize) -> Option<usize> {
+    let mut depth = 0;
+    tokens[start..].iter().position(|t| {
+        match t.text {
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            _ => {}
+        }
+        depth == 0 && t.text == ";"
+    })
+    .map(|at| start + at)
+}
+
+/// Métodos publicados do formulário sem código nem comentário, como os que o Lazarus e o
+/// Delphi apagam ao salvar. Os citados em outro lugar, ou com diretivas como `override`,
+/// ficam.
+pub fn empty_methods(source: &str, form_class: &str) -> Vec<EmptyMethod> {
+    let tokens = code_tokens(source);
+    let Some(class) = find_class(&tokens, form_class) else { return Vec::new() };
+    let place = declaration_place(source, &tokens, &class);
+    let is_method = |t: &Token| t.is("procedure") || t.is("function");
+    let blank = |from: usize, to: usize| source[from..to].trim().is_empty();
+    let mut result = Vec::new();
+    for at in 1..tokens.len().saturating_sub(1) {
+        let (token, name) = (&tokens[at], &tokens[at + 1]);
+        let published = token.range.start >= class.header_end && name.range.end <= place;
+        if !published || !is_method(token) || tokens[at - 1].is("class") {
+            continue;
+        }
+        let Some(end) = header_end(&tokens, at) else { continue };
+        let follows = [
+            "procedure", "function", "constructor", "destructor", "property", "class", "private",
+            "protected", "public", "published", "strict", "end",
+        ];
+        if !tokens.get(end + 1).is_some_and(|t| follows.iter().any(|word| t.is(word))) {
+            continue;
+        }
+        // Só a declaração e o corpo
+        if tokens.iter().filter(|t| t.is(name.text)).count() != 2 {
+            continue;
+        }
+        let body = tokens.windows(4).position(|w| {
+            is_method(&w[0]) && w[1].is(form_class) && w[2].text == "." && w[3].is(name.text)
+        });
+        let Some(body) = body.filter(|b| !tokens[b.saturating_sub(1)].is("class")) else {
+            continue;
+        };
+        let Some(header) = header_end(&tokens, body) else { continue };
+        let [Some(begin), Some(finish), Some(last)] = [1, 2, 3].map(|i| tokens.get(header + i))
+        else {
+            continue;
+        };
+        let empty = begin.is("begin")
+            && finish.is("end")
+            && last.text == ";"
+            && blank(tokens[header].range.end, begin.range.start)
+            && blank(begin.range.end, finish.range.start);
+        if !empty {
+            continue;
+        }
+        let declaration = whole_line(source, &(token.range.start..tokens[end].range.end));
+        let mut lines = whole_line(source, &(tokens[body].range.start..last.range.end));
+        // Uma das linhas em branco em volta sai junto
+        if source[lines.end..].starts_with('\n') {
+            lines.end += 1;
+        }
+        result.push(EmptyMethod { name: name.text.to_owned(), declaration, body: lines });
+    }
+    result
+}
+
+/// Dos métodos que os eventos chamam, os que não existem mais no código.
+/// Na dúvida devolve menos: a classe pode herdar o método ou recebê-lo de um arquivo incluído.
+pub fn missing_methods(source: &str, form_class: &str, linked: &[String]) -> Vec<String> {
+    let tokens = code_tokens(source);
+    let parent = tokens.windows(5).find(|w| {
+        w[0].is(form_class) && w[1].text == "=" && w[2].is("class") && w[3].text == "("
+    });
+    let known = ["TForm", "TFrame", "TDataModule"];
+    if !parent.is_some_and(|w| known.iter().any(|class| w[4].is(class))) {
+        return Vec::new();
+    }
+    let lower = source.to_ascii_lowercase();
+    if ["{$i ", "{$include", "(*$i ", "(*$include"].iter().any(|text| lower.contains(text)) {
+        return Vec::new();
+    }
+    let exists = |name: &str| {
+        tokens.windows(2).any(|w| (w[0].is("procedure") || w[0].is("function")) && w[1].is(name))
+    };
+    let mut result: Vec<String> = Vec::new();
+    for name in linked {
+        if !exists(name) && !result.iter().any(|r| r.eq_ignore_ascii_case(name)) {
+            result.push(name.clone());
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,6 +455,46 @@ mod tests {
             add_method(&text, "TForm1", "Button1Click", "Sender: TObject", "").unwrap();
         assert_eq!(text.matches("Button1Click(").count(), 2);
         assert_eq!(text.split('\n').nth(line), Some("  "));
+    }
+
+    #[test]
+    fn finds_only_methods_that_can_go() {
+        let names = |source: &str| -> Vec<String> {
+            empty_methods(source, "TForm1").into_iter().map(|m| m.name).collect()
+        };
+        let (empty, _) = add_method(UNIT, "TForm1", "Novo", "Sender: TObject", "").unwrap();
+        assert_eq!(names(&empty), ["Novo"]);
+        // Tirar o método devolve o código de antes
+        let method = &empty_methods(&empty, "TForm1")[0];
+        let clean = apply(
+            &empty,
+            vec![(method.declaration.clone(), String::new()), (method.body.clone(), String::new())],
+        );
+        assert_eq!(clean.replace("\n\n", "\n"), UNIT.replace("\n\n", "\n"));
+
+        for code in ["X;", "// nada", "{$IFDEF A}{$ENDIF}"] {
+            assert!(names(&empty.replace("begin\n  \n", &format!("begin\n  {code}\n"))).is_empty());
+        }
+        let kept = [
+            empty.replace("Novo(Sender: TObject);\n  private", "Novo(Sender: TObject); virtual;\n  private"),
+            empty.replace("\nbegin\n  \n", "\nvar\n  I: Integer;\nbegin\n  \n"),
+            empty.replace("\nend.", "\ninitialization\n  Form1.Novo(nil);\nend."),
+        ];
+        for source in kept {
+            assert_ne!(source, empty);
+            assert!(names(&source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn finds_missing_methods_only_when_sure() {
+        let linked = ["button1click".to_owned(), "Sumiu".to_owned(), "sumiu".to_owned()];
+        assert_eq!(missing_methods(UNIT, "TForm1", &linked), ["Sumiu"]);
+        let child = UNIT.replace("class(TForm)", "class(TBase)");
+        assert_ne!(child, UNIT);
+        assert!(missing_methods(&child, "TForm1", &linked).is_empty());
+        let include = UNIT.replace("implementation", "implementation\n{$I corpo.inc}");
+        assert!(missing_methods(&include, "TForm1", &linked).is_empty());
     }
 
     #[test]

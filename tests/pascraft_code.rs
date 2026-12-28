@@ -21,7 +21,10 @@ fn run(window: &mut Window) -> String {
     assert!(errors(window).is_empty(), "{:?}", errors(window));
     let start = Instant::now();
     while window.view.workspace.is_running() {
-        assert!(start.elapsed() < Duration::from_secs(20), "o programa não terminou");
+        if start.elapsed() > Duration::from_secs(20) {
+            window.run(Command::Stop); // não deixa o programa aberto
+            panic!("o programa não terminou");
+        }
         std::thread::sleep(Duration::from_millis(10));
         window.frame(vec![]);
     }
@@ -194,5 +197,62 @@ fn opens_a_big_file_quickly() {
     let frame = start.elapsed() / 50;
     println!("quadro com tecla: {frame:?}");
     assert!(frame < Duration::from_millis(100), "{frame:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Evento criado e nunca escrito: some ao salvar, como no Lazarus e no Delphi.
+#[test]
+fn empty_events_are_removed() {
+    let dir = temp_dir("empty");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 48.0);
+    let button = window.at(60.0, 60.0);
+    window.double_click(button);
+    assert!(window.code().contains("Button1Click"));
+    window.run(Command::Save { overwrite: false });
+    assert!(!window.code().contains("Button1Click"), "{}", window.code());
+    assert!(!window.lfm().contains("Button1Click"));
+    assert!(!window.view.workspace.any_modified());
+
+    // Com um comentário dentro, fica
+    window.key(Key::F12);
+    window.double_click(button);
+    window.type_text("// depois");
+    window.run(Command::Save { overwrite: false });
+    assert!(window.code().contains("Button1Click"));
+    assert!(window.lfm().contains("OnClick = Button1Click"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Método apagado do código à mão: o programa ainda precisa abrir.
+#[test]
+fn links_to_missing_methods_are_removed() {
+    let dir = temp_dir("missing");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 48.0);
+    let before = window.code();
+    window.run(Command::Design(Action::LinkEvent {
+        name: String::new(),
+        prop: String::new(),
+        method: String::new(),
+    }));
+    window.type_text("Halt(5);");
+    window.key(Key::F12);
+    let button = window.at(60.0, 60.0);
+    window.double_click(button);
+    window.type_text("Halt(9);");
+    assert!(before.len() < window.code().len());
+    // Apaga só o Button1Click; o FormCreate continua
+    while window.code().contains("Button1Click") {
+        window.key_with(Key::Z, Modifiers::COMMAND);
+    }
+    assert!(window.lfm().contains("OnClick = Button1Click"));
+    assert!(window.code().contains("Halt(5);"));
+
+    assert_eq!(run(&mut window), "O programa terminou com o código 5.");
+    assert!(!window.lfm().contains("Button1Click"));
+    assert!(window.lfm().contains("OnCreate = FormCreate"));
+    let warned = window.view.workspace.messages.iter().any(|m| m.text.contains("Button1Click"));
+    assert!(warned, "{:?}", window.view.workspace.messages);
     std::fs::remove_dir_all(dir).unwrap();
 }

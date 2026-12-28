@@ -111,7 +111,10 @@ begin
   end;
   // A IDE guarda sempre a última versão: se este processo cair, nada se perde
   if ACommand.Get('cmd', '') <> 'select' then
+  begin
     AReply.Add('lfm', FModel.Save);
+    AReply.Add('events', FModel.EventMethods);
+  end;
 end;
 
 procedure TPasCraftHost.Send(AReply: TJSONObject; const AImage: TBytes);

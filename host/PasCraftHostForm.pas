@@ -51,6 +51,7 @@ type
     function Add(const AClass, AParent: String; ALeft, ATop: Integer): String;
     procedure Delete(const AName: String);
     procedure Move(const AName: String; ALeft, ATop, AWidth, AHeight: Integer);
+    function EventMethods: TJSONArray;
     function LinkEvent(const AName, AProp, AMethod: String): TJSONObject;
     procedure SetProp(const AName, AProp, AValue: String);
     function ComponentsToJSON: TJSONArray;
@@ -423,6 +424,16 @@ begin
   end;
   if Data^.MethodKind = mkFunction then
     AResult := NextString;
+end;
+
+{ Os métodos que os eventos deste formulário chamam }
+function TPasCraftFormModel.EventMethods: TJSONArray;
+var
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to FEvents.Count - 1 do
+    Result.Add(FEvents.ValueFromIndex[I]);
 end;
 
 { Liga um método ao evento. Sem nome, mantém o que já está ligado ou cria o nome usual }

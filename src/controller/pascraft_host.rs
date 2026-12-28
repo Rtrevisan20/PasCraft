@@ -44,6 +44,8 @@ pub struct Reply {
     pub selected: String,
     pub props: Vec<Property>,
     pub method: Option<Method>,
+    /// Os métodos que os eventos do formulário chamam.
+    pub events: Vec<String>,
     pub image_bytes: usize,
     /// Pixels BGRA, que vêm logo depois da linha em JSON.
     #[serde(skip)]

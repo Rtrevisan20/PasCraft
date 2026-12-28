@@ -13,7 +13,7 @@ use crate::model::pascraft_highlight::{Language, LineStates};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_project::{Project, create_project};
 use crate::model::pascraft_text::{Pos, TextBuffer};
-use crate::model::pascraft_unit_sync::{add_method, sync_fields};
+use crate::model::pascraft_unit_sync::{add_method, empty_methods, missing_methods, sync_fields};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -349,8 +349,56 @@ impl PasCraftWorkspace {
         Ok(())
     }
 
+    /// Apaga os eventos criados e nunca escritos. Só em arquivos mudados aqui: compilar um
+    /// projeto não pode alterar o que ninguém editou.
+    fn remove_empty_events(&mut self, index: usize) {
+        let document = &self.documents[index];
+        if !self.is_modified(document) {
+            return;
+        }
+        let Some(class) = self.designer.form(document.id).and_then(|f| form_class(&f.lfm)) else {
+            return;
+        };
+        let id = document.id;
+        let mut text = document.buffer.text();
+        let methods = empty_methods(&text, &class);
+        // De trás para a frente, para as posições continuarem valendo
+        let mut ranges: Vec<_> =
+            methods.iter().flat_map(|m| [m.declaration.clone(), m.body.clone()]).collect();
+        ranges.sort_by_key(|r| std::cmp::Reverse(r.start));
+        for range in ranges {
+            let mut next = text.clone();
+            next.replace_range(range, "");
+            replace_changed_part(&mut self.documents[index].buffer, &text, &next);
+            text = next;
+        }
+        let names: Vec<String> = methods.into_iter().map(|m| m.name).collect();
+        self.designer.unlink(id, &names);
+    }
+
+    /// Desliga eventos de métodos que não existem mais: o programa nem abriria. Só depois de
+    /// compilar, quando se sabe que o código está inteiro. Devolve os métodos desligados.
+    fn remove_broken_links(&mut self, project: &Project) -> Vec<String> {
+        let mut removed = Vec::new();
+        for document in &self.documents {
+            if !project.units.iter().any(|unit| same_file(unit, &document.path)) {
+                continue;
+            }
+            let Some(form) = self.designer.form(document.id) else { continue };
+            let Some(class) = form_class(&form.lfm) else { continue };
+            let missing = missing_methods(&document.buffer.text(), &class, &form.events);
+            if self.designer.unlink(document.id, &missing) {
+                removed.extend(missing);
+            }
+        }
+        removed
+    }
+
     /// Devolve falso se algo não foi salvo.
     fn save(&mut self, range: std::ops::Range<usize>, overwrite: bool, retry: Command) -> bool {
+        for index in range.clone() {
+            self.remove_empty_events(index);
+        }
         for index in range {
             match self.save_document(index, overwrite) {
                 Ok(()) => {}
@@ -414,6 +462,21 @@ impl PasCraftWorkspace {
         let Some((_, started)) = self.build.take() else { return };
         let seconds = started.elapsed().as_secs_f32();
         let project = self.building.take();
+        if success && let Some(project) = &project {
+            let removed = self.remove_broken_links(project);
+            if !removed.is_empty() {
+                // O formulário vai dentro do executável: compila outra vez
+                let run = std::mem::take(&mut self.run_after_build);
+                self.compile(run);
+                for name in removed {
+                    let text = format!(
+                        "O método {name} não existe mais no código. O evento que o chamava foi desligado."
+                    );
+                    self.messages.push(Message::new(Severity::Warning, text));
+                }
+                return;
+            }
+        }
         let text = if success {
             format!("Compilado em {seconds:.1} s.")
         } else {
@@ -502,6 +565,12 @@ impl PasCraftWorkspace {
             self.messages.push(Message::new(Severity::Info, text));
         }
     }
+}
+
+/// `object Form1: TForm1`
+fn form_class(lfm: &str) -> Option<String> {
+    let line = lfm.lines().next()?;
+    Some(line.split_once(':')?.1.trim().to_owned())
 }
 
 /// Troca só o trecho diferente, para o cursor e o desfazer continuarem úteis.

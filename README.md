@@ -31,6 +31,8 @@ Clicar em um erro leva até a linha. No designer:
 - Dois cliques criam o evento mais usado do componente e abrem o código dele. Os outros
   ficam na aba Eventos do Inspetor.
 - Ctrl+Z desfaz, Ctrl+Y refaz.
+- Ao salvar ou compilar, eventos que ficaram sem código são apagados. Um comentário dentro
+  do método basta para mantê-lo.
 - As propriedades ficam à direita. Enter confirma, Esc desiste.
 
 ## Como funciona
