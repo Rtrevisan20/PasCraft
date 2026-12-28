@@ -19,8 +19,8 @@
 1. **Protótipo do designer (maior risco). Feita.** O Rust compila e abre o `host`, que mostra um formulário com um `TButton` real dentro da janela da IDE. Pronto quando der para mover o botão, mudar o `Caption`, salvar o `.lfm` e o Lazarus abrir o resultado.
 2. **IDE mínima. Feita.** Abrir projeto, editar com cores, compilar, executar e clicar no erro para ir até a linha.
    - Junto com ela: logo, ícone do programa e ícones da interface, antes de publicar no GitHub.
-3. **Designer utilizável.** Paleta, Inspetor de Objetos, eventos que criam o método no `.pas`, desfazer.
-4. **Analisador de Pascal em Rust.** Autocompletar, ir para a declaração e erros enquanto digita.
+3. **Designer utilizável. Feita.** Paleta, Inspetor de Objetos, eventos que criam o método no `.pas`, desfazer.
+4. **Analisador de Pascal em Rust. Feita.** Autocompletar, ir para a declaração e erros enquanto digita.
 5. **Componentes e plugins.** Instalar um pacote recompila só o `host`. Plugins rodam em processo separado, por uma API que nossos painéis já usam desde a etapa 2.
 6. **Depurador.** Por último, por ser grande e independente do resto.
 

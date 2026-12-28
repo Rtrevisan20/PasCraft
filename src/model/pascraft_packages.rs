@@ -10,6 +10,8 @@ pub const TARGET: &str = "x86_64-win64";
 #[derive(Debug, Default)]
 pub struct PackageUse {
     pub unit_paths: Vec<PathBuf>,
+    /// Pastas com o código dos pacotes.
+    pub sources: Vec<PathBuf>,
     pub options: Vec<String>,
     pub warnings: Vec<String>,
     pub uses_lcl: bool,
@@ -120,6 +122,20 @@ impl PackageFinder {
             result.warnings.push(format!(
                 "O pacote {name} ainda não foi compilado. Compile-o uma vez no Lazarus."
             ));
+        }
+        let mut sources = vec![folder.to_owned()];
+        for tag in ["OtherUnitFiles", "IncludeFiles"] {
+            sources.extend(split_paths(&value(tag).unwrap_or_default(), folder, &self.lazarus, ""));
+        }
+        for item in items(&xml, &["Package", "Files"]) {
+            if let Some(file) = attribute(item, "Filename") {
+                sources.push(folder.join(file).parent().unwrap_or(folder).to_owned());
+            }
+        }
+        for source in sources {
+            if !result.sources.contains(&source) {
+                result.sources.push(source);
+            }
         }
         for option in usage("CustomOptions").split_whitespace() {
             if !option.contains("$(") {

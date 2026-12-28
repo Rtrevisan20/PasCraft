@@ -10,6 +10,7 @@ use super::pascraft_editor_view::PasCraftEditorView;
 use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
+use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_designer::{Action, HostStatus};
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use crate::model::pascraft_messages::Severity;
@@ -31,6 +32,11 @@ const RUN: KeyboardShortcut = key(Modifiers::NONE, Key::F9);
 const COMPILE: KeyboardShortcut = key(Modifiers::COMMAND, Key::F9);
 const STOP: KeyboardShortcut = key(Modifiers::COMMAND, Key::F2);
 const TOGGLE_FORM: KeyboardShortcut = key(Modifiers::NONE, Key::F12);
+const COMPLETE: KeyboardShortcut = key(Modifiers::COMMAND, Key::Space);
+const DECLARATION: KeyboardShortcut = key(Modifiers::ALT, Key::ArrowUp);
+const COUNTERPART_UP: KeyboardShortcut = key(CTRL_SHIFT, Key::ArrowUp);
+const COUNTERPART_DOWN: KeyboardShortcut = key(CTRL_SHIFT, Key::ArrowDown);
+const BACK: KeyboardShortcut = key(Modifiers::ALT, Key::ArrowLeft);
 
 pub struct PasCraftMainView {
     pub workspace: PasCraftWorkspace,
@@ -331,10 +337,34 @@ impl PasCraftMainView {
             }
             if let Some(document) = self.workspace.document().filter(|d| !d.show_form) {
                 let cursor = document.buffer.cursor();
+                let here = document.problems.iter().find(|p| p.line == cursor.line + 1);
+                if let Some(problem) = here
+                    && self.workspace.status.is_empty()
+                {
+                    ui.colored_label(theme::severity_color(problem.severity), &problem.text);
+                }
                 let line = &document.buffer.lines()[cursor.line];
                 let column = line[..cursor.byte].chars().count() + 1;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(format!("Linha {}, coluna {column}", cursor.line + 1));
+                    ui.add_space(12.0);
+                    if document.buffer.read_only {
+                        ui.label(RichText::new("Somente leitura").color(theme::WEAK_TEXT));
+                    }
+                    let count = |severity| {
+                        document.problems.iter().filter(|p| p.severity == severity).count()
+                    };
+                    for (severity, one, many) in [
+                        (Severity::Warning, "aviso", "avisos"),
+                        (Severity::Error, "erro", "erros"),
+                    ] {
+                        let count = count(severity);
+                        if count > 0 {
+                            let word = if count == 1 { one } else { many };
+                            let color = theme::severity_color(severity);
+                            ui.colored_label(color, format!("{count} {word}"));
+                        }
+                    }
                 });
             }
         });
@@ -408,7 +438,7 @@ impl PasCraftMainView {
             self.welcome(ui, commands);
             return;
         };
-        let PasCraftWorkspace { documents, designer, messages, reveal_cursor, .. } =
+        let PasCraftWorkspace { documents, designer, completion, reveal_cursor, .. } =
             &mut self.workspace;
         let document = &mut documents[active];
         if document.show_form {
@@ -416,12 +446,21 @@ impl PasCraftMainView {
             self.designer.show(ui, designer, &mut self.tool, &mut actions);
             commands.extend(actions.into_iter().map(Command::Design));
         } else {
-            let errors: Vec<usize> = messages
-                .iter()
-                .filter(|m| m.severity == Severity::Error && m.file.as_ref() == Some(&document.path))
-                .map(|m| m.line)
-                .collect();
-            self.editor.show(ui, document, &errors, reveal_cursor);
+            for (shortcut, command) in [
+                (COMPLETE, Command::Ask(Question::Complete)),
+                (COUNTERPART_UP, Command::Ask(Question::Counterpart)),
+                (COUNTERPART_DOWN, Command::Ask(Question::Counterpart)),
+                (DECLARATION, Command::Ask(Question::Declaration)),
+                (BACK, Command::Back),
+            ] {
+                if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                    commands.push(command);
+                }
+            }
+            let completion = completion.take().filter(|(id, _)| *id == document.id);
+            let answer = completion.map(|(_, completion)| completion);
+            let question = self.editor.show(ui, document, answer, reveal_cursor);
+            commands.extend(question.map(Command::Ask));
         }
     }
 
@@ -500,6 +539,8 @@ impl PasCraftMainView {
         self.update_title(ui.ctx());
         if acted {
             ui.ctx().request_repaint();
+        } else if self.workspace.is_checking() {
+            ui.ctx().request_repaint_after(Duration::from_millis(150));
         } else if self.workspace.is_waiting() || self.workspace.is_running() {
             // As respostas já acordam a janela; isto nota um processo travado ou encerrado
             ui.ctx().request_repaint_after(Duration::from_millis(500));

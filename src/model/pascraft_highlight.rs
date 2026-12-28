@@ -43,7 +43,7 @@ impl Language {
     }
 }
 
-const KEYWORDS: &[&str] = &[
+pub const KEYWORDS: &[&str] = &[
     "absolute", "abstract", "and", "array", "as", "asm", "begin", "case", "class", "const",
     "constructor", "default", "destructor", "dispinterface", "div", "do", "downto", "else", "end",
     "except", "exports", "external", "file", "finalization", "finally", "for", "function",

@@ -1,3 +1,4 @@
+pub mod pascraft_completion_view;
 pub mod pascraft_designer_view;
 pub mod pascraft_editor_view;
 pub mod pascraft_icons;

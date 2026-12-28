@@ -3,13 +3,18 @@
 use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use super::pascraft_assistant::{Answer, PasCraftAssistant, Question, Request};
 use super::pascraft_build::{Build, BuildEvent, Program};
+use super::pascraft_check::{OpenFile, PasCraftCheck};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
 use super::pascraft_host_build::lazarus_dir;
+use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_files;
 use crate::model::pascraft_highlight::{Language, LineStates};
+use crate::model::pascraft_library::Overlay;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_project::{Project, create_project};
 use crate::model::pascraft_text::{Pos, TextBuffer};
@@ -28,8 +33,15 @@ pub enum Command {
     Stop,
     ShowForm(bool),
     GoTo { file: PathBuf, line: usize, column: usize },
+    /// Pergunta sobre o código no cursor.
+    Ask(Question),
+    /// Volta para onde o cursor estava antes de ir a uma declaração.
+    Back,
     Design(Action),
 }
+
+/// Pausa na digitação antes de verificar o código.
+const CHECK_DELAY: Duration = Duration::from_millis(700);
 
 pub struct Document {
     pub id: u64,
@@ -43,11 +55,30 @@ pub struct Document {
     /// O que havia no disco na última leitura ou gravação.
     disk: u64,
     form_disk: u64,
+    /// Erros e avisos do código como está na tela.
+    pub problems: Vec<Message>,
+    /// Linhas que havia quando `problems` foi atualizado.
+    problem_lines: usize,
+    /// Última versão verificada, ou em verificação.
+    checked: u64,
+    /// Última versão vista, e quando apareceu.
+    seen: (u64, Instant),
 }
 
 impl Document {
     pub fn name(&self) -> String {
         self.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// Linhas criadas ou apagadas movem os erros de baixo, até a próxima verificação.
+    fn shift_problems(&mut self) {
+        let lines = self.buffer.lines().len();
+        let added = lines as isize - self.problem_lines as isize;
+        self.problem_lines = lines;
+        let first = self.buffer.cursor().line + 1 - added.max(0).unsigned_abs().min(self.buffer.cursor().line);
+        for problem in self.problems.iter_mut().filter(|p| p.line > first) {
+            problem.line = problem.line.saturating_add_signed(added);
+        }
     }
 }
 
@@ -59,6 +90,11 @@ enum SaveError {
 
 pub struct PasCraftWorkspace {
     pub designer: PasCraftDesigner,
+    assistant: PasCraftAssistant,
+    check: PasCraftCheck,
+    /// Resposta para o editor mostrar, com o documento.
+    pub completion: Option<(u64, Completion)>,
+    history: Vec<(PathBuf, Pos)>,
     pub documents: Vec<Document>,
     pub active: Option<usize>,
     pub project: Option<Project>,
@@ -99,6 +135,10 @@ impl PasCraftWorkspace {
     pub fn new(wake: Wake) -> Self {
         Self {
             designer: PasCraftDesigner::new(wake.clone()),
+            assistant: PasCraftAssistant::new(lazarus_dir(), wake.clone()),
+            check: PasCraftCheck::new(lazarus_dir(), wake.clone()),
+            completion: None,
+            history: Vec::new(),
             documents: Vec::new(),
             active: None,
             project: None,
@@ -138,7 +178,15 @@ impl PasCraftWorkspace {
 
     /// Ainda há algo que esta estrutura espera para terminar.
     pub fn is_waiting(&self) -> bool {
-        self.designer.busy() || !self.queue.is_empty() || self.is_building()
+        self.designer.busy()
+            || !self.queue.is_empty()
+            || self.is_building()
+            || self.assistant.busy()
+    }
+
+    /// O código mudou e ainda não foi verificado.
+    pub fn is_checking(&self) -> bool {
+        self.check.busy() || self.document().is_some_and(|d| d.checked != d.buffer.revision)
     }
 
     pub fn run(&mut self, command: Command) {
@@ -201,18 +249,121 @@ impl PasCraftWorkspace {
                 }
             }
             Command::GoTo { file, line, column } => {
-                self.open_file(&file);
-                let Some(document) = self.active.and_then(|i| self.documents.get_mut(i)) else {
-                    return;
-                };
-                if same_file(&document.path, &file) {
-                    document.show_form = false;
-                    let pos = Pos::new(line.saturating_sub(1), column.saturating_sub(1));
-                    document.buffer.move_to(pos, false);
-                    self.reveal_cursor = true;
+                self.go_to(&file, Pos::new(line.saturating_sub(1), column.saturating_sub(1)));
+            }
+            Command::Ask(question) => self.ask(question),
+            Command::Back => {
+                if let Some((file, pos)) = self.history.pop() {
+                    self.go_to(&file, pos);
                 }
             }
             Command::Design(action) => self.designer.run(action),
+        }
+    }
+
+    fn go_to(&mut self, file: &Path, pos: Pos) {
+        self.open_file(file);
+        let Some(document) = self.active.and_then(|i| self.documents.get_mut(i)) else { return };
+        if same_file(&document.path, file) {
+            document.show_form = false;
+            document.buffer.move_to(pos, false);
+            self.reveal_cursor = true;
+        }
+    }
+
+    // ---- ajuda ao escrever ----
+
+    fn ask(&mut self, question: Question) {
+        let Some(document) = self.document().filter(|d| d.language == Language::Pascal) else {
+            return;
+        };
+        let overlays = self.documents.iter().filter(|d| d.buffer.modified()).map(|d| Overlay {
+            path: d.path.clone(),
+            revision: d.buffer.revision,
+            text: Arc::from(d.buffer.text()),
+        });
+        let request = Request {
+            document: document.id,
+            path: document.path.clone(),
+            text: document.buffer.text(),
+            cursor: document.buffer.cursor(),
+            question,
+            project: self.project.clone(),
+            overlays: overlays.collect(),
+        };
+        self.assistant.ask(request);
+    }
+
+    fn poll_assistant(&mut self) {
+        while let Some(answer) = self.assistant.poll() {
+            match answer {
+                Answer::Nothing => {}
+                Answer::Completion { document, completion } => {
+                    if completion.items.is_empty() {
+                        self.status = "Nada para completar aqui.".into();
+                    }
+                    self.completion = Some((document, completion));
+                }
+                Answer::Target(Ok(target)) => {
+                    if let Some(document) = self.document() {
+                        self.history.push((document.path.clone(), document.buffer.cursor()));
+                    }
+                    self.go_to(&target.file, target.pos);
+                }
+                Answer::Target(Err(reason)) => self.status = reason,
+            }
+        }
+    }
+
+    /// O projeto com que um arquivo é compilado. None: não dá para saber.
+    fn project_of(&self, path: &Path) -> Option<Project> {
+        let Some(project) = &self.project else { return Some(Project::for_program(path)) };
+        let folder = path.parent()?;
+        let known = project.units.iter().any(|unit| same_file(unit, path))
+            || same_file(folder, project.folder())
+            || project.unit_paths.iter().any(|p| same_file(p, folder));
+        known.then(|| project.clone())
+    }
+
+    fn poll_check(&mut self) {
+        if let Some(result) = self.check.poll()
+            && let Some(document) = self.documents.iter_mut().find(|d| d.id == result.document)
+            && document.buffer.revision == result.revision
+        {
+            document.problems = result.messages;
+            document.problem_lines = document.buffer.lines().len();
+        }
+        let Some(index) = self.active else { return };
+        let document = &mut self.documents[index];
+        let revision = document.buffer.revision;
+        if document.seen.0 != revision {
+            document.seen = (revision, Instant::now());
+            document.shift_problems();
+        }
+        let pascal = document.language == Language::Pascal
+            && !has_extension(&document.path, &["inc"])
+            && !document.buffer.read_only;
+        if !pascal {
+            document.checked = revision;
+        }
+        let idle = document.seen.1.elapsed() >= CHECK_DELAY;
+        if document.checked == revision || !idle || self.build.is_some() || self.designer.busy() {
+            return;
+        }
+        document.checked = revision;
+        let document = &self.documents[index];
+        let Some(project) = self.project_of(&document.path) else { return };
+        let open = |d: &Document| OpenFile {
+            path: d.path.clone(),
+            text: d.buffer.file_text(),
+            lfm: self.designer.form(d.id).map(|f| f.lfm.clone()),
+        };
+        let others = self.documents.iter().filter(|d| {
+            d.id != document.id && d.buffer.modified() && d.language == Language::Pascal
+        });
+        let (id, main, others) = (document.id, open(document), others.map(open).collect());
+        if let Err(error) = self.check.start(id, revision, &project, main, others) {
+            self.status = format!("Não foi possível verificar o código: {error}");
         }
     }
 
@@ -242,6 +393,8 @@ impl PasCraftWorkspace {
             self.designer.close(document.id);
         }
         self.active = None;
+        self.history.clear();
+        self.check.cancel();
         self.messages.clear();
         let form = project.units.iter().find(|u| u.with_extension("lfm").is_file());
         let first = form.unwrap_or(&project.main).clone();
@@ -257,7 +410,12 @@ impl PasCraftWorkspace {
             return;
         }
         let form_path = path.with_extension("lfm");
-        let form = (has_extension(path, &["pas", "pp"]) && form_path.is_file()).then_some(form_path);
+        // C:\lazarus é só para consultar
+        let read_only = path.canonicalize().ok().is_some_and(|path| {
+            lazarus_dir().canonicalize().is_ok_and(|lazarus| path.starts_with(lazarus))
+        });
+        let has_form = !read_only && has_extension(path, &["pas", "pp"]) && form_path.is_file();
+        let form = has_form.then_some(form_path);
         let read = |path: &Path| {
             pascraft_files::read_text(path).map_err(|e| format!("{}: {e}", path.display()))
         };
@@ -274,10 +432,16 @@ impl PasCraftWorkspace {
         if let Some(lfm) = lfm {
             self.designer.open(id, lfm);
         }
+        let mut buffer = TextBuffer::new(&text);
+        buffer.read_only = read_only;
         self.documents.push(Document {
             id,
             path: path.to_owned(),
-            buffer: TextBuffer::new(&text),
+            problems: Vec::new(),
+            problem_lines: buffer.lines().len(),
+            checked: buffer.revision,
+            seen: (buffer.revision, Instant::now()),
+            buffer,
             language: Language::of(path),
             states: LineStates::default(),
             disk: hash_file(path),
@@ -286,6 +450,7 @@ impl PasCraftWorkspace {
             show_form: false,
         });
         self.activate(self.documents.len() - 1);
+        self.ask(Question::WarmUp);
     }
 
     fn activate(&mut self, index: usize) {
@@ -446,6 +611,7 @@ impl PasCraftWorkspace {
         if !self.save(0..self.documents.len(), false, retry) {
             return;
         }
+        self.check.cancel();
         self.messages = vec![Message::new(
             Severity::Info,
             format!("Compilando {}...", project.name()),
@@ -462,6 +628,17 @@ impl PasCraftWorkspace {
         let Some((_, started)) = self.build.take() else { return };
         let seconds = started.elapsed().as_secs_f32();
         let project = self.building.take();
+        for document in &mut self.documents {
+            let own = self.messages.iter().filter(|m| {
+                matches!(m.severity, Severity::Error | Severity::Warning)
+                    && m.file.as_ref() == Some(&document.path)
+            });
+            document.problems = own.cloned().collect();
+            document.problem_lines = document.buffer.lines().len();
+            if !document.buffer.modified() {
+                document.checked = document.buffer.revision;
+            }
+        }
         if success && let Some(project) = &project {
             let removed = self.remove_broken_links(project);
             if !removed.is_empty() {
@@ -541,6 +718,9 @@ impl PasCraftWorkspace {
                 self.reveal_cursor = true;
             }
         }
+
+        self.poll_assistant();
+        self.poll_check();
 
         let ready = !self.designer.busy()
             || self.designer.stuck()

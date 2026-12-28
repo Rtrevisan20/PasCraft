@@ -7,9 +7,13 @@ use eframe::egui::{
     pos2, text::CCursor, text::LayoutJob, text::TextFormat, vec2,
 };
 
+use super::pascraft_completion_view::PasCraftCompletionView;
 use super::pascraft_theme as theme;
+use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_workspace::Document;
+use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_highlight::{State, tokens};
+use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_text::{Pos, TextBuffer};
 
 const FONT_SIZE: f32 = 14.0;
@@ -23,6 +27,9 @@ pub struct PasCraftEditorView {
     scroll: bool,
     /// Canto do texto e tamanho de uma letra, no último quadro.
     pub origin: Option<(Pos2, Vec2)>,
+    pub completion: Option<PasCraftCompletionView>,
+    /// Pergunta feita neste quadro.
+    question: Option<Question>,
 }
 
 fn layout(ui: &Ui, line: &str, state: State, document: &Document) -> Arc<Galley> {
@@ -55,14 +62,17 @@ impl PasCraftEditorView {
         self.scroll = true;
     }
 
-    /// `errors`: linhas com erro, a partir de 1.
+    /// `completion`: a resposta de um pedido anterior. Devolve a pergunta que a pessoa fez agora.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         document: &mut Document,
-        errors: &[usize],
+        completion: Option<Completion>,
         reveal: &mut bool,
-    ) {
+    ) -> Option<Question> {
+        if let Some(completion) = completion {
+            self.completion = PasCraftCompletionView::new(document, completion);
+        }
         let font = FontId::monospace(FONT_SIZE);
         let (char_width, row) = ui.fonts_mut(|f| {
             (f.glyph_width(&font, '0'), (f.row_height(&font) * 1.15).round())
@@ -104,7 +114,7 @@ impl PasCraftEditorView {
                                 tab: true,
                                 horizontal_arrows: true,
                                 vertical_arrows: true,
-                                escape: false,
+                                escape: self.completion.is_some(),
                             },
                         );
                     });
@@ -112,7 +122,8 @@ impl PasCraftEditorView {
                     moved |= self.keyboard(ui, document, page);
                 }
 
-                self.paint(ui, document, errors, text, row, gutter, response.has_focus());
+                self.paint(ui, document, text, row, gutter, response.has_focus());
+                self.hover(ui, &response, document, text, row);
 
                 let cursor = document.buffer.cursor();
                 let line = &document.buffer.lines()[cursor.line];
@@ -121,6 +132,16 @@ impl PasCraftEditorView {
                     text + vec2(x_of(&galley, line, cursor.byte), cursor.line as f32 * row),
                     vec2(2.0, row),
                 );
+                if self.completion.as_mut().is_some_and(|list| !list.update(document)) {
+                    self.completion = None;
+                }
+                if let Some(list) = &mut self.completion
+                    && list.show(ui, caret, char_width, document)
+                {
+                    self.completion = None;
+                    response.request_focus();
+                    ui.ctx().request_repaint();
+                }
                 if moved {
                     // A calha cobre o começo da área visível
                     let margin = vec2(gutter + char_width * 2.0, row * 2.0);
@@ -139,6 +160,25 @@ impl PasCraftEditorView {
                 }
             },
         );
+        self.question.take()
+    }
+
+    /// O texto do erro, com o mouse parado sobre ele.
+    fn hover(&self, ui: &Ui, response: &egui::Response, document: &Document, text: Pos2, row: f32) {
+        let Some(pointer) = response.hover_pos() else { return };
+        let line = ((pointer.y - text.y) / row).max(0.0) as usize;
+        let Some(content) = document.buffer.lines().get(line) else { return };
+        let galley = layout(ui, content, State::Code, document);
+        let byte = byte_at(&galley, content, pointer.x - text.x);
+        let near = pointer.x - text.x <= galley.size().x + row;
+        let here = document.problems.iter().filter(|p| {
+            let (from, to) = problem_range(p, content);
+            p.line == line + 1 && near && (from..=to).contains(&byte)
+        });
+        let here: Vec<&str> = here.map(|p| p.text.as_str()).collect();
+        if !here.is_empty() {
+            response.clone().on_hover_text_at_pointer(here.join("\n"));
+        }
     }
 
     fn mouse(
@@ -166,6 +206,9 @@ impl PasCraftEditorView {
         } else if pressed && response.is_pointer_button_down_on() {
             response.request_focus();
             document.buffer.move_to(pos, shift);
+            if ui.input(|i| i.modifiers.command) {
+                self.question = Some(Question::Declaration);
+            }
         } else if down && response.dragged() {
             if document.buffer.cursor() == pos {
                 return false;
@@ -182,6 +225,16 @@ impl PasCraftEditorView {
     fn keyboard(&mut self, ui: &Ui, document: &mut Document, page: usize) -> bool {
         let mut moved = false;
         for event in ui.input(|i| i.events.clone()) {
+            if let Some(list) = &mut self.completion {
+                let (used, open) = list.key(&event, document);
+                if !open {
+                    self.completion = None;
+                }
+                if used {
+                    moved = true;
+                    continue;
+                }
+            }
             let buffer = &mut document.buffer;
             let mut keep_x = false;
             let handled = match event {
@@ -189,6 +242,16 @@ impl PasCraftEditorView {
                     // O egui também manda Enter e Tab como teclas
                     let text: String = text.chars().filter(|c| !c.is_control()).collect();
                     buffer.type_text(&text);
+                    // 1..2 e o fim do programa não pedem nomes
+                    let before = &buffer.lines()[buffer.cursor().line][..buffer.cursor().byte];
+                    let before = before.strip_suffix('.').unwrap_or_default();
+                    let word = |c: char| c.is_alphanumeric() || c == '_';
+                    let name = &before[before.trim_end_matches(word).len()..];
+                    let number = name.starts_with(|c: char| c.is_ascii_digit());
+                    let ends = before.ends_with([')', ']', '^', '\'']) || !name.is_empty();
+                    if text == "." && ends && !number {
+                        self.question = Some(Question::Complete);
+                    }
                     !text.is_empty()
                 }
                 Event::Paste(text) => {
@@ -248,12 +311,10 @@ impl PasCraftEditorView {
         document.buffer.move_to(pos, extend);
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn paint(
         &self,
         ui: &Ui,
         document: &mut Document,
-        errors: &[usize],
         text: Pos2,
         row: f32,
         gutter: f32,
@@ -272,9 +333,7 @@ impl PasCraftEditorView {
         for index in first..=last {
             let top = text.y + index as f32 * row;
             let band = Rect::from_min_size(pos2(clip.left(), top), vec2(clip.width(), row));
-            if errors.contains(&(index + 1)) {
-                painter.rect_filled(band, 0.0, theme::ERROR_LINE);
-            } else if index == cursor.line && selection.is_none() {
+            if index == cursor.line && selection.is_none() {
                 painter.rect_filled(band, 0.0, theme::CURRENT_LINE);
             }
 
@@ -304,6 +363,17 @@ impl PasCraftEditorView {
                 let caret = Rect::from_min_size(pos2(x, top), vec2(2.0, row));
                 code.rect_filled(caret, 0.0, theme::CARET);
             }
+            let mut severity = None;
+            for problem in document.problems.iter().filter(|p| p.line == index + 1) {
+                let (from, to) = problem_range(problem, line);
+                let color = theme::severity_color(problem.severity);
+                let start = text.x + x_of(&galley, line, from);
+                let end = (text.x + x_of(&galley, line, to)).max(start + row * 0.4);
+                squiggle(&code, start, end, top + row - 2.0, color);
+                if severity != Some(Severity::Error) {
+                    severity = Some(problem.severity);
+                }
+            }
             code.galley(pos2(text.x, top + offset), galley, theme::CARET);
 
             let current = index == cursor.line;
@@ -312,10 +382,40 @@ impl PasCraftEditorView {
                 Align2::RIGHT_CENTER,
                 index + 1,
                 FontId::monospace(FONT_SIZE - 1.0),
-                if current { theme::CURRENT_LINE_NUMBER } else { theme::LINE_NUMBER },
+                match severity {
+                    Some(severity) => theme::severity_color(severity),
+                    None if current => theme::CURRENT_LINE_NUMBER,
+                    None => theme::LINE_NUMBER,
+                },
             );
         }
     }
+}
+
+/// A palavra a que uma mensagem se refere, em bytes.
+fn problem_range(problem: &Message, line: &str) -> (usize, usize) {
+    let mut start = problem.column.saturating_sub(1).min(line.len());
+    while !line.is_char_boundary(start) {
+        start -= 1;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let rest = &line[start..];
+    let length = rest.find(|c| !word(c)).unwrap_or(rest.len());
+    let single = rest.chars().next().map_or(0, char::len_utf8);
+    // O FPC às vezes aponta para o fim da palavra
+    if length == 0 && start == line.trim_end().len() {
+        start = line[..start].trim_end_matches(word).len();
+        return (start, line.trim_end().len());
+    }
+    (start, start + length.max(single))
+}
+
+fn squiggle(painter: &egui::Painter, from: f32, to: f32, y: f32, color: egui::Color32) {
+    let count = ((to - from) / 2.5).ceil().max(2.0) as usize;
+    let points = (0..=count.min(400)).map(|i| {
+        pos2(from + i as f32 * 2.5, if i % 2 == 0 { y + 1.0 } else { y - 1.0 })
+    });
+    painter.add(egui::Shape::line(points.collect(), egui::Stroke::new(1.0, color)));
 }
 
 fn key_pressed(buffer: &mut TextBuffer, key: Key, modifiers: Modifiers) -> bool {

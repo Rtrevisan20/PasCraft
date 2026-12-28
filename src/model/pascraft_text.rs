@@ -41,6 +41,8 @@ pub struct TextBuffer {
     pub dirty_from: usize,
     crlf: bool,
     bom: bool,
+    /// O código do FPC e do Lazarus abre só para leitura.
+    pub read_only: bool,
 }
 
 /// Onde termina um texto inserido em `start`.
@@ -73,6 +75,7 @@ impl TextBuffer {
             dirty_from: 0,
             crlf,
             bom,
+            read_only: false,
         }
     }
 
@@ -150,7 +153,7 @@ impl TextBuffer {
         self.select(Pos::new(pos.line, range.start), Pos::new(pos.line, range.end));
     }
 
-    fn word_at(&self, pos: Pos) -> Range<usize> {
+    pub fn word_at(&self, pos: Pos) -> Range<usize> {
         let line = &self.lines[pos.line];
         let before = line[..pos.byte].trim_end_matches(is_word).len();
         let after = line.len() - line[pos.byte..].trim_start_matches(is_word).len();
@@ -239,6 +242,9 @@ impl TextBuffer {
 
     /// Troca um trecho por outro, como um passo de desfazer.
     pub fn replace(&mut self, start: Pos, end: Pos, text: &str) {
+        if self.read_only {
+            return;
+        }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let (start, end) = (self.clamp(start), self.clamp(end));
         let removed = self.slice(start, end);

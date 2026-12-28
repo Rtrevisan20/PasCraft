@@ -1,0 +1,169 @@
+//! Controller: responde às perguntas do editor em outra thread, para a janela não esperar.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::thread;
+
+use super::pascraft_designer::Wake;
+use crate::model::pascraft_analysis::{Analysis, Completion, Target};
+use crate::model::pascraft_library::{Library, Overlay};
+use crate::model::pascraft_packages::PackageFinder;
+use crate::model::pascraft_project::Project;
+use crate::model::pascraft_text::Pos;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Question {
+    /// Só lê as units, para a próxima pergunta ser rápida.
+    WarmUp,
+    Complete,
+    Declaration,
+    /// Da declaração para o corpo da rotina, ou o contrário.
+    Counterpart,
+}
+
+pub struct Request {
+    pub document: u64,
+    pub path: PathBuf,
+    pub text: String,
+    pub cursor: Pos,
+    pub question: Question,
+    pub project: Option<Project>,
+    pub overlays: Vec<Overlay>,
+}
+
+pub enum Answer {
+    Nothing,
+    Completion { document: u64, completion: Completion },
+    Target(Result<Target, String>),
+}
+
+pub struct PasCraftAssistant {
+    lazarus: PathBuf,
+    wake: Wake,
+    worker: Option<(Sender<Request>, Receiver<Answer>)>,
+    pending: usize,
+}
+
+impl PasCraftAssistant {
+    pub fn new(lazarus: PathBuf, wake: Wake) -> Self {
+        Self { lazarus, wake, worker: None, pending: 0 }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.pending > 0
+    }
+
+    pub fn ask(&mut self, request: Request) {
+        let (lazarus, wake) = (&self.lazarus, &self.wake);
+        let (sender, _) = self.worker.get_or_insert_with(|| {
+            let (sender, requests) = mpsc::channel();
+            let (answers, receiver) = mpsc::channel();
+            let (lazarus, wake) = (lazarus.clone(), wake.clone());
+            thread::spawn(move || work(&lazarus, &requests, &answers, &wake));
+            (sender, receiver)
+        });
+        if sender.send(request).is_ok() {
+            self.pending += 1;
+        }
+    }
+
+    pub fn poll(&mut self) -> Option<Answer> {
+        match self.worker.as_ref()?.1.try_recv() {
+            Ok(answer) => {
+                self.pending = self.pending.saturating_sub(1);
+                Some(answer)
+            }
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                self.worker = None;
+                self.pending = 0;
+                None
+            }
+        }
+    }
+}
+
+/// O que muda as pastas onde o código é procurado.
+#[derive(PartialEq)]
+struct Setup {
+    folders: Vec<PathBuf>,
+    packages: Vec<(String, Option<PathBuf>)>,
+    defines: Vec<String>,
+}
+
+impl Setup {
+    fn new(request: &Request) -> Self {
+        let mut folders = vec![request.path.parent().unwrap_or(Path::new("")).to_owned()];
+        let (mut packages, mut defines) = (Vec::new(), Vec::new());
+        if let Some(project) = &request.project {
+            folders.insert(0, project.folder().to_owned());
+            folders.extend(project.units.iter().filter_map(|u| Some(u.parent()?.to_owned())));
+            folders.extend(project.unit_paths.iter().chain(&project.include_paths).cloned());
+            packages.clone_from(&project.packages);
+            let options = project.options.iter();
+            defines = options.filter_map(|o| o.strip_prefix("-d")).map(str::to_owned).collect();
+        }
+        let mut unique = Vec::new();
+        for folder in folders {
+            if !unique.contains(&folder) {
+                unique.push(folder);
+            }
+        }
+        Self { folders: unique, packages, defines }
+    }
+
+    fn library(&self, lazarus: &Path) -> Library {
+        let config = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("lazarus"));
+        let packages = PackageFinder::new(lazarus, config.as_deref()).resolve(&self.packages);
+        let mut folders = self.folders.clone();
+        folders.extend(packages.sources);
+        let mut defines = self.defines.clone();
+        if packages.uses_lcl {
+            defines.push("LCL".into());
+        }
+        Library::new(&folders, &lazarus.join("fpc").join("3.2.2").join("source"), defines)
+    }
+}
+
+fn work(lazarus: &Path, requests: &Receiver<Request>, answers: &Sender<Answer>, wake: &Wake) {
+    let mut current: Option<(Setup, Library)> = None;
+    while let Ok(request) = requests.recv() {
+        let setup = Setup::new(&request);
+        if current.as_ref().is_none_or(|(old, _)| *old != setup) {
+            let library = setup.library(lazarus);
+            current = Some((setup, library));
+        }
+        let Some((_, library)) = &mut current else { continue };
+        // Um código que o analisador não previu não pode derrubar a IDE
+        let answer = catch_unwind(AssertUnwindSafe(|| answer(library, &request)));
+        let answer = answer.unwrap_or_else(|_| {
+            current = None;
+            match request.question {
+                Question::WarmUp | Question::Complete => Answer::Nothing,
+                _ => Answer::Target(Err("Não foi possível analisar este código.".into())),
+            }
+        });
+        if answers.send(answer).is_err() {
+            return;
+        }
+        wake();
+    }
+}
+
+fn answer(library: &mut Library, request: &Request) -> Answer {
+    library.start(request.overlays.clone());
+    let mut analysis = Analysis::new(library, &request.path, &request.text);
+    match request.question {
+        Question::WarmUp => {
+            analysis.warm_up();
+            Answer::Nothing
+        }
+        Question::Complete => Answer::Completion {
+            document: request.document,
+            completion: analysis.complete(request.cursor),
+        },
+        Question::Declaration => Answer::Target(analysis.declaration(request.cursor)),
+        Question::Counterpart => Answer::Target(analysis.counterpart(request.cursor)),
+    }
+}
