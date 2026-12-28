@@ -10,13 +10,15 @@ use super::pascraft_designer_view::PasCraftDesignerView;
 use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
 use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
+use super::pascraft_options_view::PasCraftOptionsView;
 use super::pascraft_packages_view::PasCraftPackagesView;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_debugger::Step;
 use crate::controller::pascraft_designer::{Action, HostStatus};
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
-use crate::model::pascraft_messages::Severity;
+use crate::model::pascraft_messages::{Message, Severity};
+use crate::model::pascraft_options::{EditorOptions, Options};
 
 const fn key(modifiers: Modifiers, key: Key) -> KeyboardShortcut {
     KeyboardShortcut::new(modifiers, key)
@@ -41,6 +43,11 @@ const BREAKPOINT: KeyboardShortcut = key(Modifiers::NONE, Key::F5);
 const COMPILE: KeyboardShortcut = key(Modifiers::COMMAND, Key::F9);
 const STOP: KeyboardShortcut = key(Modifiers::COMMAND, Key::F2);
 const TOGGLE_FORM: KeyboardShortcut = key(Modifiers::NONE, Key::F12);
+const BIGGER: KeyboardShortcut = key(Modifiers::COMMAND, Key::Plus);
+/// O + sem Shift, em muitos teclados.
+const BIGGER_EQUALS: KeyboardShortcut = key(Modifiers::COMMAND, Key::Equals);
+const SMALLER: KeyboardShortcut = key(Modifiers::COMMAND, Key::Minus);
+const NORMAL_SIZE: KeyboardShortcut = key(Modifiers::COMMAND, Key::Num0);
 const COMPLETE: KeyboardShortcut = key(Modifiers::COMMAND, Key::Space);
 const DECLARATION: KeyboardShortcut = key(Modifiers::ALT, Key::ArrowUp);
 const COUNTERPART_UP: KeyboardShortcut = key(CTRL_SHIFT, Key::ArrowUp);
@@ -54,6 +61,9 @@ pub struct PasCraftMainView {
     inspector: PasCraftInspectorView,
     debug: PasCraftDebugView,
     pub packages: PasCraftPackagesView,
+    pub options: PasCraftOptionsView,
+    /// As opções que a janela já usa.
+    applied: Option<Options>,
     tool: Option<String>,
     palette_filter: String,
     window_title: String,
@@ -90,19 +100,51 @@ fn ask(text: &str) -> bool {
 
 impl PasCraftMainView {
     pub fn new(ctx: &egui::Context, workspace: PasCraftWorkspace) -> Self {
-        theme::apply(ctx);
-        Self {
+        // Ctrl+ e Ctrl- mudam a letra do editor
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let mut view = Self {
             workspace,
             editor: PasCraftEditorView::default(),
             designer: PasCraftDesignerView::default(),
             inspector: PasCraftInspectorView::default(),
             debug: PasCraftDebugView::default(),
             packages: PasCraftPackagesView::default(),
+            options: PasCraftOptionsView::default(),
+            applied: None,
             tool: None,
             palette_filter: String::new(),
             window_title: String::new(),
             find: None,
             focus_find: false,
+        };
+        view.apply_options(ctx);
+        view
+    }
+
+    /// Aplica e guarda as opções que mudaram.
+    fn apply_options(&mut self, ctx: &egui::Context) {
+        let manager = &mut self.workspace.options;
+        let old = self.applied.as_ref();
+        if old != Some(&manager.options) {
+            manager.options.fix();
+            let new = &manager.options;
+            if old.map(|o| o.palette()) != Some(new.palette()) {
+                theme::apply_colors(ctx, new.palette());
+            }
+            if old.map(|o| &o.editor.font) != Some(&new.editor.font)
+                && let Err(error) = theme::apply_font(ctx, new.editor.font.as_deref())
+            {
+                self.workspace.messages.push(Message::new(Severity::Warning, error));
+            }
+            ctx.set_zoom_factor(new.zoom);
+            self.applied = Some(new.clone());
+            ctx.request_repaint();
+        }
+        // Só no fim de um arraste, para não gravar a cada quadro
+        if !ctx.input(|i| i.pointer.any_down())
+            && let Err(error) = self.workspace.options.save()
+        {
+            self.workspace.messages.push(Message::new(Severity::Error, error));
         }
     }
 
@@ -208,11 +250,17 @@ impl PasCraftMainView {
             if packages.on_hover_text("Instalar componentes e plugins").clicked() {
                 self.packages.open = true;
             }
+            let options = icon_button(ui, false, "", |painter, rect| {
+                icons::tool(painter, rect, Tool::Options);
+            });
+            if options.on_hover_text("Opções: temas, cores, fonte").clicked() {
+                self.options.open = !self.options.open;
+            }
             let plugins = &self.workspace.plugins.plugins;
             if plugins.iter().any(|p| !p.menu.is_empty()) {
                 ui.menu_button("Plugins", |ui| {
                     for plugin in plugins.iter().filter(|p| !p.menu.is_empty()) {
-                        ui.label(RichText::new(&plugin.manifest.name).small().color(theme::WEAK_TEXT));
+                        ui.label(RichText::new(&plugin.manifest.name).small().color(theme::weak_text()));
                         for item in &plugin.menu {
                             if ui.button(&item.title).clicked() {
                                 commands.push(Command::PluginMenu {
@@ -282,7 +330,7 @@ impl PasCraftMainView {
 
     fn project(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
         let Some(project) = &self.workspace.project else {
-            ui.label(RichText::new("Nenhum projeto aberto.").color(theme::WEAK_TEXT));
+            ui.label(RichText::new("Nenhum projeto aberto.").color(theme::weak_text()));
             return;
         };
         ui.strong(project.name());
@@ -340,7 +388,7 @@ impl PasCraftMainView {
         }
         ui.add_space(8.0);
         let help = "Escolha um e clique no formulário.";
-        ui.label(RichText::new(help).small().color(theme::WEAK_TEXT));
+        ui.label(RichText::new(help).small().color(theme::weak_text()));
     }
 
     fn messages(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
@@ -380,7 +428,7 @@ impl PasCraftMainView {
         };
         ui.horizontal(|ui| {
             if let Some(problem) = problem {
-                ui.colored_label(theme::WARNING, problem);
+                ui.colored_label(theme::warning(), problem);
                 if ui.button("Reiniciar o designer").clicked() {
                     commands.push(Command::Design(Action::Restart));
                 }
@@ -403,7 +451,7 @@ impl PasCraftMainView {
                     ui.label(format!("Linha {}, coluna {column}", cursor.line + 1));
                     ui.add_space(12.0);
                     if document.buffer.read_only {
-                        ui.label(RichText::new("Somente leitura").color(theme::WEAK_TEXT));
+                        ui.label(RichText::new("Somente leitura").color(theme::weak_text()));
                     }
                     let count = |severity| {
                         document.problems.iter().filter(|p| p.severity == severity).count()
@@ -500,6 +548,7 @@ impl PasCraftMainView {
             breakpoints,
             execution,
             debugger,
+            options,
             ..
         } = &mut self.workspace;
         let document = &mut documents[active];
@@ -528,7 +577,19 @@ impl PasCraftMainView {
                 execution: execution.as_ref().filter(|e| e.0 == document.path).map(|e| e.1),
                 values: debugger.as_ref().filter(|d| d.is_paused()).map(|d| &d.values),
             };
-            let requests = self.editor.show(ui, document, answer, reveal_cursor, &marks);
+            let options = &mut options.options.editor;
+            let mut step = 0.0;
+            for (shortcut, value) in [(BIGGER, 1.0), (BIGGER_EQUALS, 1.0), (SMALLER, -1.0)] {
+                if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                    step = value;
+                }
+            }
+            if ui.input_mut(|i| i.consume_shortcut(&NORMAL_SIZE)) {
+                options.font_size = EditorOptions::default().font_size;
+            }
+            let requests =
+                self.editor.show(ui, document, answer, reveal_cursor, &marks, options);
+            options.font_size += step + requests.font_step;
             commands.extend(requests.question.map(Command::Ask));
             commands.extend(requests.breakpoint.map(|l| Command::ToggleBreakpoint(Some(l))));
             commands.extend(requests.evaluate.map(Command::Evaluate));
@@ -608,11 +669,14 @@ impl PasCraftMainView {
         }
         self.find_bar(ui);
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::BACKGROUND))
+            .frame(egui::Frame::new().fill(theme::background()))
             .show(ui, |ui| self.center(ui, &mut commands));
 
         let workspace = &mut self.workspace;
         self.packages.show(ui.ctx(), &mut workspace.packages, &workspace.plugins, &mut commands);
+
+        self.options.show(ui.ctx(), &mut self.workspace.options.options);
+        self.apply_options(ui.ctx());
 
         let acted = !commands.is_empty();
         for command in commands {

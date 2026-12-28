@@ -12,7 +12,7 @@ use pascraft::controller::pascraft_workspace::{Command, Document, PasCraftWorksp
 use pascraft::view::pascraft_main_view::PasCraftMainView;
 
 pub struct Window {
-    ctx: egui::Context,
+    pub ctx: egui::Context,
     pub view: PasCraftMainView,
     time: f64,
 }
@@ -78,6 +78,15 @@ impl Window {
         };
         let mut output = self.ctx.run_ui(input, |ui| self.view.show(ui));
         output.textures_delta.clear();
+    }
+
+    /// Gira a roda do mouse. O egui suaviza o giro em vários quadros.
+    pub fn wheel(&mut self, pos: Pos2, event: Event) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.frame(vec![event]);
+        for _ in 0..20 {
+            self.frame(vec![]);
+        }
     }
 
     /// Roda quadros até o designer responder tudo.

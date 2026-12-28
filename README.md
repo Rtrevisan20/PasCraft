@@ -24,6 +24,7 @@ Precisa de Windows 64 bits, Rust e Lazarus 4.8 em `C:\lazarus` (ou no caminho da
 | Ctrl+Shift+N, Ctrl+O | Novo projeto, abrir |
 | Ctrl+S, Ctrl+Shift+S | Salvar, salvar tudo |
 | F9, Ctrl+Shift+F9 | Depurar, executar sem o depurador |
+| Ctrl+roda, Ctrl+ e Ctrl-, Ctrl+0 | Tamanho da letra do editor |
 | Ctrl+F9, Ctrl+F2 | Compilar, parar |
 | F5, F4 | Ponto de parada, continuar até o cursor |
 | F8, F7, Shift+F8 | Próxima linha, entrar na rotina, sair dela |
@@ -50,6 +51,13 @@ Clique na margem, ou use F5, para pôr um ponto de parada, e F9 para depurar. Co
 o painel à direita mostra as variáveis, as expressões que você escreveu e as chamadas. O mouse sobre
 um nome no código mostra o valor. O programa também para quando ocorre uma exceção, a não ser que você
 desmarque a opção.
+
+## Personalizar
+
+O botão de controles deslizantes, depois de Pacotes, abre as Opções. Há três temas: Escuro, Claro e
+Azul clássico. Copie um deles para mudar cada cor, e exporte o seu para compartilhar em um arquivo.
+Na página Editor ficam a fonte, o tamanho, a altura da linha, os espaços do Tab e a margem direita.
+As escolhas são guardadas em `%LOCALAPPDATA%\PasCraft\options.json`.
 
 ## Componentes e plugins
 

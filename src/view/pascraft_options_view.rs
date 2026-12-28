@@ -1,0 +1,285 @@
+//! View: a janela de opções. Cada mudança vale na hora.
+
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+
+use eframe::egui::{self, RichText, Slider, Ui};
+
+use super::pascraft_theme as theme;
+use crate::controller::pascraft_options_manager::{export_theme, import_theme};
+use crate::model::pascraft_fonts::{FontFile, code_fonts, font_info};
+use crate::model::pascraft_options::{
+    EditorOptions, FONT_SIZE, INDENT, LINE_HEIGHT, MARGIN, Options, Rgb, THEMES, Theme, ZOOM,
+};
+
+const BUILT_IN_FONT: &str = "JetBrains Mono (padrão)";
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Page {
+    #[default]
+    Appearance,
+    Editor,
+}
+
+#[derive(Default)]
+pub struct PasCraftOptionsView {
+    pub open: bool,
+    page: Page,
+    /// As fontes do Windows, lidas na primeira vez que a página do editor aparece.
+    fonts: Vec<FontFile>,
+    loading: Option<Receiver<Vec<FontFile>>>,
+    asked: bool,
+    /// O nome do tema enquanto é digitado.
+    name: Option<String>,
+    error: String,
+}
+
+impl PasCraftOptionsView {
+    pub fn show(&mut self, ctx: &egui::Context, options: &mut Options) {
+        if !self.open {
+            return;
+        }
+        let mut open = true;
+        // Sem bloquear a janela: dá para ver o código mudando
+        egui::Window::new("Opções")
+            .id(egui::Id::unique("options"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_pos([420.0, 90.0])
+            .show(ctx, |ui| {
+                ui.set_width(430.0);
+                ui.horizontal(|ui| {
+                    for (page, text) in [(Page::Appearance, "Aparência"), (Page::Editor, "Editor")] {
+                        ui.selectable_value(&mut self.page, page, RichText::new(text).heading());
+                    }
+                });
+                ui.separator();
+                match self.page {
+                    Page::Appearance => self.appearance(ui, options),
+                    Page::Editor => self.editor(ui, &mut options.editor),
+                }
+                if !self.error.is_empty() {
+                    ui.colored_label(theme::error(), &self.error);
+                }
+            });
+        self.open = open;
+        if !open {
+            self.name = None;
+            self.error.clear();
+        }
+    }
+
+    fn appearance(&mut self, ui: &mut Ui, options: &mut Options) {
+        egui::Grid::new("appearance").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            ui.label("Tema");
+            let before = options.theme.clone();
+            egui::ComboBox::from_id_salt("theme").width(220.0).selected_text(&before).show_ui(
+                ui,
+                |ui| {
+                    let own = options.themes.iter().map(|t| t.name.as_str());
+                    for name in THEMES.iter().map(|t| t.0).chain(own) {
+                        ui.selectable_value(&mut options.theme, name.to_owned(), name);
+                    }
+                },
+            );
+            if options.theme != before {
+                self.name = None;
+                self.error.clear();
+            }
+            ui.end_row();
+
+            ui.label("Tamanho da interface");
+            // Aplicar durante o arraste moveria o controle debaixo do mouse
+            let id = ui.scope_id().with("zoom");
+            let current = (options.zoom * 100.0).round();
+            let mut zoom = ui.data(|d| d.get_temp(id)).unwrap_or(current);
+            let range = ZOOM.start() * 100.0..=ZOOM.end() * 100.0;
+            let slider = ui.add(Slider::new(&mut zoom, range).step_by(5.0).suffix("%"));
+            if slider.dragged() || slider.has_focus() && ui.input(|i| i.pointer.any_down()) {
+                ui.data_mut(|d| d.insert_temp(id, zoom));
+            } else {
+                ui.data_mut(|d| d.remove::<f32>(id));
+                options.zoom = zoom / 100.0;
+            }
+            ui.end_row();
+        });
+        ui.add_space(8.0);
+        self.theme_buttons(ui, options);
+        ui.separator();
+        self.colors(ui, options);
+    }
+
+    fn theme_buttons(&mut self, ui: &mut Ui, options: &mut Options) {
+        let own = options.own_theme().is_some();
+        ui.horizontal(|ui| {
+            if ui.button("Copiar tema").on_hover_text("Cria um tema seu a partir deste").clicked() {
+                let name = format!("{} (meu)", options.theme.trim_end_matches(" (meu)"));
+                options.add_theme(Theme { name, colors: options.palette() });
+                self.name = None;
+            }
+            let remove = ui.add_enabled(own, egui::Button::new("Excluir"));
+            if remove.clicked() {
+                options.remove_theme();
+                self.name = None;
+            }
+            if ui.button("Importar...").clicked() {
+                let file = rfd::FileDialog::new().add_filter("Tema do PasCraft", &["json"]).pick_file();
+                match file.map(|f| import_theme(&f)) {
+                    Some(Ok(theme)) => {
+                        options.add_theme(theme);
+                        self.error.clear();
+                    }
+                    Some(Err(error)) => self.error = error,
+                    None => {}
+                }
+                self.name = None;
+            }
+            if ui.button("Exportar...").clicked() {
+                let file = rfd::FileDialog::new()
+                    .add_filter("Tema do PasCraft", &["json"])
+                    .set_file_name(format!("{}.json", options.theme))
+                    .save_file();
+                let theme = Theme { name: options.theme.clone(), colors: options.palette() };
+                let result = file.map_or(Ok(()), |f| export_theme(&f, &theme));
+                self.error = result.err().unwrap_or_default();
+            }
+        });
+    }
+
+    fn colors(&mut self, ui: &mut Ui, options: &mut Options) {
+        let free = self.name.as_ref().is_some_and(|n| options.is_name_free(n.trim()));
+        let mut colors = options.palette();
+        let own = options.own_theme().is_some();
+        if own {
+            ui.horizontal(|ui| {
+                ui.label("Nome");
+                let name = self.name.get_or_insert_with(|| options.theme.clone());
+                let field = ui.add(egui::TextEdit::singleline(name).desired_width(220.0));
+                if field.lost_focus() {
+                    let name = name.trim().to_owned();
+                    if free && !name.is_empty() {
+                        if let Some(theme) = options.own_theme() {
+                            theme.name = name.clone();
+                        }
+                        options.theme = name;
+                    }
+                    self.name = None;
+                }
+            });
+        } else {
+            let help = "Para mudar as cores, copie o tema.";
+            ui.label(RichText::new(help).color(theme::weak_text()));
+        }
+        egui::ScrollArea::vertical().max_height(330.0).show(ui, |ui| {
+            let mut last = "";
+            for (group, label, color) in colors.entries() {
+                if group != last {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(group).color(theme::accent()));
+                    last = group;
+                }
+                ui.horizontal(|ui| {
+                    let mut channels = color.channels();
+                    if own {
+                        ui.color_edit_button_srgb(&mut channels);
+                    } else {
+                        // Um botão desativado sairia apagado, com outra cor
+                        let [r, g, b] = channels;
+                        let size = ui.spacing().interact_size;
+                        egui::color_picker::show_color(ui, egui::Color32::from_rgb(r, g, b), size);
+                    }
+                    *color = Rgb::from_channels(channels);
+                    ui.label(label);
+                    let text = RichText::new(String::from(*color)).monospace();
+                    ui.label(text.color(theme::weak_text()));
+                });
+            }
+        });
+        if let Some(theme) = options.own_theme() {
+            theme.colors = colors;
+        }
+    }
+
+    /// Procura as fontes em outra thread.
+    fn load_fonts(&mut self, ctx: &egui::Context) {
+        if !std::mem::replace(&mut self.asked, true) {
+            let (sender, receiver) = channel();
+            self.loading = Some(receiver);
+            let ctx = ctx.clone();
+            thread::spawn(move || {
+                let _ = sender.send(code_fonts());
+                ctx.request_repaint();
+            });
+        }
+        if let Some(fonts) = self.loading.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.fonts = fonts;
+            self.loading = None;
+        }
+    }
+
+    fn editor(&mut self, ui: &mut Ui, editor: &mut EditorOptions) {
+        self.load_fonts(ui.ctx());
+        egui::Grid::new("editor").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            ui.label("Fonte");
+            ui.horizontal(|ui| self.font(ui, editor));
+            ui.end_row();
+            ui.label("Tamanho da letra");
+            ui.add(Slider::new(&mut editor.font_size, FONT_SIZE).step_by(1.0));
+            ui.end_row();
+            ui.label("Altura da linha");
+            ui.add(Slider::new(&mut editor.line_height, LINE_HEIGHT).step_by(0.05));
+            ui.end_row();
+            ui.label("Espaços do Tab");
+            ui.add(Slider::new(&mut editor.indent, INDENT));
+            ui.end_row();
+            ui.label("Margem direita");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut editor.show_margin, "Mostrar na coluna");
+                let column = egui::DragValue::new(&mut editor.margin).range(MARGIN);
+                ui.add_enabled(editor.show_margin, column);
+            });
+            ui.end_row();
+        });
+        ui.add_space(6.0);
+        ui.checkbox(&mut editor.line_numbers, "Mostrar os números das linhas");
+        ui.checkbox(&mut editor.current_line, "Destacar a linha do cursor");
+        ui.add_space(8.0);
+        let help = "Ctrl e a roda do mouse, ou Ctrl+ e Ctrl-, também mudam o tamanho da letra. \
+                    Ctrl+0 volta ao padrão.";
+        ui.label(RichText::new(help).color(theme::weak_text()));
+        ui.add_space(8.0);
+        if ui.button("Restaurar o padrão do editor").clicked() {
+            *editor = EditorOptions::default();
+        }
+    }
+
+    fn font(&mut self, ui: &mut Ui, editor: &mut EditorOptions) {
+        let selected = match &editor.font {
+            None => BUILT_IN_FONT.to_owned(),
+            Some(path) => match self.fonts.iter().find(|f| f.path == *path) {
+                Some(font) => font.name.clone(),
+                None => path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            },
+        };
+        egui::ComboBox::from_id_salt("font").width(200.0).selected_text(selected).show_ui(ui, |ui| {
+            ui.selectable_value(&mut editor.font, None, BUILT_IN_FONT);
+            for font in &self.fonts {
+                ui.selectable_value(&mut editor.font, Some(font.path.clone()), &font.name);
+            }
+            if self.loading.is_some() {
+                ui.spinner();
+            }
+        });
+        if ui.button("Outra...").clicked()
+            && let Some(file) = rfd::FileDialog::new().add_filter("Fonte", &["ttf", "otf"]).pick_file()
+        {
+            if std::fs::read(&file).ok().and_then(|data| font_info(&data)).is_some() {
+                editor.font = Some(file);
+                self.error.clear();
+            } else {
+                self.error = "Este arquivo não é uma fonte que a IDE consiga usar.".into();
+            }
+        }
+    }
+}

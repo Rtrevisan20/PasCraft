@@ -1,0 +1,155 @@
+//! As opções mudam a janela na hora e continuam valendo depois de fechar.
+
+mod common;
+
+use std::path::Path;
+
+use common::{Window, temp_dir};
+use eframe::egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
+use pascraft::controller::pascraft_options_manager::{export_theme, import_theme};
+use pascraft::controller::pascraft_workspace::Command;
+use pascraft::model::pascraft_options::{Options, Palette, Rgb, Theme};
+use pascraft::model::pascraft_text::Pos;
+use pascraft::view::pascraft_theme as theme;
+
+fn options(window: &mut Window) -> &mut Options {
+    &mut window.view.workspace.options.options
+}
+
+fn open(dir: &Path) -> Window {
+    let file = dir.join("teste.pas");
+    if !file.exists() {
+        std::fs::write(&file, "program teste;\nbegin\n  WriteLn(1);\nend.\n").unwrap();
+    }
+    let mut window = Window::with_config(&dir.join("config"));
+    window.run(Command::Open(file));
+    window.settle();
+    window
+}
+
+fn row(window: &Window) -> f32 {
+    window.view.editor.origin.unwrap().1.y
+}
+
+#[test]
+fn remembers_the_choices() {
+    let dir = temp_dir("opções");
+    let mut window = open(&dir);
+    assert!(!dir.join("config/options.json").exists(), "nada mudou, nada a gravar");
+    assert!(theme::is_dark());
+    window.view.options.open = true;
+    options(&mut window).theme = "Claro".into();
+    options(&mut window).editor.show_margin = true;
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert!(!theme::is_dark());
+    assert!(!window.ctx.global_style().visuals.dark_mode);
+
+    let mut colors = Palette::CLASSIC;
+    colors.panel = Rgb(0x123456);
+    options(&mut window).add_theme(Theme { name: "Meu".into(), colors });
+    window.frame(vec![]);
+    assert_eq!(theme::panel(), eframe::egui::Color32::from_rgb(0x12, 0x34, 0x56));
+    drop(window);
+
+    let mut window = open(&dir);
+    let read = options(&mut window);
+    assert_eq!((read.theme.as_str(), read.editor.show_margin), ("Meu", true));
+    assert_eq!(read.palette(), colors);
+
+    // Levar um tema para outro computador
+    let file = dir.join("tema.json");
+    export_theme(&file, &read.themes[0]).unwrap();
+    assert_eq!(import_theme(&file).unwrap(), read.themes[0]);
+    assert!(import_theme(&dir.join("teste.pas")).is_err());
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn changes_the_letter_size() {
+    let dir = temp_dir("letra");
+    let mut window = open(&dir);
+    let start = window.code_at(1, 0);
+    window.click(start);
+    let normal = row(&window);
+    window.key_with(Key::Plus, Modifiers::COMMAND);
+    window.key_with(Key::Equals, Modifiers::COMMAND);
+    window.frame(vec![]);
+    assert_eq!(options(&mut window).editor.font_size, 16.0);
+    assert!(row(&window) > normal);
+    assert_eq!(window.ctx.zoom_factor(), 1.0, "só a letra do editor");
+    window.key_with(Key::Num0, Modifiers::COMMAND);
+    window.frame(vec![]);
+    assert_eq!(row(&window), normal);
+
+    let turn = |y: f32| Event::MouseWheel {
+        source: MouseWheelSource::Wheel,
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, y),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::COMMAND,
+    };
+    let at = window.code_at(1, 2);
+    window.wheel(at, turn(3.0));
+    assert!(options(&mut window).editor.font_size > 14.0);
+    assert!(window.code().starts_with("program teste;\nbegin\n"), "os atalhos não digitam");
+    for _ in 0..60 {
+        window.key_with(Key::Minus, Modifiers::COMMAND);
+    }
+    assert_eq!(options(&mut window).editor.font_size, 8.0);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn adjusts_the_editor() {
+    let dir = temp_dir("ajustes");
+    let mut window = open(&dir);
+    let with_numbers = window.code_at(1, 0).x;
+    options(&mut window).editor.line_numbers = false;
+    options(&mut window).editor.indent = 4;
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert!(window.code_at(1, 0).x < with_numbers);
+    let start = window.code_at(1, 0);
+    window.click(start);
+    assert_eq!(window.document().buffer.cursor(), Pos::new(1, 0));
+    window.key(Key::Tab);
+    assert!(window.code().contains("\n    begin\n"));
+    window.key_with(Key::Tab, Modifiers::SHIFT);
+    assert!(window.code().contains("\nbegin\n"));
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn survives_bad_files() {
+    let dir = temp_dir("defeito");
+    let config = dir.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("options.json"), "{ quebrado").unwrap();
+    let mut window = open(&dir);
+    let warned = |w: &Window, text: &str| {
+        w.view.workspace.messages.iter().any(|m| m.text.contains(text))
+    };
+    assert!(warned(&window, "As opções não puderam ser lidas"));
+    let kept = std::fs::read_to_string(config.join("options.json.invalido")).unwrap();
+    assert_eq!(kept, "{ quebrado");
+
+    // Uma fonte que não é fonte: avisa e segue com a que já vem na IDE
+    options(&mut window).editor.font = Some(dir.join("teste.pas"));
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert!(warned(&window, "não pôde ser usada"));
+    let width = window.view.editor.origin.unwrap().1.x;
+    let font = Path::new(r"C:\Windows\Fonts\consola.ttf");
+    if font.exists() {
+        options(&mut window).editor.font = Some(font.into());
+        window.frame(vec![]);
+        window.frame(vec![]);
+        assert_ne!(window.view.editor.origin.unwrap().1.x, width);
+    }
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

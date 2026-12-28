@@ -15,9 +15,9 @@ use crate::controller::pascraft_workspace::Document;
 use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_highlight::{State, tokens};
 use crate::model::pascraft_messages::{Message, Severity};
+use crate::model::pascraft_options::EditorOptions;
 use crate::model::pascraft_text::{Pos, TextBuffer};
 
-const FONT_SIZE: f32 = 14.0;
 const GUTTER_PADDING: f32 = 10.0;
 /// Espaço dos pontos de parada, à esquerda dos números.
 const GUTTER_MARKS: f32 = 10.0;
@@ -41,6 +41,8 @@ pub struct EditorRequests {
     pub breakpoint: Option<usize>,
     /// Expressão sob o mouse, ainda sem valor.
     pub evaluate: Option<String>,
+    /// Ctrl e a roda do mouse: quanto o tamanho da letra muda.
+    pub font_step: f32,
 }
 
 #[derive(Default)]
@@ -54,11 +56,19 @@ pub struct PasCraftEditorView {
     pub completion: Option<PasCraftCompletionView>,
     /// Pedidos feitos neste quadro.
     requests: EditorRequests,
+    font: FontId,
+    /// Giro da roda que ainda não completou um passo.
+    wheel: f32,
 }
 
-fn layout(ui: &Ui, line: &str, state: State, document: &Document) -> Arc<Galley> {
-    let font = FontId::monospace(FONT_SIZE);
-    let plain = TextFormat::simple(font.clone(), theme::CARET);
+fn layout(
+    ui: &Ui,
+    font: &FontId,
+    line: &str,
+    state: State,
+    document: &Document,
+) -> Arc<Galley> {
+    let plain = TextFormat::simple(font.clone(), theme::caret());
     let mut job = LayoutJob::default();
     let mut at = 0;
     for (range, kind) in tokens(line, state, document.language).0 {
@@ -94,16 +104,25 @@ impl PasCraftEditorView {
         completion: Option<Completion>,
         reveal: &mut bool,
         marks: &EditorMarks,
+        options: &EditorOptions,
     ) -> EditorRequests {
         if let Some(completion) = completion {
             self.completion = PasCraftCompletionView::new(document, completion);
         }
-        let font = FontId::monospace(FONT_SIZE);
+        self.font = FontId::monospace(options.font_size);
         let (char_width, row) = ui.fonts_mut(|f| {
-            (f.glyph_width(&font, '0'), (f.row_height(&font) * 1.15).round())
+            let height = f.row_height(&self.font) * options.line_height;
+            (f.glyph_width(&self.font, '0'), height.round())
         });
         let digits = document.buffer.lines().len().to_string().len().max(3);
+        let digits = if options.line_numbers { digits } else { 0 };
         let gutter = GUTTER_MARKS + digits as f32 * char_width + GUTTER_PADDING * 2.0;
+        if ui.rect_contains_pointer(ui.max_rect()) {
+            self.wheel += ui.input(|i| i.zoom_delta()).ln();
+            let steps = (self.wheel / 0.1).trunc();
+            self.wheel -= steps * 0.1;
+            self.requests.font_step = steps;
+        }
         // Estimativa barata; uma linha com muitos tabs só ganha rolagem a mais
         let widest = document.buffer.lines().iter().map(String::len).max().unwrap_or(0);
 
@@ -153,17 +172,17 @@ impl PasCraftEditorView {
                         );
                     });
                     let page = ((clip.height() / row) as usize).saturating_sub(1).max(1);
-                    moved |= self.keyboard(ui, document, page);
+                    moved |= self.keyboard(ui, document, page, options.indent);
                 }
 
-                self.paint(ui, document, text, row, gutter, response.has_focus(), marks);
+                self.paint(ui, document, text, row, gutter, response.has_focus(), marks, options);
                 if !response.hover_pos().is_some_and(in_gutter) {
                     self.hover(ui, &response, document, text, row, marks);
                 }
 
                 let cursor = document.buffer.cursor();
                 let line = &document.buffer.lines()[cursor.line];
-                let galley = layout(ui, line, State::Code, document);
+                let galley = layout(ui, &self.font, line, State::Code, document);
                 let caret = Rect::from_min_size(
                     text + vec2(x_of(&galley, line, cursor.byte), cursor.line as f32 * row),
                     vec2(2.0, row),
@@ -212,7 +231,7 @@ impl PasCraftEditorView {
         let Some(pointer) = response.hover_pos() else { return };
         let line = ((pointer.y - text.y) / row).max(0.0) as usize;
         let Some(content) = document.buffer.lines().get(line) else { return };
-        let galley = layout(ui, content, State::Code, document);
+        let galley = layout(ui, &self.font, content, State::Code, document);
         let byte = byte_at(&galley, content, pointer.x - text.x);
         let near = pointer.x - text.x <= galley.size().x + row;
         if let Some(values) = marks.values
@@ -253,7 +272,7 @@ impl PasCraftEditorView {
         });
         let lines = document.buffer.lines();
         let line = (((pointer.y - text.y) / row).max(0.0) as usize).min(lines.len() - 1);
-        let galley = layout(ui, &lines[line], State::Code, document);
+        let galley = layout(ui, &self.font, &lines[line], State::Code, document);
         let pos = Pos::new(line, byte_at(&galley, &lines[line], pointer.x - text.x));
         if response.triple_clicked() {
             let next = Pos::new(line + 1, 0);
@@ -280,7 +299,7 @@ impl PasCraftEditorView {
     }
 
     /// Devolve verdadeiro se a tela precisa acompanhar o cursor.
-    fn keyboard(&mut self, ui: &Ui, document: &mut Document, page: usize) -> bool {
+    fn keyboard(&mut self, ui: &Ui, document: &mut Document, page: usize, indent: usize) -> bool {
         let mut moved = false;
         for event in ui.input(|i| i.events.clone()) {
             if let Some(list) = &mut self.completion {
@@ -338,7 +357,7 @@ impl PasCraftEditorView {
                     true
                 }
                 Event::Key { key, pressed: true, modifiers, .. } => {
-                    key_pressed(buffer, key, modifiers)
+                    key_pressed(buffer, key, modifiers, indent)
                 }
                 _ => false,
             };
@@ -353,7 +372,7 @@ impl PasCraftEditorView {
     fn vertical(&mut self, ui: &Ui, document: &mut Document, step: usize, up: bool, extend: bool) {
         let cursor = document.buffer.cursor();
         let lines = document.buffer.lines();
-        let current = layout(ui, &lines[cursor.line], State::Code, document);
+        let current = layout(ui, &self.font, &lines[cursor.line], State::Code, document);
         let x = *self.wanted_x.get_or_insert(x_of(&current, &lines[cursor.line], cursor.byte));
         let last = lines.len() - 1;
         let pos = if up && cursor.line == 0 {
@@ -363,7 +382,7 @@ impl PasCraftEditorView {
         } else {
             let line =
                 if up { cursor.line.saturating_sub(step) } else { (cursor.line + step).min(last) };
-            let galley = layout(ui, &lines[line], State::Code, document);
+            let galley = layout(ui, &self.font, &lines[line], State::Code, document);
             Pos::new(line, byte_at(&galley, &lines[line], x))
         };
         document.buffer.move_to(pos, extend);
@@ -379,6 +398,7 @@ impl PasCraftEditorView {
         gutter: f32,
         focused: bool,
         marks: &EditorMarks,
+        options: &EditorOptions,
     ) {
         let clip = ui.clip_rect();
         let count = document.buffer.lines().len();
@@ -390,20 +410,28 @@ impl PasCraftEditorView {
         let cursor = document.buffer.cursor();
         let selection = document.buffer.selection();
 
+        // As faixas ficam atrás da margem, e a margem atrás do texto
+        let bands = painter.add(egui::Shape::Noop);
+        if options.show_margin {
+            let width = ui.fonts_mut(|f| f.glyph_width(&self.font, '0'));
+            let x = text.x + options.margin as f32 * width;
+            code.vline(x, clip.y_range(), egui::Stroke::new(1.0, theme::border()));
+        }
+        let mut shapes = Vec::new();
         for index in first..=last {
             let top = text.y + index as f32 * row;
             let band = Rect::from_min_size(pos2(clip.left(), top), vec2(clip.width(), row));
             if marks.execution == Some(index) {
-                painter.rect_filled(band, 0.0, theme::EXECUTION);
-            } else if index == cursor.line && selection.is_none() {
-                painter.rect_filled(band, 0.0, theme::CURRENT_LINE);
+                shapes.push(egui::Shape::rect_filled(band, 0.0, theme::execution()));
+            } else if index == cursor.line && selection.is_none() && options.current_line {
+                shapes.push(egui::Shape::rect_filled(band, 0.0, theme::current_line()));
             }
 
             let Document { buffer, states, language, .. } = document;
             let mut dirty = std::mem::replace(&mut buffer.dirty_from, usize::MAX);
             let state = states.at(buffer.lines(), index, &mut dirty, *language);
             let line = &document.buffer.lines()[index];
-            let galley = layout(ui, line, state, document);
+            let galley = layout(ui, &self.font, line, state, document);
             if let Some((from, to)) = selection
                 && (from.line..=to.line).contains(&index)
             {
@@ -417,13 +445,13 @@ impl PasCraftEditorView {
                     pos2(text.x + start, top),
                     pos2(text.x + end, top + row),
                 );
-                code.rect_filled(rect, 0.0, theme::SELECTION);
+                code.rect_filled(rect, 0.0, theme::selection());
             }
             let offset = (row - galley.size().y) / 2.0;
             if index == cursor.line && focused {
                 let x = text.x + x_of(&galley, line, cursor.byte);
                 let caret = Rect::from_min_size(pos2(x, top), vec2(2.0, row));
-                code.rect_filled(caret, 0.0, theme::CARET);
+                code.rect_filled(caret, 0.0, theme::caret());
             }
             let mut severity = None;
             for problem in document.problems.iter().filter(|p| p.line == index + 1) {
@@ -436,29 +464,33 @@ impl PasCraftEditorView {
                     severity = Some(problem.severity);
                 }
             }
-            code.galley(pos2(text.x, top + offset), galley, theme::CARET);
+            code.galley(pos2(text.x, top + offset), galley, theme::caret());
 
             if let Some((_, valid)) = marks.breakpoints.iter().find(|(line, _)| *line == index) {
                 let center = pos2(clip.left() + GUTTER_MARKS, top + row / 2.0);
                 if *valid {
-                    painter.circle_filled(center, 5.0, theme::ERROR);
+                    painter.circle_filled(center, 5.0, theme::error());
                 } else {
-                    painter.circle_stroke(center, 4.5, egui::Stroke::new(1.5, theme::LINE_NUMBER));
+                    painter.circle_stroke(center, 4.5, egui::Stroke::new(1.5, theme::line_number()));
                 }
+            }
+            if !options.line_numbers {
+                continue;
             }
             let current = index == cursor.line;
             painter.text(
                 pos2(clip.left() + gutter - GUTTER_PADDING, top + row / 2.0),
                 Align2::RIGHT_CENTER,
                 index + 1,
-                FontId::monospace(FONT_SIZE - 1.0),
+                FontId::monospace(options.font_size - 1.0),
                 match severity {
                     Some(severity) => theme::severity_color(severity),
-                    None if current => theme::CURRENT_LINE_NUMBER,
-                    None => theme::LINE_NUMBER,
+                    None if current => theme::current_line_number(),
+                    None => theme::line_number(),
                 },
             );
         }
+        painter.set(bands, egui::Shape::Vec(shapes));
     }
 }
 
@@ -502,7 +534,7 @@ fn squiggle(painter: &egui::Painter, from: f32, to: f32, y: f32, color: egui::Co
     painter.add(egui::Shape::line(points.collect(), egui::Stroke::new(1.0, color)));
 }
 
-fn key_pressed(buffer: &mut TextBuffer, key: Key, modifiers: Modifiers) -> bool {
+fn key_pressed(buffer: &mut TextBuffer, key: Key, modifiers: Modifiers, indent: usize) -> bool {
     let (extend, word) = (modifiers.shift, modifiers.command);
     let cursor = buffer.cursor();
     match key {
@@ -533,7 +565,7 @@ fn key_pressed(buffer: &mut TextBuffer, key: Key, modifiers: Modifiers) -> bool 
         Key::Backspace => buffer.backspace(word),
         Key::Delete => buffer.delete(word),
         Key::Enter if !word => buffer.new_line(),
-        Key::Tab if !word => buffer.indent(extend),
+        Key::Tab if !word => buffer.indent(extend, indent),
         Key::A if word => buffer.select_all(),
         Key::Z if word && extend => buffer.redo(),
         Key::Z if word => buffer.undo(),

@@ -12,6 +12,7 @@ use super::pascraft_check::{OpenFile, PasCraftCheck};
 use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
 use super::pascraft_host_build::lazarus_dir;
+use super::pascraft_options_manager::PasCraftOptionsManager;
 use super::pascraft_package_manager::PasCraftPackageManager;
 use super::pascraft_plugin_manager::PasCraftPluginManager;
 use crate::model::pascraft_analysis::Completion;
@@ -137,6 +138,7 @@ enum SaveError {
 }
 
 pub struct PasCraftWorkspace {
+    pub options: PasCraftOptionsManager,
     pub designer: PasCraftDesigner,
     pub packages: PasCraftPackageManager,
     pub plugins: PasCraftPluginManager,
@@ -196,7 +198,9 @@ impl PasCraftWorkspace {
     /// `config`: onde ficam as escolhas da pessoa.
     pub fn new(wake: Wake, config: &Path) -> Self {
         let packages = PasCraftPackageManager::new(config, wake.clone());
+        let (options, problem) = PasCraftOptionsManager::new(config);
         Self {
+            options,
             designer: PasCraftDesigner::new(packages.refs(), wake.clone()),
             packages,
             plugins: PasCraftPluginManager::new(config, wake.clone()),
@@ -209,7 +213,7 @@ impl PasCraftWorkspace {
             documents: Vec::new(),
             active: None,
             project: None,
-            messages: Vec::new(),
+            messages: problem.map(|p| Message::new(Severity::Warning, p)).into_iter().collect(),
             status: String::new(),
             conflict: None,
             reveal_cursor: false,

@@ -1797,6 +1797,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "skrifa",
  "winresource",
 ]
 

@@ -111,6 +111,7 @@ fn main() {
         ("executar", Tool::Run),
         ("depurar", Tool::Debug),
         ("parar", Tool::Stop),
+        ("opcoes", Tool::Options),
         ("pacotes", Tool::Packages),
     ];
     for (name, tool) in tools {

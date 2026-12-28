@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use eframe::egui::{self, Color32, Key, TextEdit, Ui, vec2};
+use eframe::egui::{self, Key, TextEdit, Ui, vec2};
 
 use super::pascraft_theme as theme;
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
@@ -261,7 +261,7 @@ impl PasCraftInspectorView {
             }
             "text" => self.text(ui, component, prop, ui.available_width(), actions),
             _ => {
-                let text = egui::RichText::new(&prop.value).color(theme::WEAK_TEXT);
+                let text = egui::RichText::new(&prop.value).color(theme::weak_text());
                 ui.add(egui::Label::new(text).truncate());
             }
         }
@@ -390,7 +390,7 @@ fn selector(ui: &mut Ui, design: &Design, actions: &mut Vec<Action>) {
     let title = |c: &Component| format!("{}: {}", c.name, c.class);
     let selected = design.find(&design.selected).map_or(form.clone(), title);
     egui::ComboBox::from_id_salt("components")
-        .selected_text(egui::RichText::new(selected).strong().color(Color32::WHITE))
+        .selected_text(egui::RichText::new(selected).strong().color(theme::text()))
         .width(ui.available_width())
         .truncate()
         .height(420.0)

@@ -23,6 +23,7 @@
 4. **Analisador de Pascal em Rust. Feita.** Autocompletar, ir para a declaração e erros enquanto digita.
 5. **Componentes e plugins. Feita.** Instalar um pacote recompila só o `host`. Plugins rodam em processo separado, por uma API que nossos painéis já usam desde a etapa 2.
 6. **Depurador. Feita.** Por último, por ser grande e independente do resto.
+7. **Personalização. Primeira parte feita.** Temas, cores, fonte e ajustes do editor. Depois: atalhos, quebra de linha na margem, minimapa.
 
 ## Como vamos trabalhar
 - Cada etapa termina com testes automáticos e com você testando antes do commit.

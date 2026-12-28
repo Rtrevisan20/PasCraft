@@ -62,7 +62,7 @@ impl PasCraftDebugView {
                 ui.label("O programa terminou.");
             }
             DebugStatus::Paused if !debugger.text.is_empty() => {
-                ui.colored_label(theme::WARNING, &debugger.text);
+                ui.colored_label(theme::warning(), &debugger.text);
             }
             DebugStatus::Paused => {}
         }
@@ -80,29 +80,29 @@ impl PasCraftDebugView {
         commands: &mut Vec<Command>,
     ) {
         let half = ui.available_width() * 0.36;
-        ui.label(RichText::new("Variáveis").color(theme::ACCENT));
+        ui.label(RichText::new("Variáveis").color(theme::accent()));
         egui::Grid::new("locals").num_columns(2).min_col_width(half).max_col_width(half * 1.7).show(
             ui,
             |ui| {
                 for variable in &debugger.locals {
                     let Variable { name, kind, value } = variable;
-                    value_row(ui, name, kind, value, theme::TEXT);
+                    value_row(ui, name, kind, value, theme::text());
                     ui.end_row();
                 }
             },
         );
         ui.add_space(10.0);
 
-        ui.label(RichText::new("Expressões").color(theme::ACCENT));
+        ui.label(RichText::new("Expressões").color(theme::accent()));
         for (index, watch) in watches.iter().enumerate() {
             ui.horizontal(|ui| {
                 if ui.small_button("×").on_hover_text("Remover").clicked() {
                     commands.push(Command::RemoveWatch(index));
                 }
                 let (value, color) = match debugger.values.get(watch) {
-                    Some(Some(Ok(value))) => (value.as_str(), theme::TEXT),
-                    Some(Some(Err(error))) => (error.as_str(), theme::WARNING),
-                    _ => ("...", theme::WEAK_TEXT),
+                    Some(Some(Ok(value))) => (value.as_str(), theme::text()),
+                    Some(Some(Err(error))) => (error.as_str(), theme::warning()),
+                    _ => ("...", theme::weak_text()),
                 };
                 value_row(ui, &format!("{watch} ="), "", value, color);
             });
@@ -121,7 +121,7 @@ impl PasCraftDebugView {
         }
         ui.add_space(10.0);
 
-        ui.label(RichText::new("Chamadas").color(theme::ACCENT));
+        ui.label(RichText::new("Chamadas").color(theme::accent()));
         for (index, frame) in debugger.stack.iter().enumerate() {
             // Marcas do compilador, não rotinas
             if frame.name.starts_with("DEBUGEND_") || frame.name.starts_with("DEBUGSTART_") {
@@ -133,7 +133,7 @@ impl PasCraftDebugView {
                 line => format!("  linha {line}"),
             };
             let text = RichText::new(format!("{name}{place}")).monospace();
-            let text = if frame.line == 0 { text.color(theme::WEAK_TEXT) } else { text };
+            let text = if frame.line == 0 { text.color(theme::weak_text()) } else { text };
             let row = ui.selectable_label(index == debugger.frame, text);
             if row.on_hover_text(&frame.file).clicked() {
                 commands.push(Command::SelectFrame(index));

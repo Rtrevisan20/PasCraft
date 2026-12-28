@@ -28,11 +28,11 @@ pub struct PasCraftCompletionView {
 
 fn kind_color(kind: SymbolKind) -> Color32 {
     match kind {
-        SymbolKind::Type | SymbolKind::Unit => theme::ACCENT,
-        SymbolKind::Property => theme::WARNING,
-        SymbolKind::Var | SymbolKind::Const => Color32::from_rgb(0xB5, 0xCE, 0xA8),
-        SymbolKind::Keyword => Color32::from_rgb(0x66, 0xCD, 0xFF),
-        _ => Color32::from_rgb(0xC5, 0x9A, 0xE0),
+        SymbolKind::Type | SymbolKind::Unit => theme::accent(),
+        SymbolKind::Property => theme::warning(),
+        SymbolKind::Var | SymbolKind::Const => theme::number(),
+        SymbolKind::Keyword => theme::keyword(),
+        _ => theme::routine(),
     }
 }
 
@@ -143,8 +143,8 @@ impl PasCraftCompletionView {
             .show(ui.ctx(), |ui| {
                 let (area, response) = ui.allocate_exact_size(size, Sense::click());
                 let painter = ui.painter_at(area);
-                painter.rect_filled(area, 4.0, theme::PANEL);
-                let border = egui::Stroke::new(1.0, theme::BORDER);
+                painter.rect_filled(area, 4.0, theme::panel());
+                let border = egui::Stroke::new(1.0, theme::border());
                 painter.rect_stroke(area, 4.0, border, egui::StrokeKind::Inside);
                 if response.hovered() {
                     let scroll = ui.input(|i| i.smooth_scroll_delta().y);
@@ -170,7 +170,7 @@ impl PasCraftCompletionView {
                         vec2(area.width() - 8.0, row),
                     );
                     if self.top + line == self.selected {
-                        painter.rect_filled(band, 3.0, theme::SELECTION);
+                        painter.rect_filled(band, 3.0, theme::selection());
                     }
                     let text = |x: f32, text: &str, size: f32, color: Color32| {
                         let at = pos2(band.left() + x, band.center().y);
@@ -178,8 +178,8 @@ impl PasCraftCompletionView {
                         painter.text(at, Align2::LEFT_CENTER, text, font, color).right()
                     };
                     text(6.0, item.kind.word(), FONT - 2.0, kind_color(item.kind));
-                    let end = text(96.0, &item.name, FONT, theme::TEXT);
-                    text(end - band.left(), &item.detail, FONT, theme::WEAK_TEXT);
+                    let end = text(96.0, &item.name, FONT, theme::text());
+                    text(end - band.left(), &item.detail, FONT, theme::weak_text());
                 }
                 if self.shown.len() > rows {
                     let height = area.height() - 8.0;
@@ -188,7 +188,7 @@ impl PasCraftCompletionView {
                         pos2(area.right() - 5.0, area.top() + 4.0 + self.top as f32 * part),
                         vec2(3.0, (rows as f32 * part).max(12.0)),
                     );
-                    painter.rect_filled(bar, 1.5, theme::BORDER);
+                    painter.rect_filled(bar, 1.5, theme::border());
                 }
             });
         chosen

@@ -123,7 +123,7 @@ impl PasCraftDesignerView {
         if let Some(error) = &controller.load_error {
             self.origin = None;
             let text = format!("Não foi possível abrir o formulário.\n{error}");
-            ui.centered_and_justified(|ui| ui.colored_label(theme::WARNING, text));
+            ui.centered_and_justified(|ui| ui.colored_label(theme::warning(), text));
             return;
         }
         if controller.image.is_empty() {
@@ -160,13 +160,13 @@ impl PasCraftDesignerView {
     fn paint_form(&self, ui: &Ui, form: Rect, caption: &str) {
         let painter = ui.painter();
         let title = Rect::from_min_max(form.min - vec2(0.0, TITLE_HEIGHT), form.right_top());
-        painter.rect_filled(title, 0.0, theme::FIELD);
+        painter.rect_filled(title, 0.0, theme::field());
         painter.with_clip_rect(title.intersect(ui.clip_rect())).text(
             title.left_center() + vec2(10.0, 0.0),
             egui::Align2::LEFT_CENTER,
             caption,
             FontId::proportional(13.0),
-            theme::TEXT,
+            theme::text(),
         );
         if let Some(texture) = &self.texture {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -175,7 +175,7 @@ impl PasCraftDesignerView {
         painter.rect_stroke(
             title.union(form),
             0.0,
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, theme::border()),
             StrokeKind::Outside,
         );
     }
@@ -329,15 +329,15 @@ impl PasCraftDesignerView {
                 form.min + vec2(c.x as f32, c.y as f32),
                 vec2(c.width as f32, c.height as f32),
             );
-            painter.rect_filled(place, 3.0, theme::FIELD);
-            painter.rect_stroke(place, 3.0, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+            painter.rect_filled(place, 3.0, theme::field());
+            painter.rect_stroke(place, 3.0, Stroke::new(1.0, theme::border()), StrokeKind::Inside);
             icons::component(&painter, place.shrink(5.0), &c.class);
         }
         if selected.is_some_and(|c| c.shown) {
-            painter.rect_stroke(frame, 0.0, Stroke::new(1.5, theme::ACCENT), StrokeKind::Outside);
+            painter.rect_stroke(frame, 0.0, Stroke::new(1.5, theme::accent()), StrokeKind::Outside);
         }
         for (at, _) in handles {
-            painter.rect_filled(Rect::from_center_size(at, Vec2::splat(6.0)), 0.0, theme::ACCENT);
+            painter.rect_filled(Rect::from_center_size(at, Vec2::splat(6.0)), 0.0, theme::accent());
         }
     }
 

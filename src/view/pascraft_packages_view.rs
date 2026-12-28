@@ -32,7 +32,7 @@ fn row(ui: &mut Ui, package: &PackageInfo, button: &str, enabled: bool) -> bool 
                     &package.description
                 };
                 if !about.is_empty() {
-                    let text = RichText::new(about).small().color(theme::WEAK_TEXT);
+                    let text = RichText::new(about).small().color(theme::weak_text());
                     ui.add(egui::Label::new(text).truncate()).on_hover_text(about);
                 }
             });
@@ -50,12 +50,12 @@ fn show_plugins(ui: &mut Ui, manager: &PasCraftPluginManager, commands: &mut Vec
     }
     ui.add_space(4.0);
     let help = "Um plugin é um programa com acesso aos seus arquivos. Instale só os de quem você confia.";
-    ui.label(RichText::new(help).color(theme::WEAK_TEXT));
+    ui.label(RichText::new(help).color(theme::weak_text()));
     ui.separator();
     let height = ui.available_height() - 34.0;
     egui::ScrollArea::vertical().auto_shrink(false).max_height(height).show(ui, |ui| {
         if manager.plugins.is_empty() {
-            ui.label(RichText::new("Nenhum plugin instalado.").color(theme::WEAK_TEXT));
+            ui.label(RichText::new("Nenhum plugin instalado.").color(theme::weak_text()));
         }
         for plugin in &manager.plugins {
             ui.horizontal(|ui| {
@@ -72,14 +72,14 @@ fn show_plugins(ui: &mut Ui, manager: &PasCraftPluginManager, commands: &mut Vec
                         let name = ui.strong(&plugin.manifest.name);
                         name.on_hover_text(plugin.file.display().to_string());
                         let about = RichText::new(&plugin.manifest.description).small();
-                        ui.add(egui::Label::new(about.color(theme::WEAK_TEXT)).truncate());
+                        ui.add(egui::Label::new(about.color(theme::weak_text())).truncate());
                         match &plugin.state {
                             PluginState::Starting => {
                                 ui.label("Abrindo...");
                             }
                             PluginState::Running => {}
                             PluginState::Stopped(reason) => {
-                                ui.colored_label(theme::ERROR, reason);
+                                ui.colored_label(theme::error(), reason);
                             }
                         }
                     });
@@ -156,16 +156,16 @@ impl PasCraftPackagesView {
                 });
             }
             (None, Some(Ok(text))) => {
-                ui.colored_label(theme::ACCENT, text);
+                ui.colored_label(theme::accent(), text);
             }
             (None, Some(Err(text))) => {
                 egui::ScrollArea::vertical().id_salt("error").max_height(90.0).show(ui, |ui| {
-                    ui.colored_label(theme::ERROR, text);
+                    ui.colored_label(theme::error(), text);
                 });
             }
             (None, None) => {
                 let help = "Os componentes instalados aparecem na paleta de todos os projetos.";
-                ui.label(RichText::new(help).color(theme::WEAK_TEXT));
+                ui.label(RichText::new(help).color(theme::weak_text()));
             }
         }
         ui.separator();
@@ -179,7 +179,7 @@ impl PasCraftPackagesView {
         egui::ScrollArea::vertical().auto_shrink(false).max_height(height).show(ui, |ui| {
             let installed = manager.installed().to_vec();
             if !installed.is_empty() {
-                ui.label(RichText::new("Instalados").color(theme::ACCENT));
+                ui.label(RichText::new("Instalados").color(theme::accent()));
                 ui.separator();
             }
             for package in installed.iter().filter(shown) {
@@ -187,7 +187,7 @@ impl PasCraftPackagesView {
                     commands.push(Command::UninstallPackage(package.name.clone()));
                 }
             }
-            ui.label(RichText::new("Disponíveis no Lazarus").color(theme::ACCENT));
+            ui.label(RichText::new("Disponíveis no Lazarus").color(theme::accent()));
             ui.separator();
             for package in manager.available().iter().filter(shown) {
                 let here = installed.iter().any(|p| p.name.eq_ignore_ascii_case(&package.name));

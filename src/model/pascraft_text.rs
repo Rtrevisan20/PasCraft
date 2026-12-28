@@ -314,12 +314,13 @@ impl TextBuffer {
         self.replace(start, end, "");
     }
 
-    /// Recua ou avança as linhas selecionadas em dois espaços.
-    pub fn indent(&mut self, back: bool) {
+    /// Recua ou avança as linhas selecionadas em `size` espaços.
+    pub fn indent(&mut self, back: bool, size: usize) {
+        let spaces = " ".repeat(size);
         let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
         if start.line == end.line && !back {
             let column = self.lines[start.line][..start.byte].chars().count();
-            self.insert(if column.is_multiple_of(2) { "  " } else { " " });
+            self.insert(&spaces[column % size..]);
             return;
         }
         // Uma linha com só o começo selecionado fica de fora
@@ -327,13 +328,15 @@ impl TextBuffer {
         let text: Vec<String> = self.lines[start.line..=last]
             .iter()
             .map(|line| match back {
-                true => line
-                    .strip_prefix("  ")
-                    .or_else(|| line.strip_prefix([' ', '\t']))
-                    .unwrap_or(line)
-                    .to_owned(),
+                true => match line.strip_prefix('\t') {
+                    Some(rest) => rest.to_owned(),
+                    None => {
+                        let blank = line.len() - line.trim_start_matches(' ').len();
+                        line[blank.min(size)..].to_owned()
+                    }
+                },
                 false if line.is_empty() => String::new(),
-                false => format!("  {line}"),
+                false => format!("{spaces}{line}"),
             })
             .collect();
         let (from, to) = (Pos::new(start.line, 0), Pos::new(last, self.lines[last].len()));
@@ -459,9 +462,9 @@ mod tests {
     fn indents_and_finds() {
         let mut b = TextBuffer::new("a\nAÇÃO b\n");
         b.select_all();
-        b.indent(false);
+        b.indent(false, 2);
         assert_eq!(b.text(), "  a\n  AÇÃO b\n");
-        b.indent(true);
+        b.indent(true, 2);
         assert_eq!(b.text(), "a\nAÇÃO b\n");
         assert!(b.find_next("ação"));
         assert_eq!(b.selected_text(), "AÇÃO");
@@ -488,7 +491,7 @@ mod tests {
                 1 => b.new_line(),
                 2 => b.backspace(next(2) == 0),
                 3 => b.delete(next(2) == 0),
-                4 => b.indent(next(2) == 0),
+                4 => b.indent(next(2) == 0, 1 + next(4)),
                 5 => b.insert("x\ny\n"),
                 6 => b.undo(),
                 _ => b.redo(),
