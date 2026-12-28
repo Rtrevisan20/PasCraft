@@ -218,6 +218,30 @@ impl Pen<'_> {
     }
 }
 
+/// Os componentes da LCL que têm um desenho aqui.
+pub const COMPONENTS: &[&str] = &[
+    "TMainMenu", "TPopupMenu", "TBitBtn", "TSpeedButton", "TButton", "TLabel", "TEdit", "TMemo",
+    "TToggleBox", "TCheckBox", "TRadioButton", "TListBox", "TComboBox", "TScrollBar", "TGroupBox",
+    "TStaticText", "TRadioGroup", "TCheckGroup", "TPanel", "TImage", "TShape", "TBevel",
+    "TPaintBox", "TNotebook", "TLabeledEdit", "TSplitter", "TTrayIcon", "TControlBar",
+    "TFlowPanel", "TTimer", "TIdleTimer", "TTrackBar", "TProgressBar", "TTreeView", "TListView",
+    "TStatusBar", "TToolBar", "TCoolBar", "TUpDown", "TPageControl", "TTabControl",
+    "THeaderControl", "TMaskEdit", "TCheckListBox", "TScrollBox", "TApplicationProperties",
+    "TStringGrid", "TDrawGrid", "TImageList", "TOpenDialog", "TSaveDialog",
+    "TSelectDirectoryDialog", "TColorDialog", "TFontDialog", "TFindDialog", "TReplaceDialog",
+    "TTaskDialog", "TColorButton", "TSpinEdit", "TFloatSpinEdit", "TArrow", "TCalendar",
+    "TPairSplitter", "TOpenPictureDialog", "TSavePictureDialog", "TCalendarDialog",
+    "TCalculatorDialog", "TDBNavigator", "TDBText", "TDBEdit", "TDBMemo", "TDBImage", "TDBListBox",
+    "TDBLookupListBox", "TDBComboBox", "TDBLookupComboBox", "TDBCheckBox", "TDBRadioGroup",
+    "TDBCalendar", "TDBGroupBox", "TDBDateEdit", "TDBGrid", "TEditButton", "TFileNameEdit",
+    "TDirectoryEdit", "TDateEdit", "TTimeEdit", "TCalcEdit", "TActionList", "TFileListBox",
+    "TFilterComboBox", "TComboBoxEx", "TCheckComboBox", "TColorBox", "TColorListBox",
+    "TValueListEditor", "TButtonPanel", "TLazComponentQueue", "THTMLHelpDatabase",
+    "THTMLBrowserHelpViewer", "TPopupNotifier", "TAsyncProcess", "TShellTreeView",
+    "TShellListView", "TXMLPropStorage", "TIniPropStorage", "TJSONPropStorage", "TDataSource",
+    "TMenuItem", "TTabSheet", "TToolButton", "TAction",
+];
+
 /// O ícone de um componente, pelo nome da classe. Falso se ele não tem um desenho próprio.
 pub fn component(painter: &Painter, rect: Rect, class: &str) -> bool {
     let name = class.strip_prefix('T').unwrap_or(class);
@@ -624,6 +648,26 @@ fn draw(p: &Pen, name: &str) -> bool {
         _ => return false,
     }
     true
+}
+
+/// O símbolo do PasCraft: o Triângulo de Pascal. O mesmo de `imagens/logo/simbolo.svg`.
+pub fn logo(painter: &Painter, rect: Rect) {
+    let p = Pen::new(painter, rect);
+    let top = Color32::from_rgb(92, 196, 248);
+    let middle = Color32::from_rgb(57, 165, 236);
+    let base = Color32::from_rgb(33, 128, 210);
+    let two = Color32::from_rgb(248, 183, 62);
+    let blocks = [
+        (6.0, 0.0, top),
+        (3.0, 6.0, middle),
+        (9.0, 6.0, middle),
+        (0.0, 12.0, base),
+        (6.0, 12.0, two),
+        (12.0, 12.0, base),
+    ];
+    for (x, y, color) in blocks {
+        painter.rect_filled(p.area(x, y, 4.0, 4.0), 0.94 * p.scale, color);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

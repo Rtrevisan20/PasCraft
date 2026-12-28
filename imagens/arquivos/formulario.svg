@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="260" y1="16" x2="260" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dfe8ef"/>
+    </linearGradient>
+  </defs>
+  <title>formulario</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path id="folha" d="M112 16 L328 16 L432 120 L432 472 C432 485.255 421.255 496 408 496 L112 496 C98.745 496 88 485.255 88 472 L88 40 C88 26.745 98.745 16 112 16 Z" fill="url(#linear-gradient-1)" stroke="#7e95a8" stroke-width="12" stroke-linejoin="round"/>
+    <path id="dobra" d="M328 16 L328 96 C328 109.255 338.745 120 352 120 L432 120 Z" fill="#c3d1dc" stroke="#7e95a8" stroke-width="12" stroke-linejoin="round"/>
+    <path id="janela" d="M156 200 L364 200 C375.046 200 384 208.954 384 220 L384 396 C384 407.046 375.046 416 364 416 L156 416 C144.954 416 136 407.046 136 396 L136 220 C136 208.954 144.954 200 156 200 Z" fill="#ffffff" stroke="#2180d2" stroke-width="16" stroke-miterlimit="10"/>
+    <path id="titulo" d="M156 200 L364 200 C375.046 200 384 208.954 384 220 L384 240 C384 251.046 375.046 260 364 260 L156 260 C144.954 260 136 251.046 136 240 L136 220 C136 208.954 144.954 200 156 200 Z" fill="#2180d2" stroke="#2180d2" stroke-width="16" stroke-miterlimit="10"/>
+    <path id="botao" d="M258 320 L338 320 C345.732 320 352 326.268 352 334 L352 366 C352 373.732 345.732 380 338 380 L258 380 C250.268 380 244 373.732 244 366 L244 334 C244 326.268 250.268 320 258 320 Z" fill="#f2a32b"/>
+  </g>
+</svg>

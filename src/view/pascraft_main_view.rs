@@ -387,8 +387,12 @@ impl PasCraftMainView {
 
     fn welcome(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
         ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.3);
-            ui.heading("PasCraft");
+            ui.add_space(ui.available_height() * 0.2);
+            let (logo, _) =
+                ui.allocate_exact_size(egui::Vec2::splat(112.0), egui::Sense::hover());
+            icons::logo(ui.painter(), logo);
+            ui.add_space(20.0);
+            ui.heading(RichText::new("PasCraft").size(30.0));
             ui.add_space(12.0);
             if ui.button("Novo projeto").clicked() {
                 commands.extend(self.new_project().map(Command::NewProject));

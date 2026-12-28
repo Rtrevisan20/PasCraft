@@ -1,4 +1,9 @@
-# PasCraft
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="imagens/logo/pascraft-fundo-escuro.svg">
+    <img src="imagens/logo/pascraft-fundo-claro.svg" alt="PasCraft" width="480">
+  </picture>
+</p>
 
 IDE de Pascal feita do zero em Rust. Usa o compilador FPC e os componentes da LCL, e gera
 arquivos `.pas` e `.lfm` normais, que o Lazarus também abre.
