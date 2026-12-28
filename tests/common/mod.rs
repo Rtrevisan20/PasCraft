@@ -112,6 +112,15 @@ impl Window {
         self.settle();
     }
 
+    pub fn double_click(&mut self, pos: Pos2) {
+        self.time += 5.0; // longe de qualquer clique anterior
+        self.frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false, true, false] {
+            self.button(pos, pressed);
+        }
+        self.settle();
+    }
+
     pub fn key(&mut self, key: Key) {
         self.key_with(key, Modifiers::NONE);
     }

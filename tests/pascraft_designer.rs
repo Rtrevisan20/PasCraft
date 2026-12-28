@@ -6,7 +6,7 @@ use std::process::Command as Process;
 use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
-use eframe::egui::{Event, Key};
+use eframe::egui::{Event, Key, Modifiers};
 use pascraft::controller::pascraft_designer::{Action, HostStatus};
 use pascraft::controller::pascraft_workspace::Command;
 
@@ -60,6 +60,62 @@ fn draws_moves_edits_and_deletes() {
     window.key(Key::Delete);
     assert_eq!(window.designer().design.components.len(), 1, "o filho vai junto");
     assert!(!window.code().contains("Panel1") && !window.code().contains("CheckBox1"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn resizes_and_undoes() {
+    let dir = temp_dir("resize");
+    let mut window = Window::new_project(&dir);
+    let empty = window.lfm();
+    window.add("TButton", 40.0, 48.0);
+    let added = window.lfm();
+    let size = |w: &Window| {
+        let c = w.designer().design.find("Button1").unwrap();
+        (c.left, c.top, c.width, c.height)
+    };
+    assert_eq!(size(&window), (40, 48, 75, 25));
+
+    // A alça de baixo à direita
+    let (from, middle, to) =
+        (window.at(115.0, 73.0), window.at(130.0, 80.0), window.at(168.0, 104.0));
+    window.button(from, true);
+    window.frame(vec![Event::PointerMoved(middle)]);
+    window.settle();
+    window.frame(vec![Event::PointerMoved(to)]);
+    window.button(to, false);
+    window.settle();
+    assert_eq!(size(&window), (40, 48, 128, 56));
+
+    // O arrasto inteiro é um passo de desfazer
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    assert_eq!(window.lfm(), added);
+    window.key_with(Key::Y, Modifiers::COMMAND);
+    assert_eq!(size(&window), (40, 48, 128, 56));
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    assert_eq!(window.lfm(), empty);
+    assert!(!window.code().contains("Button1"), "a declaração também sai");
+    window.key_with(Key::Y, Modifiers::COMMAND);
+    assert!(window.code().contains("Button1: TButton;"));
+
+    // O formulário, pela borda direita
+    let blank = window.at(400.0, 280.0);
+    window.click(blank);
+    let (from, to) = (window.at(480.0, 160.0), window.at(560.0, 160.0));
+    window.button(from, true);
+    window.frame(vec![Event::PointerMoved(to)]);
+    window.button(to, false);
+    window.settle();
+    assert_eq!((window.designer().design.width, window.designer().design.height), (560, 320));
+    assert!(window.lfm().contains("  Width = 560") && window.lfm().contains("  Left = 300"));
+
+    window.run(Command::Save { overwrite: false });
+    assert!(!window.view.workspace.any_modified());
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    assert!(window.view.workspace.any_modified());
+    window.key_with(Key::Y, Modifiers::COMMAND);
+    assert!(!window.view.workspace.any_modified(), "voltou ao que está no disco");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

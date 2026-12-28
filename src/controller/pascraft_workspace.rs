@@ -13,7 +13,7 @@ use crate::model::pascraft_highlight::{Language, LineStates};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_project::{Project, create_project};
 use crate::model::pascraft_text::{Pos, TextBuffer};
-use crate::model::pascraft_unit_sync::sync_fields;
+use crate::model::pascraft_unit_sync::{add_method, sync_fields};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -454,6 +454,28 @@ impl PasCraftWorkspace {
                     self.status =
                         format!("A classe {} não está em {}.", change.class, document.name());
                 }
+            }
+        }
+
+        for request in std::mem::take(&mut self.designer.methods) {
+            let Some(index) = self.documents.iter().position(|d| d.id == request.form) else {
+                continue;
+            };
+            let document = &mut self.documents[index];
+            let source = document.buffer.text();
+            let method = &request.method;
+            let code =
+                add_method(&source, &request.class, &method.name, &method.params, &method.result);
+            let Some((text, line)) = code else {
+                self.status = format!("A classe {} não está em {}.", request.class, document.name());
+                continue;
+            };
+            replace_changed_part(&mut document.buffer, &source, &text);
+            let end = document.buffer.lines()[line].len();
+            document.buffer.move_to(Pos::new(line, end), false);
+            if self.active == Some(index) {
+                document.show_form = false;
+                self.reveal_cursor = true;
             }
         }
 

@@ -8,11 +8,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::pascraft_host::{Host, HostEvent, Reply};
+use super::pascraft_host::{Host, HostEvent, Method, Reply};
 use super::pascraft_host_build::lazarus_dir;
 use crate::model::pascraft_design::{Component, Design};
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Passos de desfazer guardados por formulário.
+const MAX_HISTORY: usize = 200;
 
 /// Depois disso a IDE oferece reiniciar o designer.
 const SLOW_REPLY: Duration = Duration::from_secs(5);
@@ -22,7 +25,13 @@ pub enum Action {
     Restart,
     Select(String),
     Add { class: String, parent: String, left: i32, top: i32 },
-    Move { name: String, left: i32, top: i32 },
+    /// Move e, se houver tamanho, redimensiona. `gesture`: os passos de um mesmo arrasto
+    /// viram um só no desfazer.
+    Move { name: String, left: i32, top: i32, size: Option<(i32, i32)>, gesture: u64 },
+    /// Liga um método a um evento e vai para o código. Vazio: o evento ou o nome usual.
+    LinkEvent { name: String, prop: String, method: String },
+    Undo,
+    Redo,
     SetProperty { name: String, prop: String, value: String },
     Delete(String),
 }
@@ -40,6 +49,20 @@ pub struct Form {
     pub lfm: String,
     pub modified: bool,
     components: Vec<Component>,
+    /// O .lfm como está no disco, na forma em que o designer o grava.
+    saved: Option<String>,
+    undo: Vec<String>,
+    redo: Vec<String>,
+    /// Arrasto do último passo de desfazer.
+    gesture: u64,
+}
+
+/// Um método que precisa existir no código do formulário.
+#[derive(Debug)]
+pub struct MethodRequest {
+    pub form: u64,
+    pub class: String,
+    pub method: Method,
 }
 
 /// Componentes que entraram, saíram ou mudaram de nome: o .pas precisa acompanhar.
@@ -51,11 +74,21 @@ pub struct FormChange {
     pub new: Vec<Component>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Request {
+    /// Abrir o formulário no processo.
+    Load,
+    Edit { gesture: u64 },
+    /// Voltar ou avançar no histórico.
+    Undo,
+    Redo,
+}
+
 struct Pending {
     id: u64,
     sent: Instant,
     form: u64,
-    load: bool,
+    request: Request,
 }
 
 pub struct PasCraftDesigner {
@@ -68,6 +101,7 @@ pub struct PasCraftDesigner {
     /// Por que o formulário atual não pôde ser aberto.
     pub load_error: Option<String>,
     pub changes: Vec<FormChange>,
+    pub methods: Vec<MethodRequest>,
     forms: HashMap<u64, Form>,
     /// O formulário na tela e o que o processo tem aberto.
     current: Option<u64>,
@@ -88,6 +122,7 @@ impl PasCraftDesigner {
             message: String::new(),
             load_error: None,
             changes: Vec::new(),
+            methods: Vec::new(),
             forms: HashMap::new(),
             current: None,
             loaded: None,
@@ -122,6 +157,7 @@ impl PasCraftDesigner {
     pub fn mark_saved(&mut self, id: u64) {
         if let Some(form) = self.forms.get_mut(&id) {
             form.modified = false;
+            form.saved = Some(form.lfm.clone());
         }
     }
 
@@ -145,7 +181,7 @@ impl PasCraftDesigner {
         let Some(id) = self.current else { return };
         let Some(form) = self.forms.get(&id) else { return };
         let command = json!({"cmd": "load", "lfm": form.lfm});
-        self.send(command, true);
+        self.send(command, Request::Load);
     }
 
     pub fn host_pid(&self) -> Option<u32> {
@@ -162,11 +198,11 @@ impl PasCraftDesigner {
             && self.pending.first().is_some_and(|p| p.sent.elapsed() > SLOW_REPLY)
     }
 
-    fn send(&mut self, mut command: Value, load: bool) {
+    fn send(&mut self, mut command: Value, request: Request) {
         let Some(form) = self.current else { return };
         self.next_id += 1;
         command["id"] = self.next_id.into();
-        self.pending.push(Pending { id: self.next_id, sent: Instant::now(), form, load });
+        self.pending.push(Pending { id: self.next_id, sent: Instant::now(), form, request });
         self.host.send(command.to_string());
     }
 
@@ -185,14 +221,34 @@ impl PasCraftDesigner {
             return;
         }
         let selected = self.design.selected.clone();
+        let mut request = Request::Edit { gesture: 0 };
         let command = match action {
             Action::Restart => return,
             Action::Select(name) => json!({"cmd": "select", "name": name, "selected": name}),
             Action::Add { class, parent, left, top } => {
                 json!({"cmd": "add", "class": class, "parent": parent, "left": left, "top": top})
             }
-            Action::Move { name, left, top } => {
-                json!({"cmd": "move", "name": name, "left": left, "top": top, "selected": name})
+            Action::Move { name, left, top, size, gesture } => {
+                request = Request::Edit { gesture };
+                let (width, height) = size.unwrap_or((-1, -1));
+                json!({"cmd": "move", "name": name, "left": left, "top": top, "width": width,
+                       "height": height, "selected": name})
+            }
+            Action::LinkEvent { name, prop, method } => {
+                json!({"cmd": "event", "name": name, "prop": prop, "value": method,
+                       "selected": name})
+            }
+            Action::Undo | Action::Redo => {
+                // Um passo por vez: o próximo depende do resultado deste
+                if self.busy() {
+                    return;
+                }
+                let Some(form) = self.current.and_then(|id| self.forms.get(&id)) else { return };
+                let undo = action == Action::Undo;
+                let list = if undo { &form.undo } else { &form.redo };
+                let Some(lfm) = list.last() else { return };
+                request = if undo { Request::Undo } else { Request::Redo };
+                json!({"cmd": "load", "lfm": lfm, "selected": selected})
             }
             Action::SetProperty { name, prop, value } => {
                 json!({"cmd": "set", "name": name, "prop": prop, "value": value,
@@ -200,7 +256,7 @@ impl PasCraftDesigner {
             }
             Action::Delete(name) => json!({"cmd": "delete", "name": name}),
         };
-        self.send(command, false);
+        self.send(command, request);
     }
 
     /// Recolhe o que o processo respondeu. Chamado a cada quadro.
@@ -223,7 +279,7 @@ impl PasCraftDesigner {
         let pending = self.pending.remove(index);
         let on_screen = self.current == Some(pending.form);
         if let Some(error) = reply.error {
-            if pending.load && on_screen {
+            if pending.request == Request::Load && on_screen {
                 self.load_error = Some(error);
             } else {
                 self.message = error;
@@ -233,12 +289,41 @@ impl PasCraftDesigner {
         if let Some(warning) = reply.warning {
             self.message = warning;
         }
-        if pending.load {
+        if pending.request == Request::Load {
             self.loaded = Some(pending.form);
         }
         if let (Some(form), Some(lfm)) = (self.forms.get_mut(&pending.form), reply.lfm) {
-            if !pending.load {
-                form.modified |= lfm != form.lfm;
+            let changed = lfm != form.lfm;
+            match pending.request {
+                Request::Load => {
+                    if form.saved.is_none() {
+                        form.saved = Some(lfm.clone());
+                    }
+                }
+                Request::Edit { gesture } if changed => {
+                    if gesture == 0 || gesture != form.gesture {
+                        form.undo.push(form.lfm.clone());
+                        if form.undo.len() > MAX_HISTORY {
+                            form.undo.remove(0);
+                        }
+                    }
+                    form.gesture = gesture;
+                    form.redo.clear();
+                }
+                Request::Edit { .. } => {}
+                Request::Undo => {
+                    form.undo.pop();
+                    form.redo.push(form.lfm.clone());
+                    form.gesture = 0;
+                }
+                Request::Redo => {
+                    form.redo.pop();
+                    form.undo.push(form.lfm.clone());
+                    form.gesture = 0;
+                }
+            }
+            if pending.request != Request::Load {
+                form.modified = form.saved.as_ref() != Some(&lfm);
                 let same = form.components.len() == reply.components.len()
                     && form
                         .components
@@ -256,6 +341,10 @@ impl PasCraftDesigner {
             }
             form.lfm = lfm;
             form.components = reply.components.clone();
+        }
+        if let Some(method) = reply.method {
+            let class = reply.form_class.clone();
+            self.methods.push(MethodRequest { form: pending.form, class, method });
         }
         if let Some(form) = reply.form.filter(|_| on_screen) {
             self.design = Design {

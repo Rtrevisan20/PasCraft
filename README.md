@@ -3,7 +3,7 @@
 IDE de Pascal feita do zero em Rust. Usa o compilador FPC e os componentes da LCL, e gera
 arquivos `.pas` e `.lfm` normais, que o Lazarus também abre.
 
-**Estado: em desenvolvimento, etapa 2 de 6.** Já dá para criar um projeto, desenhar
+**Estado: em desenvolvimento, etapa 3 de 6.** Já dá para criar um projeto, desenhar
 formulários, escrever código, compilar e executar. O plano está em [PLANO.md](PLANO.md).
 
 ## Usar
@@ -26,7 +26,11 @@ Clicar em um erro leva até a linha. No designer:
 
 - Escolha um componente à esquerda e clique no formulário.
 - Arraste para mover, encaixando na grade de 8 pontos. Com Alt, sem grade.
-- Setas movem de 1 em 1, Delete apaga.
+- As alças mudam o tamanho, também do formulário.
+- Setas movem de 1 em 1; com Shift, mudam o tamanho. Delete apaga.
+- Dois cliques criam o evento mais usado do componente e abrem o código dele. Os outros
+  ficam na aba Eventos do Inspetor.
+- Ctrl+Z desfaz, Ctrl+Y refaz.
 - As propriedades ficam à direita. Enter confirma, Esc desiste.
 
 ## Como funciona
@@ -38,7 +42,7 @@ Clicar em um erro leva até a linha. No designer:
 
 ## Limites de hoje
 
-- Ainda não há autocompletar, depurador, instalação de componentes nem criação de eventos.
+- Ainda não há autocompletar, depurador nem instalação de componentes.
 - O designer conhece poucos componentes. Um formulário com outros não abre, mas o código
   continua editável e o `.lfm` não é alterado.
 - Dos modos de compilação do Lazarus, só o padrão é usado.

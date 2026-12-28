@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
 use eframe::egui::{Key, Modifiers};
+use pascraft::controller::pascraft_designer::Action;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
 use pascraft::model::pascraft_text::Pos;
@@ -79,6 +80,55 @@ fn builds_fixes_and_runs_a_project() {
     let source = std::fs::read_to_string(&main).unwrap().replace("Halt(42)", "Halt(42) else Halt(7)");
     std::fs::write(&main, source).unwrap();
     assert_eq!(run(&mut window), "O programa terminou com o código 7.");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Dois cliques no botão, código no evento, e o programa responde ao clique.
+#[test]
+fn double_click_creates_a_working_event() {
+    let dir = temp_dir("event");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 48.0);
+    let button = window.at(60.0, 60.0);
+    window.double_click(button);
+    assert!(!window.document().show_form, "vai para o código");
+    assert!(window.lfm().contains("OnClick = Button1Click"));
+    window.type_text("Halt(9);");
+    assert!(
+        window.code().contains(
+            "procedure TForm1.Button1Click(Sender: TObject);\nbegin\n  Halt(9);\nend;"
+        ),
+        "{}",
+        window.code()
+    );
+
+    // Outra vez: vai para o mesmo método, sem criar outro
+    window.key(Key::F12);
+    window.double_click(button);
+    assert_eq!(window.code().matches("Button1Click").count(), 2);
+    let cursor = window.document().buffer.cursor();
+    assert_eq!(window.document().buffer.lines()[cursor.line], "  Halt(9);");
+
+    // Eventos com outros parâmetros, no formulário e com nome escolhido
+    let link = |name: &str, prop: &str, method: &str| {
+        Command::Design(Action::LinkEvent {
+            name: name.into(),
+            prop: prop.into(),
+            method: method.into(),
+        })
+    };
+    window.run(link("", "", ""));
+    window.type_text("Button1.Click;");
+    window.key(Key::F12);
+    window.run(link("Button1", "OnKeyDown", "Tecla"));
+    let code = window.code();
+    assert!(code.contains("procedure TForm1.Tecla(Sender: TObject; var Key: Word; Shift: TShiftState);"), "{code}");
+    window.key(Key::F12);
+    window.run(link("Button1", "OnClick", "1x"));
+    assert!(window.designer().message.contains("inválido"));
+    assert!(!window.code().contains("1x"));
+
+    assert_eq!(run(&mut window), "O programa terminou com o código 9.");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

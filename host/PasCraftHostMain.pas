@@ -94,7 +94,10 @@ begin
     'add': AReply.Add('added', FModel.Add(ACommand.Get('class', ''), ACommand.Get('parent', ''),
              ACommand.Get('left', 0), ACommand.Get('top', 0)));
     'delete': FModel.Delete(Name);
-    'move': FModel.Move(Name, ACommand.Get('left', 0), ACommand.Get('top', 0));
+    'move': FModel.Move(Name, ACommand.Get('left', 0), ACommand.Get('top', 0),
+              ACommand.Get('width', -1), ACommand.Get('height', -1));
+    'event': AReply.Add('method', FModel.LinkEvent(Name, ACommand.Get('prop', ''),
+               ACommand.Get('value', '')));
     'set':
       begin
         FModel.SetProp(Name, ACommand.Get('prop', ''), ACommand.Get('value', ''));

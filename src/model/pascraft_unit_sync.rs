@@ -201,6 +201,92 @@ pub fn sync_fields(
     Some(add_units(&result, &units))
 }
 
+/// Depois do último campo ou método publicado.
+fn declaration_place(source: &str, tokens: &[Token], class: &FormClass) -> usize {
+    let start = class.fields.last().map_or(class.header_end, |f| f.range.end);
+    let mut place = start;
+    let mut depth = 0;
+    for token in tokens.iter().filter(|t| t.range.start >= start) {
+        let stops = ["private", "protected", "public", "published", "strict", "end"];
+        if depth == 0 && stops.iter().any(|word| token.is(word)) {
+            break;
+        }
+        match token.text {
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            ";" if depth == 0 => place = token.range.end,
+            _ => {}
+        }
+    }
+    debug_assert!(source.is_char_boundary(place));
+    place
+}
+
+/// Garante que o método de um evento existe. Devolve o código e a linha do corpo.
+/// None se a classe do formulário ou a parte de implementação não estão nesta unit.
+pub fn add_method(
+    source: &str,
+    form_class: &str,
+    name: &str,
+    params: &str,
+    result: &str,
+) -> Option<(String, usize)> {
+    let tokens = code_tokens(source);
+    let class = find_class(&tokens, form_class)?;
+    let implementation = tokens.iter().position(|t| t.is("implementation"))?;
+    let line_of = |text: &str, offset: usize| text[..offset].matches('\n').count();
+    let is_method = |t: &Token| t.is("procedure") || t.is("function");
+
+    let body = tokens[implementation..].windows(4).position(|w| {
+        is_method(&w[0]) && w[1].is(form_class) && w[2].text == "." && w[3].is(name)
+    });
+    if let Some(at) = body {
+        // Já existe: vai para a primeira linha depois do begin
+        let begin = tokens[implementation + at..].iter().find(|t| t.is("begin"));
+        let offset = begin.unwrap_or(&tokens[implementation + at]).range.end;
+        let last = source.matches('\n').count();
+        return Some((source.to_owned(), (line_of(source, offset) + 1).min(last)));
+    }
+
+    let kind = if result.is_empty() { "procedure" } else { "function" };
+    let params = if params.is_empty() { String::new() } else { format!("({params})") };
+    let result = if result.is_empty() { String::new() } else { format!(": {result}") };
+    let mut changes = Vec::new();
+
+    let place = declaration_place(source, &tokens, &class);
+    let declared = tokens
+        .windows(2)
+        .any(|w| w[0].range.start >= class.header_end && w[1].range.end <= place
+            && is_method(&w[0]) && w[1].is(name));
+    if !declared {
+        changes.push((place..place, format!("\n    {kind} {name}{params}{result};")));
+    }
+
+    // Antes da inicialização da unit ou do "end." final
+    let last = tokens[implementation..]
+        .iter()
+        .position(|t| t.is("initialization") || t.is("finalization"))
+        .map(|at| implementation + at)
+        .or_else(|| tokens.windows(2).rposition(|w| w[0].is("end") && w[1].text == "."))?;
+    let end = tokens[last].range.start;
+    let gap = if source[..end].ends_with("\n\n") { "" } else { "\n" };
+    let text =
+        format!("{gap}{kind} {form_class}.{name}{params}{result};\nbegin\n  \nend;\n\n");
+    changes.push((end..end, text));
+    let code = apply(source, changes);
+
+    let tail = source[end..].matches('\n').count();
+    // Depois do corpo vêm "end;", uma linha em branco e o que já havia
+    let line = code.matches('\n').count() - tail - 3;
+    let mut units = Vec::new();
+    if params.contains("TUTF8Char") {
+        units.push("LCLType");
+    }
+    let with_units = add_units(&code, &units);
+    let line = line + with_units.matches('\n').count() - code.matches('\n').count();
+    Some((with_units, line))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +324,43 @@ mod tests {
         let new = [component("Ok", "TButton", ""), old[1].clone(), old[2].clone()];
         let text = sync_fields(UNIT, "TForm1", &old, &new).unwrap();
         assert!(text.contains("    Ok: TButton; // meu"), "{text}");
+    }
+
+    #[test]
+    fn creates_a_method_once() {
+        let (text, line) =
+            add_method(UNIT, "TForm1", "AChange", "Sender: TObject", "").unwrap();
+        assert!(
+            text.contains(
+                "Button1Click(Sender: TObject);\n    procedure AChange(Sender: TObject);\n  private"
+            ),
+            "{text}"
+        );
+        assert!(text.ends_with(
+            "implementation\n\nprocedure TForm1.AChange(Sender: TObject);\nbegin\n  \nend;\n\nend."
+        ), "{text}");
+        assert_eq!(text.split('\n').nth(line), Some("  "));
+        let again = add_method(&text, "TForm1", "achange", "Sender: TObject", "").unwrap();
+        assert_eq!(again, (text.clone(), line));
+
+        // Já declarado na classe, mas sem corpo
+        let (text, line) =
+            add_method(&text, "TForm1", "Button1Click", "Sender: TObject", "").unwrap();
+        assert_eq!(text.matches("Button1Click(").count(), 2);
+        assert_eq!(text.split('\n').nth(line), Some("  "));
+    }
+
+    #[test]
+    fn methods_go_before_initialization() {
+        let source = UNIT.replace("implementation\nend.", "implementation\n\ninitialization\n  X;\nend.");
+        let (text, line) =
+            add_method(&source, "TForm1", "F", "var K: TUTF8Char", "Boolean").unwrap();
+        assert!(text.contains(
+            "function TForm1.F(var K: TUTF8Char): Boolean;\nbegin\n  \nend;\n\ninitialization"
+        ), "{text}");
+        assert!(text.contains("Forms, LCLType;"));
+        assert_eq!(text.split('\n').nth(line), Some("  "));
+        assert!(add_method(&source, "TForm9", "F", "", "").is_none());
     }
 
     #[test]

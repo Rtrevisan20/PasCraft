@@ -13,7 +13,7 @@ unit PasCraftHostForm;
 interface
 
 uses
-  Classes, SysUtils, Types, TypInfo, Controls, Forms, Graphics, LResources, LCLVersion,
+  Classes, SysUtils, Types, TypInfo, Controls, StdCtrls, Forms, Graphics, LResources, LCLVersion,
   fpjson;
 
 type
@@ -50,7 +50,8 @@ type
     function Find(const AName: String): TComponent;
     function Add(const AClass, AParent: String; ALeft, ATop: Integer): String;
     procedure Delete(const AName: String);
-    procedure Move(const AName: String; ALeft, ATop: Integer);
+    procedure Move(const AName: String; ALeft, ATop, AWidth, AHeight: Integer);
+    function LinkEvent(const AName, AProp, AMethod: String): TJSONObject;
     procedure SetProp(const AName, AProp, AValue: String);
     function ComponentsToJSON: TJSONArray;
     function PropsToJSON(const AName: String): TJSONArray;
@@ -331,15 +332,131 @@ begin
       FEvents.Delete(I);
 end;
 
-procedure TPasCraftFormModel.Move(const AName: String; ALeft, ATop: Integer);
+{ Tamanho negativo: fica como está }
+procedure TPasCraftFormModel.Move(const AName: String; ALeft, ATop, AWidth,
+  AHeight: Integer);
 var
   Component: TComponent;
 begin
   Component := Find(AName);
   if not (Component is TControl) then
     raise EPasCraftHost.CreateFmt('%s não tem posição.', [AName]);
-  TControl(Component).SetBounds(ALeft, ATop, TControl(Component).Width,
-    TControl(Component).Height);
+  if Component = FForm then
+  begin
+    // A imagem é a área cliente. A posição do formulário na tela não muda aqui
+    if AWidth >= 0 then
+      FForm.ClientWidth := AWidth;
+    if AHeight >= 0 then
+      FForm.ClientHeight := AHeight;
+    Exit;
+  end;
+  if AWidth < 0 then
+    AWidth := TControl(Component).Width;
+  if AHeight < 0 then
+    AHeight := TControl(Component).Height;
+  TControl(Component).SetBounds(ALeft, ATop, AWidth, AHeight);
+end;
+
+{ O evento que dois cliques criam, como no Lazarus }
+function DefaultEvent(AComponent: TComponent): String;
+const
+  Names: array[0..3] of String = ('OnClick', 'OnChange', 'OnTimer', 'OnExecute');
+var
+  I: Integer;
+begin
+  if AComponent is TCustomForm then
+    Exit('OnCreate');
+  if (AComponent is TCustomEdit) or (AComponent is TCustomComboBox) then
+    Exit('OnChange');
+  for I := Low(Names) to High(Names) do
+    if IsPublishedProp(AComponent, Names[I]) then
+      Exit(Names[I]);
+  raise EPasCraftHost.CreateFmt('%s não tem um evento padrão. Escolha um na lista.',
+    [AComponent.Name]);
+end;
+
+{ Os parâmetros do evento, na forma em que entram no código }
+function Signature(AInfo: PPropInfo; out AResult: String): String;
+var
+  Data: PTypeData;
+  P: PByte;
+  I: Integer;
+  Flags: TParamFlags;
+  Part, Name, TypeName: String;
+
+  function NextString: String;
+  begin
+    Result := PShortString(P)^;
+    Inc(P, Length(Result) + 1);
+  end;
+
+begin
+  Result := '';
+  AResult := '';
+  Data := GetTypeData(AInfo^.PropType);
+  P := @Data^.ParamList[0];
+  for I := 1 to Data^.ParamCount do
+  begin
+    Flags := [];
+    System.Move(P^, Flags, SizeOf(Flags));
+    Inc(P, SizeOf(Flags));
+    Name := NextString;
+    TypeName := NextString;
+    // Self e o tamanho dos arrays abertos não aparecem no código
+    if Flags * [pfHidden, pfHigh, pfSelf, pfVmt, pfResult] <> [] then
+      Continue;
+    Part := Name + ': ';
+    if pfArray in Flags then
+      Part := Part + 'array of ';
+    Part := Part + TypeName;
+    if pfVar in Flags then
+      Part := 'var ' + Part
+    else if pfOut in Flags then
+      Part := 'out ' + Part
+    else if pfConstRef in Flags then
+      Part := 'constref ' + Part
+    else if pfConst in Flags then
+      Part := 'const ' + Part;
+    if Result <> '' then
+      Result := Result + '; ';
+    Result := Result + Part;
+  end;
+  if Data^.MethodKind = mkFunction then
+    AResult := NextString;
+end;
+
+{ Liga um método ao evento. Sem nome, mantém o que já está ligado ou cria o nome usual }
+function TPasCraftFormModel.LinkEvent(const AName, AProp, AMethod: String): TJSONObject;
+var
+  Component: TComponent;
+  Info: PPropInfo;
+  Prop, Method, Params, ResultType: String;
+begin
+  Component := Find(AName);
+  Prop := AProp;
+  if Prop = '' then
+    Prop := DefaultEvent(Component);
+  Info := GetPropInfo(Component, Prop);
+  if (Info = nil) or (Info^.PropType^.Kind <> tkMethod) then
+    raise EPasCraftHost.CreateFmt('%s não tem o evento %s.', [Component.Name, Prop]);
+  Prop := Info^.Name;
+  Method := AMethod;
+  if Method = '' then
+    Method := FEvents.Values[EventKey(Component, Prop)];
+  if Method = '' then
+  begin
+    if Component = FForm then
+      Method := 'Form'
+    else
+      Method := Component.Name;
+    if CompareText(Copy(Prop, 1, 2), 'On') = 0 then
+      Method := Method + Copy(Prop, 3, MaxInt)
+    else
+      Method := Method + Prop;
+  end;
+  SetProp(AName, Prop, Method);
+  Params := Signature(Info, ResultType);
+  Result := TJSONObject.Create(['name', Method, 'params', Params, 'result', ResultType]);
 end;
 
 procedure TPasCraftFormModel.SetProp(const AName, AProp, AValue: String);

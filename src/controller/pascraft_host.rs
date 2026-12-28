@@ -19,6 +19,15 @@ use crate::model::pascraft_design::{Component, Property};
 /// Nenhum formulário chega perto disso; protege de uma resposta corrompida.
 const MAX_IMAGE_BYTES: usize = 512 * 1024 * 1024;
 
+/// Um método que um evento chama.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Method {
+    pub name: String,
+    pub params: String,
+    pub result: String,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Reply {
@@ -34,6 +43,7 @@ pub struct Reply {
     pub components: Vec<Component>,
     pub selected: String,
     pub props: Vec<Property>,
+    pub method: Option<Method>,
     pub image_bytes: usize,
     /// Pixels BGRA, que vêm logo depois da linha em JSON.
     #[serde(skip)]
