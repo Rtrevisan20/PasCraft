@@ -2,11 +2,15 @@
 
 use serde::Deserialize;
 
-/// Componentes da paleta deste protótipo.
-pub const PALETTE: &[&str] = &[
-    "TButton", "TLabel", "TEdit", "TCheckBox", "TRadioButton", "TMemo", "TComboBox", "TListBox",
-    "TGroupBox", "TPanel", "TSpeedButton", "TStringGrid",
-];
+/// Um componente instalado, como a unit dele o registrou.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct PaletteItem {
+    pub page: String,
+    pub class: String,
+    /// Falso para os que aparecem só no designer, como TTimer.
+    pub visual: bool,
+}
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -27,11 +31,16 @@ pub struct Component {
     /// Onde começa a área interna, na imagem.
     pub client_x: i32,
     pub client_y: i32,
+    /// Não aparece no programa: no designer é um ícone.
+    pub icon: bool,
+    /// Falso se está em uma aba fechada ou não tem lugar no formulário.
+    pub shown: bool,
 }
 
 impl Component {
     fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+        self.shown
+            && x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 }
 
@@ -41,6 +50,8 @@ pub struct Property {
     pub name: String,
     pub kind: String,
     pub value: String,
+    /// Só em cores: azul, verde e vermelho em hexadecimal.
+    pub color: String,
     pub options: Vec<String>,
 }
 
@@ -78,7 +89,21 @@ impl Design {
         self.components
             .iter()
             .filter(|c| c.contains(x, y))
-            .max_by_key(|c| self.depth(c))
+            .max_by_key(|c| (c.icon, self.depth(c)))
+    }
+
+    /// Todos os componentes, cada um depois do pai, com a profundidade.
+    pub fn tree(&self) -> Vec<(usize, &Component)> {
+        let is_root = |c: &&Component| self.find(&c.parent).is_none();
+        let mut stack: Vec<_> = self.components.iter().filter(is_root).map(|c| (0, c)).collect();
+        stack.reverse();
+        let mut result = Vec::new();
+        while let Some((depth, component)) = stack.pop() {
+            result.push((depth, component));
+            let children = self.components.iter().filter(|c| c.parent == component.name);
+            stack.extend(children.rev().map(|c| (depth + 1, c)));
+        }
+        result
     }
 
     /// Onde um componente novo entra: pai e posição dentro dele.
@@ -105,6 +130,7 @@ mod tests {
             y,
             width: size,
             height: size,
+            shown: true,
             ..Default::default()
         }
     }
@@ -125,6 +151,20 @@ mod tests {
         assert_eq!(design.component_at(115, 115).unwrap().name, "Button1");
         assert_eq!(design.component_at(180, 180).unwrap().name, "Panel1");
         assert!(design.component_at(5, 5).is_none());
+    }
+
+    #[test]
+    fn lists_children_after_parents() {
+        let mut design = design();
+        design.components.push(component("Timer1", "", 0, 0, 28));
+        let names: Vec<_> = design.tree().iter().map(|(d, c)| (*d, c.name.as_str())).collect();
+        assert_eq!(names, [(0, "Panel1"), (1, "Button1"), (0, "Timer1")]);
+        // O ícone fica por cima, e uma aba fechada não recebe cliques
+        design.components[2].icon = true;
+        (design.components[2].x, design.components[2].y) = (105, 105);
+        assert_eq!(design.component_at(115, 115).unwrap().name, "Timer1");
+        design.components[2].shown = false;
+        assert_eq!(design.component_at(115, 115).unwrap().name, "Button1");
     }
 
     #[test]

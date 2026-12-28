@@ -17,8 +17,8 @@ procedure StartPasCraftHost;
 implementation
 
 uses
-  Windows, Classes, SysUtils, Controls, Forms, StdCtrls, ExtCtrls, fpjson, jsonparser,
-  Grids, ComCtrls, Buttons, PasCraftHostForm, PasCraftHostCapture;
+  Windows, Classes, SysUtils, Controls, Forms, fpjson, jsonparser, PasCraftHostForm,
+  PasCraftHostPalette, PasCraftHostCapture;
 
 const
   OffScreen = -32000;
@@ -30,6 +30,7 @@ type
     FModel: TPasCraftFormModel;
     FOutput: THandleStream;
     FLastError: String;
+    FPaletteSent: Boolean;
     function Execute(ACommand: TJSONObject; AReply: TJSONObject): Boolean;
     procedure Send(AReply: TJSONObject; const AImage: TBytes);
     procedure AppException(Sender: TObject; E: Exception);
@@ -96,6 +97,7 @@ begin
     'delete': FModel.Delete(Name);
     'move': FModel.Move(Name, ACommand.Get('left', 0), ACommand.Get('top', 0),
               ACommand.Get('width', -1), ACommand.Get('height', -1));
+    'page': FModel.ShowPage(Name, ACommand.Get('x', 0), ACommand.Get('y', 0));
     'event': AReply.Add('method', FModel.LinkEvent(Name, ACommand.Get('prop', ''),
                ACommand.Get('value', '')));
     'set':
@@ -174,6 +176,10 @@ begin
         Reply.Add('error', E.Message);
       end;
     end;
+    // Uma vez só, mesmo se o primeiro formulário não abrir
+    if not FPaletteSent then
+      Reply.Add('palette', PaletteToJSON);
+    FPaletteSent := True;
     Send(Reply, Image);
   finally
     Reply.Free;
@@ -229,6 +235,7 @@ end;
 
 procedure StartPasCraftHost;
 begin
+  RegisterInstalledComponents;
   Host := TPasCraftHost.Create;
   with TInputThread.Create(True) do
   begin
@@ -236,10 +243,6 @@ begin
     Start;
   end;
 end;
-
-initialization
-  RegisterClasses([TButton, TLabel, TEdit, TCheckBox, TRadioButton, TMemo, TComboBox,
-    TListBox, TGroupBox, TPanel, TSpeedButton, TStringGrid, TPageControl, TTabSheet]);
 
 finalization
   FreeAndNil(Host);

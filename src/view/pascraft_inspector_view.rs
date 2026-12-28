@@ -1,17 +1,84 @@
 //! View: propriedades do componente selecionado.
 
-use eframe::egui::{self, Key, TextEdit, Ui};
+use std::collections::HashSet;
+
+use eframe::egui::{self, Color32, Key, TextEdit, Ui, vec2};
 
 use super::pascraft_theme as theme;
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
-use crate::model::pascraft_design::Property;
+use crate::model::pascraft_design::{Component, Design, Property};
+
+/// Números de gesto daqui, longe dos que o formulário usa.
+const GESTURES: u64 = 1 << 32;
+
+/// Para clDefault, que não é uma cor certa: um cinza próximo do fundo.
+const NO_COLOR: [u8; 3] = [58, 62, 68];
+
+/// Uma cor sendo escolhida: vai para o designer conforme ele responde.
+struct ColorEdit {
+    component: String,
+    prop: String,
+    color: [u8; 3],
+    sent: [u8; 3],
+    gesture: u64,
+}
+
+/// Uma lista de textos aberta para edição.
+struct LinesEdit {
+    component: String,
+    prop: String,
+    text: String,
+}
 
 #[derive(Default)]
 pub struct PasCraftInspectorView {
     /// Texto sendo digitado: componente, propriedade e valor.
     editing: Option<(String, String, String)>,
+    color: Option<ColorEdit>,
+    lines: Option<LinesEdit>,
+    /// Grupos abertos, como Font.
+    open: HashSet<String>,
+    gestures: u64,
     filter: String,
     events: bool,
+}
+
+/// Botões que criam itens dentro ou ao lado do selecionado: texto, classe e pai.
+fn new_items(component: &Component) -> Vec<(&'static str, &'static str, String)> {
+    let inside = component.name.clone();
+    let beside = component.parent.clone();
+    match component.class.as_str() {
+        "TPageControl" => vec![("Nova página", "TTabSheet", inside)],
+        "TTabSheet" => vec![("Nova página", "TTabSheet", beside)],
+        "TToolBar" => vec![("Novo botão", "TToolButton", inside)],
+        "TToolButton" => vec![("Novo botão", "TToolButton", beside)],
+        "TMainMenu" | "TPopupMenu" => vec![("Novo item", "TMenuItem", inside)],
+        "TMenuItem" => {
+            vec![("Novo item", "TMenuItem", beside), ("Novo subitem", "TMenuItem", inside)]
+        }
+        "TActionList" => vec![("Nova ação", "TAction", inside)],
+        "TAction" => vec![("Nova ação", "TAction", beside)],
+        _ => Vec::new(),
+    }
+}
+
+fn parse_color(hex: &str) -> Option<[u8; 3]> {
+    // O processo manda como a LCL guarda: azul, verde e vermelho
+    let [_, b, g, r] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+/// Um conjunto como o Pascal escreve: [akTop,akLeft]
+fn set_items(value: &str) -> Vec<&str> {
+    let inside = value.trim_start_matches('[').trim_end_matches(']');
+    inside.split(',').map(str::trim).filter(|item| !item.is_empty()).collect()
+}
+
+fn toggle_item(prop: &Property, item: &str) -> String {
+    let current = set_items(&prop.value);
+    let on = |option: &&String| current.contains(&option.as_str()) != (*option == item);
+    let list: Vec<&str> = prop.options.iter().filter(on).map(String::as_str).collect();
+    format!("[{}]", list.join(","))
 }
 
 impl PasCraftInspectorView {
@@ -22,12 +89,20 @@ impl PasCraftInspectorView {
         actions: &mut Vec<Action>,
     ) {
         let design = &controller.design;
-        let title = match design.find(&design.selected) {
-            Some(component) => format!("{}: {}", component.name, component.class),
-            None => format!("{}: {}", design.form, design.form_class),
-        };
         ui.add_space(6.0);
-        ui.strong(title);
+        selector(ui, design, actions);
+        let selected = design.find(&design.selected);
+        let items = selected.map(new_items).unwrap_or_default();
+        if !items.is_empty() {
+            ui.horizontal(|ui| {
+                for (text, class, parent) in items {
+                    if ui.button(text).clicked() {
+                        let class = class.to_owned();
+                        actions.push(Action::Add { class, parent, left: 0, top: 0 });
+                    }
+                }
+            });
+        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.events, false, "Propriedades");
@@ -44,46 +119,82 @@ impl PasCraftInspectorView {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let name_width = (ui.available_width() * 0.42).floor();
             for prop in &design.props {
-                if (prop.kind == "event") != self.events
-                    || !prop.name.to_lowercase().contains(&filter)
-                {
+                if (prop.kind == "event") != self.events {
+                    continue;
+                }
+                let depth = prop.name.matches('.').count();
+                // Procurando, tudo o que combina aparece; senão, só o que está em grupos abertos
+                let visible = if filter.is_empty() {
+                    prop.name.match_indices('.').all(|(at, _)| self.open.contains(&prop.name[..at]))
+                } else {
+                    prop.name.to_lowercase().contains(&filter)
+                };
+                if !visible {
                     continue;
                 }
                 ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(name_width, ui.spacing().interact_size.y),
+                        vec2(name_width, ui.spacing().interact_size.y),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_min_width(name_width);
-                            ui.add(egui::Label::new(&prop.name).truncate());
+                            let name = if filter.is_empty() {
+                                ui.add_space(depth as f32 * 12.0);
+                                prop.name.rsplit('.').next().unwrap_or_default()
+                            } else {
+                                &prop.name
+                            };
+                            self.name(ui, prop, name);
                         },
                     );
-                    self.value(ui, &design.selected, prop, actions);
+                    self.value(ui, controller, prop, actions);
                 });
             }
         });
+        self.edit_lines(ui, actions);
+        self.send_color(ui, controller, actions);
+    }
+
+    fn name(&mut self, ui: &mut Ui, prop: &Property, name: &str) {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        if prop.kind != "group" {
+            ui.add_space(14.0);
+            ui.add(egui::Label::new(name).truncate()).on_hover_text(&prop.name);
+            return;
+        }
+        let open = self.open.contains(&prop.name);
+        let (_, arrow) = ui.allocate_exact_size(vec2(12.0, 12.0), egui::Sense::click());
+        egui::collapsing_header::paint_default_icon(ui, if open { 1.0 } else { 0.0 }, &arrow);
+        let label = ui.add(egui::Label::new(name).truncate().sense(egui::Sense::click()));
+        if (arrow.clicked() || label.clicked()) && !self.open.remove(&prop.name) {
+            self.open.insert(prop.name.clone());
+        }
     }
 
     fn value(
         &mut self,
         ui: &mut Ui,
-        component: &str,
+        controller: &PasCraftDesigner,
         prop: &Property,
         actions: &mut Vec<Action>,
     ) {
+        let component = controller.design.selected.as_str();
         let set = |value: String| Action::SetProperty {
             name: component.to_owned(),
             prop: prop.name.clone(),
             value,
+            gesture: 0,
         };
         match prop.kind.as_str() {
             "choice" => {
                 egui::ComboBox::from_id_salt((component, &prop.name))
                     .selected_text(&prop.value)
                     .width(ui.available_width())
+                    .truncate()
                     .show_ui(ui, |ui| {
                         for option in &prop.options {
-                            if ui.selectable_label(*option == prop.value, option).clicked()
+                            let text = if option.is_empty() { "(nenhum)" } else { option };
+                            if ui.selectable_label(*option == prop.value, text).clicked()
                                 && *option != prop.value
                             {
                                 actions.push(set(option.clone()));
@@ -91,49 +202,230 @@ impl PasCraftInspectorView {
                         }
                     });
             }
-            "text" | "number" | "event" => {
-                let is_editing = matches!(&self.editing,
-                    Some((c, p, _)) if c == component && *p == prop.name);
-                let mut text = match &self.editing {
-                    Some((_, _, text)) if is_editing => text.clone(),
-                    _ => prop.value.clone(),
-                };
-                let event = prop.kind == "event";
-                let width = ui.available_width() - if event { 34.0 } else { 0.0 };
-                let response = ui.add(
-                    TextEdit::singleline(&mut text)
-                        .id_salt((component, &prop.name))
-                        .desired_width(width),
-                );
-                let link = |method: String| Action::LinkEvent {
-                    name: component.to_owned(),
-                    prop: prop.name.clone(),
-                    method,
-                };
-                if event {
-                    let hint = if prop.value.is_empty() { "Criar o método" } else { "Ir para o código" };
-                    if ui.small_button("...").on_hover_text(hint).clicked() {
-                        actions.push(link(String::new()));
-                    }
-                }
-                if response.lost_focus() {
-                    // Esc desiste; Enter ou sair do campo confirma
-                    if is_editing {
-                        self.editing = None;
-                        if text != prop.value && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                            // Sem nome, o evento só é desligado; o método fica no código
-                            let named = event && !text.trim().is_empty();
-                            actions.push(if named { link(text) } else { set(text) });
+            "set" => {
+                egui::ComboBox::from_id_salt((component, &prop.name))
+                    .selected_text(&prop.value)
+                    .width(ui.available_width())
+                    .truncate()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show_ui(ui, |ui| {
+                        for option in &prop.options {
+                            let mut on = set_items(&prop.value).contains(&option.as_str());
+                            if ui.checkbox(&mut on, option).changed() && !controller.busy() {
+                                actions.push(set(toggle_item(prop, option)));
+                            }
                         }
-                    }
-                } else if response.changed() {
-                    self.editing = Some((component.to_owned(), prop.name.clone(), text));
+                    });
+            }
+            "color" => {
+                self.color_button(ui, component, prop);
+                self.text(ui, component, prop, ui.available_width(), actions);
+            }
+            "lines" => {
+                let count = prop.value.lines().count();
+                let text = if count == 1 { "1 linha...".into() } else { format!("{count} linhas...") };
+                if ui.button(text).clicked() {
+                    self.lines = Some(LinesEdit {
+                        component: component.to_owned(),
+                        prop: prop.name.clone(),
+                        text: prop.value.replace('\r', "").trim_end_matches('\n').to_owned(),
+                    });
                 }
             }
+            "picture" => {
+                let empty = prop.value.is_empty();
+                let text = if empty { "Escolher..." } else { &prop.value };
+                if ui.button(text).on_hover_text("Escolher uma imagem").clicked() {
+                    let file = rfd::FileDialog::new()
+                        .add_filter(
+                            "Imagens",
+                            &["png", "jpg", "jpeg", "bmp", "gif", "ico", "xpm", "tif", "tiff"],
+                        )
+                        .pick_file();
+                    actions.extend(file.map(|f| set(f.to_string_lossy().into_owned())));
+                }
+                if !empty && ui.small_button("×").on_hover_text("Tirar a imagem").clicked() {
+                    actions.push(set(String::new()));
+                }
+            }
+            "event" => {
+                self.text(ui, component, prop, ui.available_width() - 34.0, actions);
+                let hint = if prop.value.is_empty() { "Criar o método" } else { "Ir para o código" };
+                if ui.small_button("...").on_hover_text(hint).clicked() {
+                    actions.push(Action::LinkEvent {
+                        name: component.to_owned(),
+                        prop: prop.name.clone(),
+                        method: String::new(),
+                    });
+                }
+            }
+            "text" => self.text(ui, component, prop, ui.available_width(), actions),
             _ => {
                 let text = egui::RichText::new(&prop.value).color(theme::WEAK_TEXT);
                 ui.add(egui::Label::new(text).truncate());
             }
         }
+    }
+
+    fn text(
+        &mut self,
+        ui: &mut Ui,
+        component: &str,
+        prop: &Property,
+        width: f32,
+        actions: &mut Vec<Action>,
+    ) {
+        let is_editing =
+            matches!(&self.editing, Some((c, p, _)) if c == component && *p == prop.name);
+        let mut text = match &self.editing {
+            Some((_, _, text)) if is_editing => text.clone(),
+            _ => prop.value.clone(),
+        };
+        let response = ui.add(
+            TextEdit::singleline(&mut text)
+                .id_salt((component, &prop.name))
+                .desired_width(width),
+        );
+        if response.lost_focus() {
+            // Esc desiste; Enter ou sair do campo confirma
+            if is_editing {
+                self.editing = None;
+                if text != prop.value && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                    let (name, prop_name) = (component.to_owned(), prop.name.clone());
+                    // Sem nome, o evento só é desligado; o método fica no código
+                    let link = prop.kind == "event" && !text.trim().is_empty();
+                    actions.push(if link {
+                        Action::LinkEvent { name, prop: prop_name, method: text }
+                    } else {
+                        Action::SetProperty { name, prop: prop_name, value: text, gesture: 0 }
+                    });
+                }
+            }
+        } else if response.changed() {
+            self.editing = Some((component.to_owned(), prop.name.clone(), text));
+        }
+    }
+
+    fn color_button(&mut self, ui: &mut Ui, component: &str, prop: &Property) {
+        let current = parse_color(&prop.color).unwrap_or(NO_COLOR);
+        let editing = self.color.as_ref().filter(|c| c.component == component && c.prop == prop.name);
+        let mut color = editing.map_or(current, |c| c.color);
+        ui.spacing_mut().interact_size.x = 24.0;
+        if !egui::color_picker::color_edit_button_srgb(ui, &mut color).changed() {
+            return;
+        }
+        match &mut self.color {
+            Some(c) if c.component == component && c.prop == prop.name => c.color = color,
+            _ => {
+                self.gestures += 1;
+                self.color = Some(ColorEdit {
+                    component: component.to_owned(),
+                    prop: prop.name.clone(),
+                    color,
+                    sent: current,
+                    gesture: GESTURES + self.gestures,
+                });
+            }
+        }
+    }
+
+    /// Arrastar no seletor de cores é um passo só de desfazer.
+    fn send_color(&mut self, ui: &Ui, controller: &PasCraftDesigner, actions: &mut Vec<Action>) {
+        let Some(edit) = &mut self.color else { return };
+        if controller.busy() {
+            return;
+        }
+        if edit.color != edit.sent {
+            edit.sent = edit.color;
+            let [r, g, b] = edit.color;
+            actions.push(Action::SetProperty {
+                name: edit.component.clone(),
+                prop: edit.prop.clone(),
+                value: format!("$00{b:02X}{g:02X}{r:02X}"),
+                gesture: edit.gesture,
+            });
+        } else if !ui.input(|i| i.pointer.any_down()) {
+            self.color = None;
+        }
+    }
+
+    fn edit_lines(&mut self, ui: &Ui, actions: &mut Vec<Action>) {
+        let Some(edit) = &mut self.lines else { return };
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("lines")).show(ui.ctx(), |ui| {
+            ui.set_width(420.0);
+            ui.strong(format!("{}.{}", edit.component, edit.prop));
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                ui.add(
+                    TextEdit::multiline(&mut edit.text)
+                        .desired_rows(14)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button("OK").clicked() {
+                    close = true;
+                    actions.push(Action::SetProperty {
+                        name: edit.component.clone(),
+                        prop: edit.prop.clone(),
+                        value: edit.text.clone(),
+                        gesture: 0,
+                    });
+                }
+                close |= ui.button("Cancelar").clicked();
+            });
+        });
+        if close || modal.should_close() {
+            self.lines = None;
+        }
+    }
+}
+
+/// O selecionado e, ao abrir, todos os componentes: há os que não se alcança com o mouse,
+/// como itens de menu.
+fn selector(ui: &mut Ui, design: &Design, actions: &mut Vec<Action>) {
+    let form = format!("{}: {}", design.form, design.form_class);
+    let title = |c: &Component| format!("{}: {}", c.name, c.class);
+    let selected = design.find(&design.selected).map_or(form.clone(), title);
+    egui::ComboBox::from_id_salt("components")
+        .selected_text(egui::RichText::new(selected).strong().color(Color32::WHITE))
+        .width(ui.available_width())
+        .truncate()
+        .height(420.0)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(design.selected.is_empty(), form).clicked() {
+                actions.push(Action::Select(String::new()));
+            }
+            for (depth, component) in design.tree() {
+                ui.horizontal(|ui| {
+                    ui.add_space((depth + 1) as f32 * 14.0);
+                    let current = component.name == design.selected;
+                    if ui.selectable_label(current, title(component)).clicked() {
+                        actions.push(Action::Select(component.name.clone()));
+                        ui.close();
+                    }
+                });
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_values_from_the_host() {
+        assert_eq!(parse_color("0000FF"), Some([255, 0, 0]));
+        assert_eq!(parse_color(""), None);
+        let prop = Property {
+            value: "[akTop,akLeft]".into(),
+            options: ["akTop", "akLeft", "akRight"].map(String::from).to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(toggle_item(&prop, "akRight"), "[akTop,akLeft,akRight]");
+        assert_eq!(toggle_item(&prop, "akTop"), "[akLeft]");
+        assert!(set_items("[]").is_empty());
     }
 }

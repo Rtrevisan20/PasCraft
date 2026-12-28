@@ -5,7 +5,7 @@ use eframe::egui::{
     TextureOptions, Ui, Vec2, pos2, vec2,
 };
 
-use super::pascraft_theme as theme;
+use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
 
 const MARGIN: f32 = 24.0;
@@ -116,7 +116,7 @@ impl PasCraftDesignerView {
         &mut self,
         ui: &mut Ui,
         controller: &PasCraftDesigner,
-        tool: &mut Option<&'static str>,
+        tool: &mut Option<String>,
         actions: &mut Vec<Action>,
     ) {
         let design = &controller.design;
@@ -185,7 +185,7 @@ impl PasCraftDesignerView {
         ui: &Ui,
         form: Rect,
         controller: &PasCraftDesigner,
-        tool: &mut Option<&'static str>,
+        tool: &mut Option<String>,
         actions: &mut Vec<Action>,
     ) {
         let design = &controller.design;
@@ -199,7 +199,9 @@ impl PasCraftDesignerView {
                 vec2(c.width as f32, c.height as f32),
             )
         });
-        let handles = handles(frame, selected.is_none());
+        // Um ícone não muda de tamanho, e o que está escondido não tem onde mostrar alças
+        let fixed = selected.is_some_and(|c| c.icon || !c.shown);
+        let handles = if fixed { Vec::new() } else { handles(frame, selected.is_none()) };
         let handle_at = |pos: Pos2| {
             let near = |at: Pos2| Rect::from_center_size(at, Vec2::splat(HANDLE * 2.0)).contains(pos);
             handles.iter().find(|(at, _)| near(*at)).map(|(_, edges)| *edges)
@@ -207,7 +209,7 @@ impl PasCraftDesignerView {
         let local = |pos: Pos2| (pos - form.min) as Vec2;
         let free = ui.input(|i| i.modifiers.alt);
 
-        if let Some(class) = *tool {
+        if let Some(class) = tool.clone() {
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             }
@@ -217,7 +219,7 @@ impl PasCraftDesignerView {
                 let point = local(pos);
                 let (parent, left, top) = design.drop_target(point.x as i32, point.y as i32);
                 actions.push(Action::Add {
-                    class: class.to_owned(),
+                    class,
                     parent,
                     left: snap(left as f32, free),
                     top: snap(top as f32, free),
@@ -272,6 +274,10 @@ impl PasCraftDesignerView {
                 if name != design.selected {
                     actions.push(Action::Select(name.to_owned()));
                 }
+                if let Some(c) = hit.filter(|c| c.class == "TPageControl") {
+                    let (x, y) = (point.x as i32, point.y as i32);
+                    actions.push(Action::ShowPage { name: c.name.clone(), x, y });
+                }
             }
         }
 
@@ -318,7 +324,16 @@ impl PasCraftDesignerView {
         }
 
         let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-        if selected.is_some() {
+        for c in design.components.iter().filter(|c| c.icon) {
+            let place = Rect::from_min_size(
+                form.min + vec2(c.x as f32, c.y as f32),
+                vec2(c.width as f32, c.height as f32),
+            );
+            painter.rect_filled(place, 3.0, theme::FIELD);
+            painter.rect_stroke(place, 3.0, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+            icons::component(&painter, place.shrink(5.0), &c.class);
+        }
+        if selected.is_some_and(|c| c.shown) {
             painter.rect_stroke(frame, 0.0, Stroke::new(1.5, theme::ACCENT), StrokeKind::Outside);
         }
         for (at, _) in handles {

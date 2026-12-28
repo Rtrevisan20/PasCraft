@@ -192,3 +192,94 @@ fn bad_form_is_never_overwritten() {
     assert_eq!(window.lfm(), good);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn value(window: &Window, prop: &str) -> String {
+    let props = &window.designer().design.props;
+    props.iter().find(|p| p.name == prop).unwrap_or_else(|| panic!("sem {prop}")).value.clone()
+}
+
+fn add_item(window: &mut Window, class: &str, parent: &str) {
+    window.run(Command::Design(Action::Add {
+        class: class.into(),
+        parent: parent.into(),
+        left: 0,
+        top: 0,
+    }));
+    assert_eq!(window.designer().message, "");
+}
+
+#[test]
+fn edits_what_is_inside_properties() {
+    let dir = temp_dir("nested");
+    let mut window = Window::new_project(&dir);
+    window.add("TMemo", 40.0, 48.0);
+    window.set("Font.Color", "clRed");
+    window.set("Font.Style", "[fsBold]");
+    window.set("Lines", "um\nação");
+    assert_eq!(value(&window, "Font.Color"), "clRed");
+    assert!(value(&window, "Lines").contains("ação"));
+    let lfm = window.lfm();
+    assert!(lfm.contains("Font.Color = clRed") && lfm.contains("Font.Style = [fsBold]"), "{lfm}");
+    window.set("Font.Nada", "1");
+    assert!(window.designer().message.contains("Font.Nada"));
+
+    // Passos do mesmo arrasto no seletor de cores: um só no desfazer
+    let before = window.lfm();
+    for color in ["$000000FF", "$0000FF00", "$00FF0000"] {
+        window.run(Command::Design(Action::SetProperty {
+            name: "Memo1".into(),
+            prop: "Color".into(),
+            value: color.into(),
+            gesture: 7,
+        }));
+    }
+    window.run(Command::Design(Action::Undo));
+    assert_eq!(window.lfm(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn handles_icons_menus_and_pages() {
+    let dir = temp_dir("icons");
+    let mut window = Window::new_project(&dir);
+    window.add("TPopupMenu", 200.0, 80.0);
+    let find = |w: &Window, name: &str| w.designer().design.find(name).unwrap().clone();
+    let icon = find(&window, "PopupMenu1");
+    assert_eq!((icon.icon, icon.x, icon.y), (true, 200, 80));
+
+    // Um ícone se move com o mouse e não muda de tamanho
+    let (from, to) = (window.at(210.0, 90.0), window.at(250.0, 130.0));
+    window.button(from, true);
+    window.frame(vec![Event::PointerMoved(to)]);
+    window.button(to, false);
+    window.settle();
+    let icon = find(&window, "PopupMenu1");
+    assert_eq!((icon.x, icon.y), (240, 120));
+    assert!(window.lfm().contains("    Left = 240"));
+
+    add_item(&mut window, "TMenuItem", "PopupMenu1");
+    add_item(&mut window, "TMenuItem", "MenuItem1");
+    assert_eq!(find(&window, "MenuItem2").parent, "MenuItem1");
+    assert!(!find(&window, "MenuItem2").icon);
+
+    window.add("TPageControl", 16.0, 16.0);
+    window.set("PopupMenu", "PopupMenu1");
+    assert!(window.lfm().contains("PopupMenu = PopupMenu1"));
+    add_item(&mut window, "TTabSheet", "PageControl1");
+    add_item(&mut window, "TTabSheet", "PageControl1");
+    add_item(&mut window, "TEdit", "TabSheet2");
+    assert!(find(&window, "Edit1").shown);
+    // A primeira aba
+    let tab = window.at(26.0, 26.0);
+    window.click(tab);
+    assert!(find(&window, "TabSheet1").shown && !find(&window, "Edit1").shown);
+    assert!(window.lfm().contains("ActivePage = TabSheet1"));
+
+    // O que está dentro sai junto, do formulário e do código
+    window.run(Command::Design(Action::Delete("PageControl1".into())));
+    window.run(Command::Design(Action::Delete("PopupMenu1".into())));
+    assert!(window.designer().design.components.is_empty());
+    let code = window.code();
+    assert!(!code.contains("TabSheet") && !code.contains("MenuItem"), "{code}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

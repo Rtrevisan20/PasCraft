@@ -24,7 +24,8 @@ Precisa de Windows 64 bits, Rust e Lazarus 4.8 em `C:\lazarus` (ou no caminho da
 
 Clicar em um erro leva até a linha. No designer:
 
-- Escolha um componente à esquerda e clique no formulário.
+- Os componentes ficam em grupos à esquerda, todos os da LCL. O campo Procurar acha pelo nome.
+- Escolha um componente e clique no formulário.
 - Arraste para mover, encaixando na grade de 8 pontos. Com Alt, sem grade.
 - As alças mudam o tamanho, também do formulário.
 - Setas movem de 1 em 1; com Shift, mudam o tamanho. Delete apaga.
@@ -45,8 +46,10 @@ Clicar em um erro leva até a linha. No designer:
 ## Limites de hoje
 
 - Ainda não há autocompletar, depurador nem instalação de componentes.
-- O designer conhece poucos componentes. Um formulário com outros não abre, mas o código
-  continua editável e o `.lfm` não é alterado.
+- O designer conhece os componentes da LCL. Um formulário com componentes de outros pacotes
+  não abre, mas o código continua editável e o `.lfm` não é alterado.
+- Menus são editados pelo Inspetor (Novo item) e ainda não aparecem no desenho do formulário.
+- Colunas, nós de árvore e outras coleções ainda não têm editor.
 - Dos modos de compilação do Lazarus, só o padrão é usado.
 - Os pacotes que o projeto usa precisam já ter sido compilados no Lazarus.
 

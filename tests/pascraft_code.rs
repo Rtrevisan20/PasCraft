@@ -256,3 +256,34 @@ fn links_to_missing_methods_are_removed() {
     assert!(warned, "{:?}", window.view.workspace.messages);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Todos os componentes da paleta em um formulário: o projeto compila e o programa abre.
+#[test]
+fn every_component_compiles_and_loads() {
+    let dir = temp_dir("all");
+    let mut window = Window::new_project(&dir);
+    let palette = window.designer().palette.clone();
+    assert!(palette.len() > 100, "{}", palette.len());
+    let mut failed = Vec::new();
+    for (index, item) in palette.iter().enumerate() {
+        let index = index as i32;
+        window.run(Command::Design(Action::Add {
+            class: item.class.clone(),
+            parent: String::new(),
+            left: index % 12 * 40,
+            top: index / 12 * 32,
+        }));
+        if !window.designer().message.is_empty() {
+            failed.push(format!("{}: {}", item.class, window.designer().message));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+    window.run(Command::Design(Action::LinkEvent {
+        name: String::new(),
+        prop: String::new(),
+        method: String::new(),
+    }));
+    window.type_text("Halt(3);");
+    assert_eq!(run(&mut window), "O programa terminou com o código 3.");
+    std::fs::remove_dir_all(dir).unwrap();
+}

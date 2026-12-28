@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::pascraft_host::{Host, HostEvent, Method, Reply};
 use super::pascraft_host_build::lazarus_dir;
-use crate::model::pascraft_design::{Component, Design};
+use crate::model::pascraft_design::{Component, Design, PaletteItem};
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -32,7 +32,10 @@ pub enum Action {
     LinkEvent { name: String, prop: String, method: String },
     Undo,
     Redo,
-    SetProperty { name: String, prop: String, value: String },
+    /// `gesture` como em Move; 0 é sempre um passo próprio.
+    SetProperty { name: String, prop: String, value: String, gesture: u64 },
+    /// Um clique nas abas de um TPageControl, em um ponto da imagem.
+    ShowPage { name: String, x: i32, y: i32 },
     Delete(String),
 }
 
@@ -95,6 +98,7 @@ struct Pending {
 
 pub struct PasCraftDesigner {
     pub design: Design,
+    pub palette: Vec<PaletteItem>,
     /// Imagem do formulário em BGRA e um número que muda quando ela muda.
     pub image: Vec<u8>,
     pub image_version: u64,
@@ -118,6 +122,7 @@ impl PasCraftDesigner {
     pub fn new(wake: Wake) -> Self {
         Self {
             design: Design::default(),
+            palette: Vec::new(),
             image: Vec::new(),
             image_version: 0,
             status: HostStatus::Starting,
@@ -269,7 +274,11 @@ impl PasCraftDesigner {
                 request = if undo { Request::Undo } else { Request::Redo };
                 json!({"cmd": "load", "lfm": lfm, "selected": selected})
             }
-            Action::SetProperty { name, prop, value } => {
+            Action::ShowPage { name, x, y } => {
+                json!({"cmd": "page", "name": name, "x": x, "y": y, "selected": name})
+            }
+            Action::SetProperty { name, prop, value, gesture } => {
+                request = Request::Edit { gesture };
                 json!({"cmd": "set", "name": name, "prop": prop, "value": value,
                        "selected": selected})
             }
@@ -294,6 +303,9 @@ impl PasCraftDesigner {
 
     fn apply(&mut self, reply: Reply) {
         self.status = HostStatus::Ready;
+        if let Some(palette) = reply.palette {
+            self.palette = palette;
+        }
         let Some(index) = self.pending.iter().position(|p| p.id == reply.id) else { return };
         let pending = self.pending.remove(index);
         let on_screen = self.current == Some(pending.form);

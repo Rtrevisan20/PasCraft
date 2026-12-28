@@ -28,6 +28,7 @@ const SOURCES: &[(&str, &[u8])] = host_sources![
     "PasCraftHost.manifest",
     "PasCraftHostMain.pas",
     "PasCraftHostForm.pas",
+    "PasCraftHostPalette.pas",
     "PasCraftHostCapture.pas",
 ];
 
@@ -113,6 +114,7 @@ fn compile(bin: &Path, lazarus: &Path, lcl: &Path, work: &Path) -> Result<(), St
         .arg(units(lcl.to_path_buf()))
         .arg(units(component("lazutils")))
         .arg(units(component("freetype")))
+        .arg(units(lazarus.join("packager").join("units").join(TARGET)))
         .arg("PasCraftHost.lpr")
         .stdin(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)

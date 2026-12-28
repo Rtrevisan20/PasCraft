@@ -14,7 +14,7 @@ use std::thread;
 use serde::Deserialize;
 
 use super::pascraft_host_build::{CREATE_NO_WINDOW, build_host};
-use crate::model::pascraft_design::{Component, Property};
+use crate::model::pascraft_design::{Component, PaletteItem, Property};
 
 /// Nenhum formulário chega perto disso; protege de uma resposta corrompida.
 const MAX_IMAGE_BYTES: usize = 512 * 1024 * 1024;
@@ -44,6 +44,8 @@ pub struct Reply {
     pub selected: String,
     pub props: Vec<Property>,
     pub method: Option<Method>,
+    /// Os componentes instalados. Vem só na primeira resposta.
+    pub palette: Option<Vec<PaletteItem>>,
     /// Os métodos que os eventos do formulário chamam.
     pub events: Vec<String>,
     pub image_bytes: usize,

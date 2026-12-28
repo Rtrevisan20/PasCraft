@@ -172,6 +172,7 @@ impl Window {
             name,
             prop: prop.into(),
             value: value.into(),
+            gesture: 0,
         }));
     }
 }

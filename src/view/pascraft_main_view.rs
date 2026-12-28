@@ -7,11 +7,11 @@ use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText, Ui};
 
 use super::pascraft_designer_view::PasCraftDesignerView;
 use super::pascraft_editor_view::PasCraftEditorView;
+use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
-use super::pascraft_theme as theme;
+use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_designer::{Action, HostStatus};
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
-use crate::model::pascraft_design::PALETTE;
 use crate::model::pascraft_messages::Severity;
 
 const fn key(modifiers: Modifiers, key: Key) -> KeyboardShortcut {
@@ -37,11 +37,28 @@ pub struct PasCraftMainView {
     pub editor: PasCraftEditorView,
     designer: PasCraftDesignerView,
     inspector: PasCraftInspectorView,
-    tool: Option<&'static str>,
+    tool: Option<String>,
+    palette_filter: String,
     window_title: String,
     /// Texto procurado, quando a busca está aberta.
     find: Option<String>,
     focus_find: bool,
+}
+
+/// Um botão sem moldura com um ícone nosso antes do texto.
+fn icon_button(
+    ui: &mut Ui,
+    selected: bool,
+    text: &str,
+    draw: impl FnOnce(&egui::Painter, egui::Rect),
+) -> egui::Response {
+    let icon = egui::IdSalt::new("icon");
+    let atom = egui::Atom::custom(icon, egui::Vec2::splat(16.0));
+    let button = egui::Button::selectable(selected, (atom, text)).atom_ui(ui);
+    if let Some(rect) = button.rect(icon) {
+        draw(ui.painter(), rect);
+    }
+    button.response
 }
 
 fn ask(text: &str) -> bool {
@@ -63,6 +80,7 @@ impl PasCraftMainView {
             designer: PasCraftDesignerView::default(),
             inspector: PasCraftInspectorView::default(),
             tool: None,
+            palette_filter: String::new(),
             window_title: String::new(),
             find: None,
             focus_find: false,
@@ -75,8 +93,8 @@ impl PasCraftMainView {
     }
 
     /// Arma um componente da paleta para o próximo clique no formulário.
-    pub fn choose_tool(&mut self, class: &'static str) {
-        self.tool = Some(class);
+    pub fn choose_tool(&mut self, class: &str) {
+        self.tool = Some(class.to_owned());
     }
 
     /// Verdadeiro se nada se perde ou se a pessoa aceitou descartar.
@@ -111,39 +129,39 @@ impl PasCraftMainView {
             |ui: &Ui, shortcut: &KeyboardShortcut| ui.input_mut(|i| i.consume_shortcut(shortcut));
         ui.horizontal(|ui| {
             ui.add_space(4.0);
-            let button = |ui: &mut Ui, text: &str, enabled: bool, shortcut: &KeyboardShortcut| {
+            let button = |ui: &mut Ui, icon: Tool, text: &str, enabled: bool, shortcut| {
                 let hint = ui.ctx().format_shortcut(shortcut);
-                let clicked = ui
-                    .add_enabled(enabled, egui::Button::new(text))
-                    .on_hover_text(hint)
-                    .clicked();
+                let response = ui.add_enabled_ui(enabled, |ui| {
+                    icon_button(ui, false, text, |painter, rect| icons::tool(painter, rect, icon))
+                });
+                let clicked = response.inner.on_hover_text(hint).clicked();
                 clicked || (pressed(ui, shortcut) && enabled)
             };
             let has_document = self.workspace.document().is_some();
-            if button(ui, "Novo projeto", true, &NEW) {
+            if button(ui, Tool::New, "Novo projeto", true, &NEW) {
                 commands.extend(self.new_project().map(Command::NewProject));
             }
-            if button(ui, "Abrir...", true, &OPEN) {
+            if button(ui, Tool::Open, "Abrir...", true, &OPEN) {
                 commands.extend(self.open().map(Command::Open));
             }
             // O mais específico primeiro: Ctrl+S também aceitaria Ctrl+Shift+S
-            if button(ui, "Salvar tudo", has_document, &SAVE_ALL) {
+            if button(ui, Tool::SaveAll, "Salvar tudo", has_document, &SAVE_ALL) {
                 commands.push(Command::SaveAll { overwrite: false });
             }
-            if button(ui, "Salvar", has_document, &SAVE) {
+            if button(ui, Tool::Save, "Salvar", has_document, &SAVE) {
                 commands.push(Command::Save { overwrite: false });
             }
             ui.separator();
             let busy = self.workspace.is_building();
             let running = self.workspace.is_running();
             let can_build = has_document && !busy && !running;
-            if button(ui, "Compilar", can_build, &COMPILE) {
+            if button(ui, Tool::Compile, "Compilar", can_build, &COMPILE) {
                 commands.push(Command::Compile);
             }
-            if button(ui, "Executar", can_build, &RUN) {
+            if button(ui, Tool::Run, "Executar", can_build, &RUN) {
                 commands.push(Command::Run);
             }
-            if button(ui, "Parar", busy || running, &STOP) {
+            if button(ui, Tool::Stop, "Parar", busy || running, &STOP) {
                 commands.push(Command::Stop);
             }
             if busy {
@@ -221,11 +239,44 @@ impl PasCraftMainView {
     fn palette(&mut self, ui: &mut Ui) {
         ui.strong("Componentes");
         ui.add_space(4.0);
-        for class in PALETTE {
-            let selected = self.tool == Some(class);
-            if ui.selectable_label(selected, *class).clicked() {
-                self.tool = if selected { None } else { Some(class) };
+        ui.add(
+            egui::TextEdit::singleline(&mut self.palette_filter)
+                .hint_text("Procurar")
+                .desired_width(f32::INFINITY),
+        );
+        let filter = self.palette_filter.trim().to_lowercase();
+        let palette = &self.workspace.designer.palette;
+        let mut pages: Vec<&str> = Vec::new();
+        for item in palette {
+            if !pages.contains(&item.page.as_str()) {
+                pages.push(&item.page);
             }
+        }
+        let tool = &mut self.tool;
+        for (index, page) in pages.into_iter().enumerate() {
+            let items: Vec<_> = palette
+                .iter()
+                .filter(|i| i.page == page && i.class.to_lowercase().contains(&filter))
+                .collect();
+            if items.is_empty() {
+                continue;
+            }
+            let mut header = egui::CollapsingHeader::new(page).default_open(index == 0);
+            if !filter.is_empty() {
+                header = header.open(Some(true));
+            }
+            header.show(ui, |ui| {
+                for item in items {
+                    let selected = tool.as_ref() == Some(&item.class);
+                    let name = item.class.strip_prefix('T').unwrap_or(&item.class);
+                    let button = icon_button(ui, selected, name, |painter, rect| {
+                        icons::component(painter, rect, &item.class);
+                    });
+                    if button.on_hover_text(&item.class).clicked() {
+                        *tool = if selected { None } else { Some(item.class.clone()) };
+                    }
+                }
+            });
         }
         ui.add_space(8.0);
         let help = "Escolha um e clique no formulário.";
@@ -407,7 +458,7 @@ impl PasCraftMainView {
         let form = self.workspace.document().is_some_and(|d| d.show_form);
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &mut commands));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui, &mut commands));
-        egui::Panel::left("left").default_size(180.0).resizable(true).show(ui, |ui| {
+        egui::Panel::left("left").default_size(200.0).resizable(true).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.add_space(6.0);
                 self.project(ui, &mut commands);

@@ -13,8 +13,8 @@ unit PasCraftHostForm;
 interface
 
 uses
-  Classes, SysUtils, Types, TypInfo, Controls, StdCtrls, Forms, Graphics, LResources, LCLVersion,
-  fpjson;
+  Classes, SysUtils, Types, TypInfo, Controls, StdCtrls, ComCtrls, Menus, ActnList, Forms,
+  Graphics, LResources, LCLProc, LCLVersion, fpjson;
 
 type
   EPasCraftHost = class(Exception);
@@ -40,7 +40,14 @@ type
     procedure ForgetEvents(AInstance: TPersistent);
     procedure DeleteComponent(AComponent: TComponent);
     function UniqueName(const AClass: String): String;
-    function PropToJSON(AInstance: TPersistent; AInfo: PPropInfo): TJSONObject;
+    procedure Resolve(const AName, AProp: String; out AInstance: TPersistent;
+      out AInfo: PPropInfo);
+    procedure SetObject(AInstance: TPersistent; AInfo: PPropInfo; const AValue: String);
+    function ObjectKind(AInstance: TPersistent; AInfo: PPropInfo; out AValue: String;
+      out AOptions: TJSONArray): String;
+    function PropToJSON(AInstance: TPersistent; AInfo: PPropInfo;
+      const APath: String): TJSONObject;
+    procedure AddProps(AInstance: TPersistent; const APath: String; AList: TJSONArray);
   public
     constructor Create;
     destructor Destroy; override;
@@ -51,6 +58,7 @@ type
     function Add(const AClass, AParent: String; ALeft, ATop: Integer): String;
     procedure Delete(const AName: String);
     procedure Move(const AName: String; ALeft, ATop, AWidth, AHeight: Integer);
+    procedure ShowPage(const AName: String; X, Y: Integer);
     function EventMethods: TJSONArray;
     function LinkEvent(const AName, AProp, AMethod: String): TJSONObject;
     procedure SetProp(const AName, AProp, AValue: String);
@@ -274,27 +282,74 @@ begin
   Result := Copy(AClass, 2, MaxInt) + IntToStr(I);
 end;
 
+{ O canto do ícone de um componente que não aparece no programa, como a FCL o grava }
+procedure PlaceIcon(AComponent: TComponent; ALeft, ATop: Integer);
+var
+  Info: LongRec;
+begin
+  Info.Lo := Word(SmallInt(ALeft));
+  Info.Hi := Word(SmallInt(ATop));
+  AComponent.DesignInfo := LongInt(Info);
+end;
+
+{ Põe um item dentro de quem o guarda. Devolve False se não for um par conhecido }
+function AddItem(AItem, AParent: TComponent): Boolean;
+begin
+  Result := True;
+  if (AItem is TMenuItem) and (AParent is TMenu) then
+    TMenu(AParent).Items.Add(TMenuItem(AItem))
+  else if (AItem is TMenuItem) and (AParent is TMenuItem) then
+    TMenuItem(AParent).Add(TMenuItem(AItem))
+  else if (AItem is TContainedAction) and (AParent is TCustomActionList) then
+    TContainedAction(AItem).ActionList := TCustomActionList(AParent)
+  else if (AItem is TTabSheet) and (AParent is TPageControl) then
+  begin
+    TTabSheet(AItem).PageControl := TPageControl(AParent);
+    TPageControl(AParent).ActivePage := TTabSheet(AItem);
+  end
+  else
+    Result := False;
+end;
+
 function TPasCraftFormModel.Add(const AClass, AParent: String; ALeft, ATop: Integer): String;
 var
   ComponentClass: TPersistentClass;
   Component, Parent: TComponent;
+  Control: TControl;
+  I: Integer;
 begin
   Parent := Find(AParent);
   ComponentClass := GetClass(AClass);
-  if (ComponentClass = nil) or not ComponentClass.InheritsFrom(TControl) then
+  if (ComponentClass = nil) or not ComponentClass.InheritsFrom(TComponent) then
     raise EPasCraftHost.CreateFmt('Componente não instalado: %s', [AClass]);
-  if not (Parent is TControl) or not AcceptsControls(TControl(Parent)) then
-    raise EPasCraftHost.CreateFmt('%s não aceita outros componentes.', [Parent.Name]);
   Component := TComponentClass(ComponentClass).Create(FForm);
   try
     Component.Name := UniqueName(AClass);
-    TControl(Component).SetBounds(ALeft, ATop, TControl(Component).Width,
-      TControl(Component).Height);
-    TControl(Component).Parent := TWinControl(Parent);
+    if AddItem(Component, Parent) then
+      // já está no lugar
+    else if Component is TControl then
+    begin
+      if not (Parent is TControl) or not AcceptsControls(TControl(Parent)) then
+        raise EPasCraftHost.CreateFmt('%s não aceita outros componentes.', [Parent.Name]);
+      Control := TControl(Component);
+      Control.SetBounds(ALeft, ATop, Control.Width, Control.Height);
+      Control.Parent := TWinControl(Parent);
+    end
+    else
+    begin
+      PlaceIcon(Component, ALeft, ATop);
+      if (Component is TMainMenu) and (FForm.Menu = nil) then
+        FForm.Menu := TMainMenu(Component);
+    end;
   except
+    ForgetEvents(Component);
     Component.Free;
     raise;
   end;
+  // As partes que o componente criou, como as metades de um TPairSplitter
+  for I := 0 to FForm.ComponentCount - 1 do
+    if FForm.Components[I].Name = '' then
+      FForm.Components[I].Name := UniqueName(FForm.Components[I].ClassName);
   Result := Component.Name;
 end;
 
@@ -311,14 +366,33 @@ end;
 { A LCL solta os filhos em vez de apagá-los, e eles iriam para o .lfm sem pai }
 procedure TPasCraftFormModel.DeleteComponent(AComponent: TComponent);
 var
-  I: Integer;
+  Family: TFPList;
+  I, J: Integer;
 begin
-  if AComponent is TWinControl then
-    for I := TWinControl(AComponent).ControlCount - 1 downto 0 do
-      if TWinControl(AComponent).Controls[I].Owner = FForm then
-        DeleteComponent(TWinControl(AComponent).Controls[I]);
-  ForgetEvents(AComponent);
-  AComponent.Free;
+  Family := TFPList.Create;
+  try
+    Family.Add(AComponent);
+    I := 0;
+    while I < Family.Count do
+    begin
+      ForgetEvents(TComponent(Family[I]));
+      for J := 0 to FForm.ComponentCount - 1 do
+        if FForm.Components[J].GetParentComponent = TComponent(Family[I]) then
+          Family.Add(FForm.Components[J]);
+      Inc(I);
+    end;
+    // De fora para dentro: há componentes que recriam uma parte que some antes deles.
+    // Alguns apagam os próprios filhos, então cada um é procurado antes
+    for I := 0 to Family.Count - 1 do
+      for J := FForm.ComponentCount - 1 downto 0 do
+        if FForm.Components[J] = TComponent(Family[I]) then
+        begin
+          FForm.Components[J].Free;
+          Break;
+        end;
+  finally
+    Family.Free;
+  end;
 end;
 
 { O endereço pode ser reaproveitado por outro componente }
@@ -341,7 +415,12 @@ var
 begin
   Component := Find(AName);
   if not (Component is TControl) then
-    raise EPasCraftHost.CreateFmt('%s não tem posição.', [AName]);
+  begin
+    if Component.HasParent then
+      raise EPasCraftHost.CreateFmt('%s não tem posição.', [AName]);
+    PlaceIcon(Component, ALeft, ATop);
+    Exit;
+  end;
   if Component = FForm then
   begin
     // A imagem é a área cliente. A posição do formulário na tela não muda aqui
@@ -356,6 +435,22 @@ begin
   if AHeight < 0 then
     AHeight := TControl(Component).Height;
   TControl(Component).SetBounds(ALeft, ATop, AWidth, AHeight);
+end;
+
+{ Clicar em uma aba mostra a página dela. X e Y são da imagem }
+procedure TPasCraftFormModel.ShowPage(const AName: String; X, Y: Integer);
+var
+  Component: TComponent;
+  Pages: TPageControl;
+  Index: Integer;
+begin
+  Component := Find(AName);
+  if not (Component is TPageControl) then
+    Exit;
+  Pages := TPageControl(Component);
+  Index := Pages.IndexOfPageAt(Pages.ScreenToClient(FForm.ClientToScreen(Point(X, Y))));
+  if Index >= 0 then
+    Pages.PageIndex := Index;
 end;
 
 { O evento que dois cliques criam, como no Lazarus }
@@ -470,50 +565,174 @@ begin
   Result := TJSONObject.Create(['name', Method, 'params', Params, 'result', ResultType]);
 end;
 
+{ "Font.Color": o objeto Font do componente e a propriedade Color dele }
+procedure TPasCraftFormModel.Resolve(const AName, AProp: String; out AInstance: TPersistent;
+  out AInfo: PPropInfo);
+var
+  Rest, Part: String;
+  Next: TObject;
+  P: Integer;
+begin
+  AInstance := Find(AName);
+  Rest := AProp;
+  repeat
+    P := Pos('.', Rest);
+    if P = 0 then
+      Part := Rest
+    else
+      Part := Copy(Rest, 1, P - 1);
+    AInfo := GetPropInfo(AInstance, Part);
+    if AInfo = nil then
+      raise EPasCraftHost.CreateFmt('%s não tem a propriedade %s.', [AName, AProp]);
+    if P = 0 then
+      Exit;
+    Next := nil;
+    if AInfo^.PropType^.Kind = tkClass then
+      Next := GetObjectProp(AInstance, AInfo);
+    if not (Next is TPersistent) then
+      raise EPasCraftHost.CreateFmt('%s não tem a propriedade %s.', [AName, AProp]);
+    AInstance := TPersistent(Next);
+    Rest := Copy(Rest, P + 1, MaxInt);
+  until False;
+end;
+
+procedure LoadGraphic(AObject: TObject; const AFile: String);
+var
+  Picture: TPicture;
+begin
+  if AObject is TPicture then
+  begin
+    if AFile = '' then
+      TPicture(AObject).Clear
+    else
+      TPicture(AObject).LoadFromFile(AFile);
+  end
+  else if AFile = '' then
+    TGraphic(AObject).Clear
+  else if AObject is TCustomIcon then
+    TGraphic(AObject).LoadFromFile(AFile)
+  else
+  begin
+    // Um TBitmap só lê .bmp; a TPicture lê os outros formatos e converte
+    Picture := TPicture.Create;
+    try
+      Picture.LoadFromFile(AFile);
+      TGraphic(AObject).Assign(Picture.Graphic);
+    finally
+      Picture.Free;
+    end;
+  end;
+end;
+
+procedure TPasCraftFormModel.SetObject(AInstance: TPersistent; AInfo: PPropInfo;
+  const AValue: String);
+var
+  Value: TObject;
+begin
+  if GetTypeData(AInfo^.PropType)^.ClassType.InheritsFrom(TComponent) then
+  begin
+    if AValue = '' then
+      Value := nil
+    else
+      Value := Find(AValue);
+    if (Value <> nil) and
+       not Value.InheritsFrom(GetTypeData(AInfo^.PropType)^.ClassType) then
+      raise EPasCraftHost.CreateFmt('%s não pode ser usado em %s.', [AValue, AInfo^.Name]);
+    SetObjectProp(AInstance, AInfo, Value);
+    Exit;
+  end;
+  Value := GetObjectProp(AInstance, AInfo);
+  if Value is TStrings then
+    TStrings(Value).Text := AValue
+  else if (Value is TPicture) or (Value is TGraphic) then
+    LoadGraphic(Value, AValue)
+  else
+    raise EPasCraftHost.CreateFmt('%s ainda não pode ser editada.', [AInfo^.Name]);
+end;
+
 procedure TPasCraftFormModel.SetProp(const AName, AProp, AValue: String);
 var
-  Component: TComponent;
+  Instance: TPersistent;
   Info: PPropInfo;
   Method: String;
+  ToInt: TIdentToInt;
+  Number: LongInt;
 begin
-  Component := Find(AName);
+  Resolve(AName, AProp, Instance, Info);
   // A classe no .pas teria que mudar junto
-  if (Component = FForm) and SameText(AProp, 'Name') then
+  if (Instance = FForm) and SameText(AProp, 'Name') then
     raise EPasCraftHost.Create('O nome do formulário ainda não pode ser mudado.');
-  Info := GetPropInfo(Component, AProp);
-  if Info = nil then
-    raise EPasCraftHost.CreateFmt('%s não tem a propriedade %s.', [AName, AProp]);
   case Info^.PropType^.Kind of
     tkInteger:
-      if Info^.PropType^.Name = 'TColor' then
-        SetOrdProp(Component, Info, StringToColor(AValue))
+      if Info^.PropType = TypeInfo(TShortCut) then
+      begin
+        Number := TextToShortCutRaw(AValue);
+        if (Number = 0) and (Trim(AValue) <> '') then
+          raise EPasCraftHost.CreateFmt('Atalho inválido: %s', [AValue]);
+        SetOrdProp(Instance, Info, Number);
+      end
       else
-        SetOrdProp(Component, Info, StrToInt(AValue));
-    tkInt64, tkQWord: SetInt64Prop(Component, Info, StrToInt64(AValue));
-    tkEnumeration, tkBool: SetEnumProp(Component, Info, AValue);
-    tkSet: SetSetProp(Component, Info, AValue);
-    tkFloat: SetFloatProp(Component, Info, StrToFloat(AValue));
+      begin
+        // clRed, crHandPoint, ANSI_CHARSET...
+        ToInt := FindIdentToInt(Info^.PropType);
+        if (ToInt = nil) or not ToInt(AValue, Number) then
+          Number := LongInt(StrToInt64(AValue));
+        SetOrdProp(Instance, Info, Number);
+      end;
+    tkInt64, tkQWord: SetInt64Prop(Instance, Info, StrToInt64(AValue));
+    tkChar, tkWChar, tkUChar:
+      if AValue = '' then
+        SetOrdProp(Instance, Info, 0)
+      else
+        SetOrdProp(Instance, Info, Ord(AValue[1]));
+    tkEnumeration, tkBool: SetEnumProp(Instance, Info, AValue);
+    tkSet: SetSetProp(Instance, Info, AValue);
+    tkFloat: SetFloatProp(Instance, Info, StrToFloat(AValue));
     tkSString, tkLString, tkAString, tkWString, tkUString:
-      SetStrProp(Component, Info, AValue);
+      SetStrProp(Instance, Info, AValue);
     tkMethod:
       begin
         Method := Trim(AValue);
         if (Method <> '') and not IsValidIdent(Method) then
           raise EPasCraftHost.CreateFmt('Nome de método inválido: %s', [Method]);
-        FEvents.Values[EventKey(Component, Info^.Name)] := Method;
+        FEvents.Values[EventKey(Instance, Info^.Name)] := Method;
       end;
+    tkClass: SetObject(Instance, Info, AValue);
   else
     raise EPasCraftHost.CreateFmt('%s ainda não pode ser editada.', [AProp]);
   end;
 end;
 
+{ Falso para o que está em uma aba fechada }
+function IsShown(AControl: TControl; AForm: TCustomForm): Boolean;
+var
+  Sheet: TTabSheet;
+begin
+  while AControl <> AForm do
+  begin
+    if AControl is TTabSheet then
+    begin
+      Sheet := TTabSheet(AControl);
+      if (Sheet.PageControl = nil) or (Sheet.PageControl.ActivePage <> Sheet) then
+        Exit(False);
+    end;
+    AControl := AControl.Parent;
+    if AControl = nil then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
 function TPasCraftFormModel.ComponentsToJSON: TJSONArray;
+const
+  IconSize = 28;
 var
   I: Integer;
   Component: TComponent;
   Control: TControl;
   Item: TJSONObject;
   Origin, Client: TPoint;
+  Icon: LongRec;
 begin
   Result := TJSONArray.Create;
   for I := 0 to FForm.ComponentCount - 1 do
@@ -522,9 +741,29 @@ begin
     Item := TJSONObject.Create(['name', Component.Name, 'class', Component.ClassName,
       'unit', String(Component.UnitName)]);
     Result.Add(Item);
-    if not (Component is TControl) or (TControl(Component).Parent = nil) then
+    if not (Component is TControl) then
+    begin
+      if Component.GetParentComponent <> nil then
+        Item.Add('parent', Component.GetParentComponent.Name)
+      else if not Component.HasParent then
+      begin
+        // Aparece só no designer, como um ícone
+        Icon := LongRec(Component.DesignInfo);
+        Item.Add('icon', True);
+        Item.Add('shown', True);
+        Item.Add('left', SmallInt(Icon.Lo));
+        Item.Add('top', SmallInt(Icon.Hi));
+        Item.Add('x', SmallInt(Icon.Lo));
+        Item.Add('y', SmallInt(Icon.Hi));
+        Item.Add('width', IconSize);
+        Item.Add('height', IconSize);
+      end;
       Continue;
+    end;
     Control := TControl(Component);
+    if Control.Parent = nil then
+      Continue;
+    Item.Add('shown', IsShown(Control, FForm));
     // Posição na imagem, que é a área cliente do formulário
     Origin := FForm.ScreenToClient(
       Control.Parent.ClientToScreen(Point(Control.Left, Control.Top)));
@@ -545,39 +784,152 @@ begin
   end;
 end;
 
-function TPasCraftFormModel.PropToJSON(AInstance: TPersistent;
-  AInfo: PPropInfo): TJSONObject;
+{ Como a IDE mostra uma propriedade que é um objeto }
+function TPasCraftFormModel.ObjectKind(AInstance: TPersistent; AInfo: PPropInfo;
+  out AValue: String; out AOptions: TJSONArray): String;
 var
-  Kind, Value: String;
-  Options: TJSONArray;
+  Kind: TClass;
+  Value: TObject;
+  Graphic: TGraphic;
   I: Integer;
 begin
+  AOptions := nil;
+  AValue := '(' + AInfo^.PropType^.Name + ')';
+  Kind := GetTypeData(AInfo^.PropType)^.ClassType;
+  Value := GetObjectProp(AInstance, AInfo);
+  if Kind.InheritsFrom(TComponent) then
+  begin
+    if (Value <> nil) and (csSubComponent in TComponent(Value).ComponentStyle) then
+      Exit('group');
+    if AInfo^.SetProc = nil then
+      Exit('readonly');
+    AValue := '';
+    if Value <> nil then
+      AValue := TComponent(Value).Name;
+    AOptions := TJSONArray.Create(['']);
+    for I := 0 to FForm.ComponentCount - 1 do
+      if (FForm.Components[I] <> AInstance) and FForm.Components[I].InheritsFrom(Kind) then
+        AOptions.Add(FForm.Components[I].Name);
+    Exit('choice');
+  end;
+  if Value = nil then
+    Exit('readonly');
+  if Value is TStrings then
+  begin
+    AValue := TStrings(Value).Text;
+    Exit('lines');
+  end;
+  if (Value is TPicture) or (Value is TGraphic) then
+  begin
+    if Value is TPicture then
+      Graphic := TPicture(Value).Graphic
+    else
+      Graphic := TGraphic(Value);
+    AValue := '';
+    if (Graphic <> nil) and not Graphic.Empty then
+      AValue := Format('%d x %d', [Graphic.Width, Graphic.Height]);
+    Exit('picture');
+  end;
+  if (Value is TPersistent) and not (Value is TCollection) and
+     (GetTypeData(PTypeInfo(Value.ClassInfo))^.PropCount > 0) then
+    Exit('group');
+  Result := 'readonly';
+end;
+
+type
+  // GetCursorValues só entrega os nomes a um método
+  TNames = class
+    List: TJSONArray;
+    procedure Add(const AName: String);
+  end;
+
+procedure TNames.Add(const AName: String);
+begin
+  List.Add(AName);
+end;
+
+function CursorNames: TJSONArray;
+var
+  Names: TNames;
+begin
+  Names := TNames.Create;
+  try
+    Names.List := TJSONArray.Create;
+    GetCursorValues(@Names.Add);
+    Result := Names.List;
+  finally
+    Names.Free;
+  end;
+end;
+
+function EnumNames(AType: PTypeInfo): TJSONArray;
+var
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  for I := GetTypeData(AType)^.MinValue to GetTypeData(AType)^.MaxValue do
+    Result.Add(GetEnumName(AType, I));
+end;
+
+function TPasCraftFormModel.PropToJSON(AInstance: TPersistent; AInfo: PPropInfo;
+  const APath: String): TJSONObject;
+var
+  Kind, Value, Color: String;
+  Options: TJSONArray;
+  ToIdent: TIntToIdent;
+  Number: Int64;
+  Item: PTypeInfo;
+begin
   Options := nil;
+  Color := '';
   Kind := 'text';
   case AInfo^.PropType^.Kind of
     tkInteger:
-      if AInfo^.PropType^.Name = 'TColor' then
-        Value := ColorToString(GetOrdProp(AInstance, AInfo))
-      else
       begin
-        Kind := 'number';
-        Value := IntToStr(GetOrdProp(AInstance, AInfo));
+        Number := GetOrdProp(AInstance, AInfo);
+        ToIdent := FindIntToIdent(AInfo^.PropType);
+        if AInfo^.PropType = TypeInfo(TShortCut) then
+          Value := ShortCutToTextRaw(TShortCut(Number))
+        else if (ToIdent = nil) or not ToIdent(LongInt(Number), Value) then
+          Value := IntToStr(Number);
+        if AInfo^.PropType = TypeInfo(TCursor) then
+        begin
+          Kind := 'choice';
+          Options := CursorNames;
+        end
+        else if (AInfo^.PropType^.Name = 'TColor') or
+                (AInfo^.PropType^.Name = 'TGraphicsColor') then
+        begin
+          Kind := 'color';
+          Value := ColorToString(TColor(Number));
+          if (TColor(Number) <> clDefault) and (TColor(Number) <> clNone) then
+            Color := IntToHex(LongInt(ColorToRGB(TColor(Number))) and $FFFFFF, 6);
+        end;
       end;
-    tkInt64, tkQWord:
+    tkInt64, tkQWord: Value := IntToStr(GetInt64Prop(AInstance, AInfo));
+    tkChar, tkWChar, tkUChar:
       begin
-        Kind := 'number';
-        Value := IntToStr(GetInt64Prop(AInstance, AInfo));
+        Number := GetOrdProp(AInstance, AInfo);
+        Value := '';
+        if (Number >= 32) and (Number < 127) then
+          Value := Chr(Number);
       end;
     tkEnumeration, tkBool:
       begin
         Kind := 'choice';
         Value := GetEnumProp(AInstance, AInfo);
-        Options := TJSONArray.Create;
-        for I := GetTypeData(AInfo^.PropType)^.MinValue to
-                 GetTypeData(AInfo^.PropType)^.MaxValue do
-          Options.Add(GetEnumName(AInfo^.PropType, I));
+        Options := EnumNames(AInfo^.PropType);
       end;
-    tkSet: Value := GetSetProp(AInstance, AInfo, True);
+    tkSet:
+      begin
+        Value := GetSetProp(AInstance, AInfo, True);
+        Item := GetTypeData(AInfo^.PropType)^.CompType;
+        if (Item <> nil) and (Item^.Kind = tkEnumeration) then
+        begin
+          Kind := 'set';
+          Options := EnumNames(Item);
+        end;
+      end;
     tkFloat: Value := FloatToStr(GetFloatProp(AInstance, AInfo));
     tkSString, tkLString, tkAString, tkWString, tkUString:
       Value := GetStrProp(AInstance, AInfo);
@@ -586,34 +938,77 @@ begin
         Kind := 'event';
         Value := FEvents.Values[EventKey(AInstance, AInfo^.Name)];
       end;
+    tkClass: Kind := ObjectKind(AInstance, AInfo, Value, Options);
   else
     Kind := 'readonly';
     Value := '(' + AInfo^.PropType^.Name + ')';
   end;
-  if (Kind <> 'event') and (AInfo^.SetProc = nil) then
+  if (AInfo^.SetProc = nil) and (AInfo^.PropType^.Kind <> tkClass) and (Kind <> 'event') then
     Kind := 'readonly';
-  Result := TJSONObject.Create(['name', AInfo^.Name, 'kind', Kind, 'value', Value]);
+  Result := TJSONObject.Create(['name', APath, 'kind', Kind, 'value', Value,
+    'color', Color]);
   if Options <> nil then
     Result.Add('options', Options);
 end;
 
-function TPasCraftFormModel.PropsToJSON(const AName: String): TJSONArray;
+{ As propriedades de um objeto e, logo depois de cada grupo, as que estão dentro dele }
+procedure TPasCraftFormModel.AddProps(AInstance: TPersistent; const APath: String;
+  AList: TJSONArray);
+const
+  MaxDepth = 3;
 var
-  Component: TComponent;
   List: PPropList;
-  I, Count: Integer;
+  Info: PPropInfo;
+  I, J, Count, Depth: Integer;
+  Item: TJSONObject;
+  Path: String;
 begin
-  Component := Find(AName);
-  Result := TJSONArray.Create;
-  Count := GetPropList(Component, List);
+  Count := GetPropList(AInstance, List);
   if Count = 0 then
     Exit;
+  Depth := 1;
+  for I := 1 to Length(APath) do
+    if APath[I] = '.' then
+      Inc(Depth);
   try
+    // Em ordem alfabética, como no Lazarus
+    for I := 1 to Count - 1 do
+    begin
+      Info := List^[I];
+      J := I - 1;
+      while (J >= 0) and (CompareText(List^[J]^.Name, Info^.Name) > 0) do
+      begin
+        List^[J + 1] := List^[J];
+        Dec(J);
+      end;
+      List^[J + 1] := Info;
+    end;
     for I := 0 to Count - 1 do
-      Result.Add(PropToJSON(Component, List^[I]));
+    begin
+      Info := List^[I];
+      if (Info^.GetProc = nil) or ((APath <> '') and (Info^.PropType^.Kind = tkMethod)) then
+        Continue;
+      Path := APath + Info^.Name;
+      try
+        Item := PropToJSON(AInstance, Info, Path);
+      except
+        // Um componente com defeito não pode esconder as outras propriedades
+        on E: Exception do
+          Item := TJSONObject.Create(['name', Path, 'kind', 'readonly', 'value', E.Message]);
+      end;
+      AList.Add(Item);
+      if (Item.Get('kind', '') = 'group') and (Depth < MaxDepth) then
+        AddProps(TPersistent(GetObjectProp(AInstance, Info)), Path + '.', AList);
+    end;
   finally
     FreeMem(List);
   end;
+end;
+
+function TPasCraftFormModel.PropsToJSON(const AName: String): TJSONArray;
+begin
+  Result := TJSONArray.Create;
+  AddProps(Find(AName), '', Result);
 end;
 
 end.
