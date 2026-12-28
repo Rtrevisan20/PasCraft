@@ -1,0 +1,52 @@
+# PasCraft: IDE de Pascal em Rust
+
+**Objetivo:** IDE feita do zero em Rust, para a comunidade, que gera `.pas`, `.lfm`, `.lpr` e `.lpi` normais. De fora, só o FPC (compilador) e a LCL (componentes visuais).
+
+## Decisões propostas
+- **Interface:** egui, tudo em Rust. É a mesma base do [PhotoCraft](https://github.com/storytold/photocraft/wiki). O editor de código será nosso.
+- **Licença:** GPL-3.0 ou posterior para a IDE: quem distribuir uma versão modificada precisa abrir o código. Os programas criados nela continuam livres para vender. O `host` leva uma licença permissiva (MIT), para aceitar componentes comerciais.
+- **Primeiro alvo:** Windows 64 bits, com FPC 3.2.2 e a LCL do Lazarus 4.8 que você já tem.
+- **Nome:** uma busca rápida não achou outro PasCraft. Antes de divulgar, checar marca e deixar claro que não é um produto oficial da suíte ArtCraft.
+
+## Estrutura (MVC, prefixo PasCraft)
+- `src/model/`: projeto, texto, `.lfm`, opções. Ex.: `pascraft_project.rs`
+- `src/view/`: janelas e painéis. Ex.: `pascraft_editor_view.rs`
+- `src/controller/`: ações e ligação entre os dois. Ex.: `pascraft_build_controller.rs`
+- `host/`: processo de design em Pascal. Ex.: `PasCraftHostMain.pas`
+- No Rust os arquivos ficam em minúsculas com `_`, porque o compilador avisa quando fogem disso.
+
+## Etapas
+1. **Protótipo do designer (maior risco).** O Rust compila e abre o `host`, que mostra um formulário com um `TButton` real dentro da janela da IDE. Pronto quando der para mover o botão, mudar o `Caption`, salvar o `.lfm` e o Lazarus abrir o resultado.
+2. **IDE mínima.** Abrir projeto, editar com cores, compilar, executar e clicar no erro para ir até a linha.
+   - Junto com ela: logo, ícone do programa e ícones da interface, antes de publicar no GitHub.
+3. **Designer utilizável.** Paleta, Inspetor de Objetos, eventos que criam o método no `.pas`, desfazer.
+4. **Analisador de Pascal em Rust.** Autocompletar, ir para a declaração e erros enquanto digita.
+5. **Componentes e plugins.** Instalar um pacote recompila só o `host`. Plugins rodam em processo separado, por uma API que nossos painéis já usam desde a etapa 2.
+6. **Depurador.** Por último, por ser grande e independente do resto.
+
+## Como vamos trabalhar
+- Cada etapa termina com testes automáticos e com você testando antes do commit.
+- Se a etapa 1 falhar, paramos e revemos o designer antes de construir o resto.
+- Fora do plano por enquanto: compilador próprio, Linux e macOS.
+
+## Decidido
+- Interface em egui, licença GPL-3.0 ou posterior.
+- LCL de `C:\lazarus`, só leitura.
+- GitHub na etapa 2.
+
+## Componentes personalizáveis, no espírito do FMX
+Pacote em Pascal sobre a LCL, que funciona também no Lazarus. Entra depois da etapa 5.
+- Componentes desenhados por nós: cantos, bordas, degradê, sombra, opacidade, imagem.
+- Estados (normal, mouse em cima, pressionado, desabilitado) com animação entre eles.
+- Qualquer componente dentro de outro, como no FMX.
+- Estilos em arquivo, trocados no programa inteiro de uma vez, com editor visual na IDE.
+- Protótipo antes do pacote: um botão e um painel, para medir desenho e velocidade.
+- Consequência para a etapa 3: o Inspetor precisa editar propriedades dentro de propriedades.
+
+## Referência: CrawRAD
+https://github.com/ModernRustWorks/crawrad (GPL-3.0-only): IDE RAD em Rust para programas em Rust.
+- Etapa 3, designer: `crawrad-designer` (seleção, alças, grade), sem depender da tela.
+- Etapa 5, plugins: `crawrad-extension-api` e `crawrad-extension-host`.
+- Etapa 6, depurador: `crawrad-dap`, cliente genérico que conversa com o `lldb-dap`. Confirmar
+  antes se o `lldb-dap` entende os programas do FPC.
+- Copiar código de lá: manter os créditos, e o PasCraft passa a ser distribuído só sob a GPL 3.

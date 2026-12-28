@@ -1,0 +1,8 @@
+/target
+*.ppu
+*.o
+*.obj
+*.res
+*.exe
+lib/
+backup/
