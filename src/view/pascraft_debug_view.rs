@@ -5,6 +5,7 @@ use eframe::egui::{self, RichText, Ui};
 use super::pascraft_theme as theme;
 use crate::controller::pascraft_debugger::{DebugStatus, PasCraftDebugger, Step, Variable};
 use crate::controller::pascraft_workspace::Command;
+use crate::model::pascraft_shortcuts::{Shortcut, Shortcuts};
 
 #[derive(Default)]
 pub struct PasCraftDebugView {
@@ -28,21 +29,22 @@ impl PasCraftDebugView {
         debugger: &PasCraftDebugger,
         watches: &[String],
         exceptions: bool,
+        shortcuts: &Shortcuts,
         commands: &mut Vec<Command>,
     ) {
         let paused = debugger.is_paused();
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            for (text, hint, step, enabled) in [
-                ("Continuar", "F9", Step::Continue, paused),
-                ("Pausar", "", Step::Pause, debugger.status == DebugStatus::Running),
-                ("Próxima linha", "F8", Step::Over, paused),
-                ("Entrar", "F7: entra na rotina chamada", Step::Into, paused),
-                ("Sair", "Shift+F8: vai até o fim da rotina", Step::Out, paused),
+            for (text, shortcut, step, enabled) in [
+                ("Continuar", Shortcut::Debug, Step::Continue, paused),
+                ("Pausar", Shortcut::Pause, Step::Pause, debugger.status == DebugStatus::Running),
+                ("Próxima linha", Shortcut::StepOver, Step::Over, paused),
+                ("Entrar", Shortcut::StepInto, Step::Into, paused),
+                ("Sair", Shortcut::StepOut, Step::Out, paused),
             ] {
                 let button = ui.add_enabled(enabled, egui::Button::new(text));
-                let button = if hint.is_empty() { button } else { button.on_hover_text(hint) };
-                if button.clicked() {
+                let hint = format!("{}  {}", shortcut.label(), shortcuts.label(shortcut));
+                if button.on_hover_text(hint.trim_end()).clicked() {
                     commands.push(Command::Step(step));
                 }
             }

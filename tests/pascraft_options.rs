@@ -9,7 +9,9 @@ use eframe::egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Touc
 use pascraft::controller::pascraft_options_manager::{export_theme, import_theme};
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_options::{Options, Palette, Rgb, Theme};
+use pascraft::model::pascraft_shortcuts::{Shortcut, Shortcuts, Style};
 use pascraft::model::pascraft_text::Pos;
+use pascraft::view::pascraft_options_view::Page;
 use pascraft::view::pascraft_theme as theme;
 
 fn options(window: &mut Window) -> &mut Options {
@@ -150,6 +152,57 @@ fn survives_bad_files() {
         window.frame(vec![]);
         assert_ne!(window.view.editor.origin.unwrap().1.x, width);
     }
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn changes_the_shortcuts() {
+    let dir = temp_dir("atalhos");
+    let mut window = open(&dir);
+    let points = |w: &Window| w.view.workspace.breakpoints.len();
+    let start = window.code_at(1, 0);
+    window.click(start);
+    window.key(Key::F5);
+    assert_eq!(points(&window), 1);
+    // Exato: Ctrl+F5 não é F5
+    window.key_with(Key::F5, Modifiers::COMMAND);
+    assert_eq!(points(&window), 1);
+
+    window.view.options.open = true;
+    window.view.options.page = Page::Shortcuts;
+    window.view.options.shortcuts.wait_for(Shortcut::Breakpoint);
+    window.frame(vec![]);
+    // Uma letra sozinha é recusada, e não vai parar no código
+    let code = window.code();
+    window.type_text("k");
+    window.key(Key::K);
+    window.frame(vec![Event::Copy]);
+    assert_eq!(options(&mut window).shortcuts, Shortcuts::default());
+    window.key_with(Key::S, Modifiers::COMMAND);
+    assert_eq!(window.code(), code);
+    let changed = &options(&mut window).shortcuts;
+    assert_eq!(changed.label(Shortcut::Breakpoint), "Ctrl+S");
+    assert_eq!(changed.label(Shortcut::Save), "", "Salvar perdeu a tecla");
+    window.key(Key::F5);
+    assert_eq!(points(&window), 1, "a tecla antiga não vale mais");
+    window.key_with(Key::S, Modifiers::COMMAND);
+    assert_eq!(points(&window), 0);
+
+    // Esc desiste
+    window.view.options.shortcuts.wait_for(Shortcut::Find);
+    window.key(Key::Escape);
+    window.key_with(Key::K, Modifiers::COMMAND);
+    assert_eq!(options(&mut window).shortcuts.label(Shortcut::Find), "Ctrl+F");
+    drop(window);
+
+    let mut window = open(&dir);
+    assert_eq!(options(&mut window).shortcuts.label(Shortcut::Breakpoint), "Ctrl+S");
+    options(&mut window).shortcuts = Shortcuts::styled(Style::VsCode);
+    window.key(Key::F9);
+    assert_eq!(points(&window), 1);
+    window.key_with(Key::Comma, Modifiers::COMMAND);
+    assert!(window.view.options.open);
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

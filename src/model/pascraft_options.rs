@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::pascraft_shortcuts::Shortcuts;
+
 /// Uma cor em 0xRRGGBB. Nos arquivos, "#RRGGBB".
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -173,12 +175,19 @@ pub struct Options {
     /// Tamanho de toda a janela.
     pub zoom: f32,
     pub editor: EditorOptions,
+    pub shortcuts: Shortcuts,
 }
 
 impl Default for Options {
     fn default() -> Self {
         let theme = THEMES[0].0.to_owned();
-        Self { theme, themes: Vec::new(), zoom: 1.0, editor: EditorOptions::default() }
+        Self {
+            theme,
+            themes: Vec::new(),
+            zoom: 1.0,
+            editor: EditorOptions::default(),
+            shortcuts: Shortcuts::default(),
+        }
     }
 }
 

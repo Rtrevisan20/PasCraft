@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText, Ui};
+use eframe::egui::{self, Key, RichText, Ui};
 
 use super::pascraft_debug_view::PasCraftDebugView;
 use super::pascraft_designer_view::PasCraftDesignerView;
@@ -12,6 +12,7 @@ use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
 use super::pascraft_options_view::PasCraftOptionsView;
 use super::pascraft_packages_view::PasCraftPackagesView;
+use super::pascraft_shortcuts_view::pressed;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_debugger::Step;
@@ -19,40 +20,7 @@ use crate::controller::pascraft_designer::{Action, HostStatus};
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_options::{EditorOptions, Options};
-
-const fn key(modifiers: Modifiers, key: Key) -> KeyboardShortcut {
-    KeyboardShortcut::new(modifiers, key)
-}
-
-const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
-const NEW: KeyboardShortcut = key(CTRL_SHIFT, Key::N);
-const OPEN: KeyboardShortcut = key(Modifiers::COMMAND, Key::O);
-const SAVE: KeyboardShortcut = key(Modifiers::COMMAND, Key::S);
-const SAVE_ALL: KeyboardShortcut = key(CTRL_SHIFT, Key::S);
-const FIND: KeyboardShortcut = key(Modifiers::COMMAND, Key::F);
-const CLOSE: KeyboardShortcut = key(Modifiers::COMMAND, Key::W);
-// Os mesmos atalhos do Lazarus
-const FIND_NEXT: KeyboardShortcut = key(Modifiers::NONE, Key::F3);
-const DEBUG: KeyboardShortcut = key(Modifiers::NONE, Key::F9);
-const RUN: KeyboardShortcut = key(CTRL_SHIFT, Key::F9);
-const STEP_OVER: KeyboardShortcut = key(Modifiers::NONE, Key::F8);
-const STEP_INTO: KeyboardShortcut = key(Modifiers::NONE, Key::F7);
-const STEP_OUT: KeyboardShortcut = key(Modifiers::SHIFT, Key::F8);
-const RUN_TO_CURSOR: KeyboardShortcut = key(Modifiers::NONE, Key::F4);
-const BREAKPOINT: KeyboardShortcut = key(Modifiers::NONE, Key::F5);
-const COMPILE: KeyboardShortcut = key(Modifiers::COMMAND, Key::F9);
-const STOP: KeyboardShortcut = key(Modifiers::COMMAND, Key::F2);
-const TOGGLE_FORM: KeyboardShortcut = key(Modifiers::NONE, Key::F12);
-const BIGGER: KeyboardShortcut = key(Modifiers::COMMAND, Key::Plus);
-/// O + sem Shift, em muitos teclados.
-const BIGGER_EQUALS: KeyboardShortcut = key(Modifiers::COMMAND, Key::Equals);
-const SMALLER: KeyboardShortcut = key(Modifiers::COMMAND, Key::Minus);
-const NORMAL_SIZE: KeyboardShortcut = key(Modifiers::COMMAND, Key::Num0);
-const COMPLETE: KeyboardShortcut = key(Modifiers::COMMAND, Key::Space);
-const DECLARATION: KeyboardShortcut = key(Modifiers::ALT, Key::ArrowUp);
-const COUNTERPART_UP: KeyboardShortcut = key(CTRL_SHIFT, Key::ArrowUp);
-const COUNTERPART_DOWN: KeyboardShortcut = key(CTRL_SHIFT, Key::ArrowDown);
-const BACK: KeyboardShortcut = key(Modifiers::ALT, Key::ArrowLeft);
+use crate::model::pascraft_shortcuts::Shortcut;
 
 pub struct PasCraftMainView {
     pub workspace: PasCraftWorkspace,
@@ -64,6 +32,8 @@ pub struct PasCraftMainView {
     pub options: PasCraftOptionsView,
     /// As opções que a janela já usa.
     applied: Option<Options>,
+    /// Os atalhos apertados neste quadro.
+    keys: Vec<Shortcut>,
     /// Quadros até refazer a moldura da janela, depois de trocar o tema.
     refresh_frame: u8,
     tool: Option<String>,
@@ -90,6 +60,11 @@ fn icon_button(
     button.response
 }
 
+/// Mostra o atalho com o mouse em cima, se houver um.
+fn with_hint(button: egui::Response, hint: &str) -> egui::Response {
+    if hint.is_empty() { button } else { button.on_hover_text(hint) }
+}
+
 fn ask(text: &str) -> bool {
     rfd::MessageDialog::new()
         .set_title("PasCraft")
@@ -102,7 +77,7 @@ fn ask(text: &str) -> bool {
 
 impl PasCraftMainView {
     pub fn new(ctx: &egui::Context, workspace: PasCraftWorkspace) -> Self {
-        // Ctrl+ e Ctrl- mudam a letra do editor
+        // Os atalhos do egui atrapalhariam os da IDE
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut view = Self {
             workspace,
@@ -113,6 +88,7 @@ impl PasCraftMainView {
             packages: PasCraftPackagesView::default(),
             options: PasCraftOptionsView::default(),
             applied: None,
+            keys: Vec::new(),
             refresh_frame: 0,
             tool: None,
             palette_filter: String::new(),
@@ -199,74 +175,76 @@ impl PasCraftMainView {
     }
 
     fn toolbar(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
-        let pressed =
-            |ui: &Ui, shortcut: &KeyboardShortcut| ui.input_mut(|i| i.consume_shortcut(shortcut));
+        let keys = self.keys.clone();
+        let shortcuts = self.workspace.options.options.shortcuts.clone();
         ui.horizontal(|ui| {
             ui.add_space(4.0);
             let button = |ui: &mut Ui, icon: Tool, text: &str, enabled: bool, shortcut| {
-                let hint = ui.ctx().format_shortcut(shortcut);
+                let hint = shortcuts.label(shortcut);
                 let response = ui.add_enabled_ui(enabled, |ui| {
                     icon_button(ui, false, text, |painter, rect| icons::tool(painter, rect, icon))
                 });
-                let clicked = response.inner.on_hover_text(hint).clicked();
-                clicked || (pressed(ui, shortcut) && enabled)
+                let clicked = with_hint(response.inner, &hint).clicked();
+                clicked || (keys.contains(&shortcut) && enabled)
             };
             let has_document = self.workspace.document().is_some();
-            if button(ui, Tool::New, "Novo projeto", true, &NEW) {
+            if button(ui, Tool::New, "Novo projeto", true, Shortcut::NewProject) {
                 commands.extend(self.new_project().map(Command::NewProject));
             }
-            if button(ui, Tool::Open, "Abrir...", true, &OPEN) {
+            if button(ui, Tool::Open, "Abrir...", true, Shortcut::Open) {
                 commands.extend(self.open().map(Command::Open));
             }
-            // O mais específico primeiro: Ctrl+S também aceitaria Ctrl+Shift+S
-            if button(ui, Tool::SaveAll, "Salvar tudo", has_document, &SAVE_ALL) {
+            if button(ui, Tool::SaveAll, "Salvar tudo", has_document, Shortcut::SaveAll) {
                 commands.push(Command::SaveAll { overwrite: false });
             }
-            if button(ui, Tool::Save, "Salvar", has_document, &SAVE) {
+            if button(ui, Tool::Save, "Salvar", has_document, Shortcut::Save) {
                 commands.push(Command::Save { overwrite: false });
             }
             ui.separator();
             let busy = self.workspace.is_building();
             let running = self.workspace.is_running();
             let can_build = has_document && !busy && !running;
-            // O mais específico primeiro, como em Salvar
-            let run = can_build && pressed(ui, &RUN);
-            if button(ui, Tool::Compile, "Compilar", can_build, &COMPILE) {
+            if button(ui, Tool::Compile, "Compilar", can_build, Shortcut::Compile) {
                 commands.push(Command::Compile);
             }
             let debugger = self.workspace.debugger.as_ref();
             let can_debug = can_build || debugger.is_some_and(|d| d.is_paused());
             let text = if debugger.is_some() { "Continuar" } else { "Depurar" };
-            if button(ui, Tool::Debug, text, can_debug, &DEBUG) {
+            if button(ui, Tool::Debug, text, can_debug, Shortcut::Debug) {
                 commands.push(Command::Debug);
             }
-            if button(ui, Tool::Run, "Executar", can_build, &RUN) || run {
+            if button(ui, Tool::Run, "Executar", can_build, Shortcut::Run) {
                 commands.push(Command::Run);
             }
             for (shortcut, command) in [
-                (&STEP_OUT, Command::Step(Step::Out)),
-                (&STEP_OVER, Command::Step(Step::Over)),
-                (&STEP_INTO, Command::Step(Step::Into)),
-                (&RUN_TO_CURSOR, Command::RunToCursor),
+                (Shortcut::StepOut, Command::Step(Step::Out)),
+                (Shortcut::StepOver, Command::Step(Step::Over)),
+                (Shortcut::StepInto, Command::Step(Step::Into)),
+                (Shortcut::Pause, Command::Step(Step::Pause)),
+                (Shortcut::RunToCursor, Command::RunToCursor),
             ] {
-                if debugger.is_some() && pressed(ui, shortcut) {
+                if debugger.is_some() && keys.contains(&shortcut) {
                     commands.push(command);
                 }
             }
-            if button(ui, Tool::Stop, "Parar", busy || running, &STOP) {
+            if button(ui, Tool::Stop, "Parar", busy || running, Shortcut::Stop) {
                 commands.push(Command::Stop);
             }
             ui.separator();
             let packages = icon_button(ui, false, "Pacotes", |painter, rect| {
                 icons::tool(painter, rect, Tool::Packages);
             });
-            if packages.on_hover_text("Instalar componentes e plugins").clicked() {
+            if packages.on_hover_text("Instalar componentes e plugins").clicked()
+                || keys.contains(&Shortcut::Packages)
+            {
                 self.packages.open = true;
             }
             let options = icon_button(ui, false, "", |painter, rect| {
                 icons::tool(painter, rect, Tool::Options);
             });
-            if options.on_hover_text("Opções: temas, cores, fonte").clicked() {
+            if options.on_hover_text("Opções: temas, cores, fonte, atalhos").clicked()
+                || keys.contains(&Shortcut::Options)
+            {
                 self.options.open = !self.options.open;
             }
             let plugins = &self.workspace.plugins.plugins;
@@ -291,14 +269,14 @@ impl PasCraftMainView {
             let form = self.workspace.document().filter(|d| d.form.is_some());
             if let Some(show_form) = form.map(|d| d.show_form) {
                 ui.separator();
-                let toggle = pressed(ui, &TOGGLE_FORM);
-                if ui.selectable_label(!show_form, "Código").on_hover_text("F12").clicked() {
+                let hint = shortcuts.label(Shortcut::ToggleForm);
+                if with_hint(ui.selectable_label(!show_form, "Código"), &hint).clicked() {
                     commands.push(Command::ShowForm(false));
                 }
-                if ui.selectable_label(show_form, "Formulário").on_hover_text("F12").clicked() {
+                if with_hint(ui.selectable_label(show_form, "Formulário"), &hint).clicked() {
                     commands.push(Command::ShowForm(true));
                 }
-                if toggle {
+                if keys.contains(&Shortcut::ToggleForm) {
                     commands.push(Command::ShowForm(!show_form));
                 }
             }
@@ -306,7 +284,7 @@ impl PasCraftMainView {
     }
 
     fn tabs(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
-        if ui.input_mut(|i| i.consume_shortcut(&CLOSE))
+        if self.keys.contains(&Shortcut::Close)
             && let Some(active) = self.workspace.active
         {
             self.close(active, commands);
@@ -487,13 +465,14 @@ impl PasCraftMainView {
 
     fn find_bar(&mut self, ui: &mut Ui) {
         let code = self.workspace.document().is_some_and(|d| !d.show_form);
-        if code && ui.input_mut(|i| i.consume_shortcut(&FIND)) {
+        if code && self.keys.contains(&Shortcut::Find) {
             let selected = self.workspace.document().map(|d| d.buffer.selected_text());
             let selected = selected.filter(|t| !t.is_empty() && !t.contains('\n'));
             self.find = selected.or_else(|| self.find.take()).or(Some(String::new()));
             self.focus_find = true;
         }
-        let next = ui.input_mut(|i| i.consume_shortcut(&FIND_NEXT));
+        let next = self.keys.contains(&Shortcut::FindNext);
+        let hint = self.workspace.options.options.shortcuts.label(Shortcut::FindNext);
         let Some(text) = &mut self.find else { return };
         if !code {
             return;
@@ -512,7 +491,7 @@ impl PasCraftMainView {
                     field.request_focus();
                 }
                 close |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape));
-                search |= ui.button("Próximo").on_hover_text("F3").clicked();
+                search |= with_hint(ui.button("Próximo"), &hint).clicked();
                 close |= ui.small_button("×").clicked();
             });
         });
@@ -571,14 +550,13 @@ impl PasCraftMainView {
             commands.extend(actions.into_iter().map(Command::Design));
         } else {
             for (shortcut, command) in [
-                (COMPLETE, Command::Ask(Question::Complete)),
-                (COUNTERPART_UP, Command::Ask(Question::Counterpart)),
-                (COUNTERPART_DOWN, Command::Ask(Question::Counterpart)),
-                (DECLARATION, Command::Ask(Question::Declaration)),
-                (BACK, Command::Back),
-                (BREAKPOINT, Command::ToggleBreakpoint(None)),
+                (Shortcut::Complete, Command::Ask(Question::Complete)),
+                (Shortcut::Counterpart, Command::Ask(Question::Counterpart)),
+                (Shortcut::Declaration, Command::Ask(Question::Declaration)),
+                (Shortcut::Back, Command::Back),
+                (Shortcut::Breakpoint, Command::ToggleBreakpoint(None)),
             ] {
-                if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                if self.keys.contains(&shortcut) {
                     commands.push(command);
                 }
             }
@@ -592,12 +570,12 @@ impl PasCraftMainView {
             };
             let options = &mut options.options.editor;
             let mut step = 0.0;
-            for (shortcut, value) in [(BIGGER, 1.0), (BIGGER_EQUALS, 1.0), (SMALLER, -1.0)] {
-                if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+            for (shortcut, value) in [(Shortcut::Bigger, 1.0), (Shortcut::Smaller, -1.0)] {
+                if self.keys.contains(&shortcut) {
                     step = value;
                 }
             }
-            if ui.input_mut(|i| i.consume_shortcut(&NORMAL_SIZE)) {
+            if self.keys.contains(&Shortcut::NormalSize) {
                 options.font_size = EditorOptions::default().font_size;
             }
             let requests =
@@ -642,6 +620,10 @@ impl PasCraftMainView {
             self.tool = None;
         }
 
+        let shortcuts = &mut self.workspace.options.options.shortcuts;
+        self.options.shortcuts.capture(ui.ctx(), shortcuts);
+        self.keys = pressed(ui.ctx(), shortcuts);
+
         let mut commands = Vec::new();
         let form = self.workspace.document().is_some_and(|d| d.show_form);
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &mut commands));
@@ -662,7 +644,8 @@ impl PasCraftMainView {
         if let Some(debugger) = &self.workspace.debugger {
             egui::Panel::right("debug").default_size(340.0).resizable(true).show(ui, |ui| {
                 let (watches, stop) = (&self.workspace.watches, self.workspace.stop_on_exceptions);
-                self.debug.show(ui, debugger, watches, stop, &mut commands);
+                let shortcuts = &self.workspace.options.options.shortcuts;
+                self.debug.show(ui, debugger, watches, stop, shortcuts, &mut commands);
             });
         } else if form {
             egui::Panel::right("inspector").default_size(300.0).resizable(true).show(ui, |ui| {

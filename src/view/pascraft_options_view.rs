@@ -5,6 +5,7 @@ use std::thread;
 
 use eframe::egui::{self, RichText, Slider, Ui};
 
+use super::pascraft_shortcuts_view::PasCraftShortcutsView;
 use super::pascraft_theme as theme;
 use crate::controller::pascraft_options_manager::{export_theme, import_theme};
 use crate::model::pascraft_fonts::{FontFile, code_fonts, font_info};
@@ -16,16 +17,18 @@ use crate::model::pascraft_options::{
 const BUILT_IN_FONT: &str = "JetBrains Mono (padrão)";
 
 #[derive(Default, Clone, Copy, PartialEq)]
-enum Page {
+pub enum Page {
     #[default]
     Appearance,
     Editor,
+    Shortcuts,
 }
 
 #[derive(Default)]
 pub struct PasCraftOptionsView {
     pub open: bool,
-    page: Page,
+    pub shortcuts: PasCraftShortcutsView,
+    pub page: Page,
     /// As fontes do Windows, lidas na primeira vez que a página do editor aparece.
     fonts: Vec<FontFile>,
     loading: Option<Receiver<Vec<FontFile>>>,
@@ -51,14 +54,22 @@ impl PasCraftOptionsView {
             .show(ctx, |ui| {
                 ui.set_width(430.0);
                 ui.horizontal(|ui| {
-                    for (page, text) in [(Page::Appearance, "Aparência"), (Page::Editor, "Editor")] {
-                        ui.selectable_value(&mut self.page, page, RichText::new(text).heading());
+                    for (page, text) in [
+                        (Page::Appearance, "Aparência"),
+                        (Page::Editor, "Editor"),
+                        (Page::Shortcuts, "Atalhos"),
+                    ] {
+                        let text = RichText::new(text).heading();
+                        if ui.selectable_value(&mut self.page, page, text).clicked() {
+                            self.shortcuts.cancel();
+                        }
                     }
                 });
                 ui.separator();
                 match self.page {
                     Page::Appearance => self.appearance(ui, options),
                     Page::Editor => self.editor(ui, &mut options.editor),
+                    Page::Shortcuts => self.shortcuts.show(ui, &mut options.shortcuts),
                 }
                 if !self.error.is_empty() {
                     ui.colored_label(theme::error(), &self.error);
@@ -66,6 +77,7 @@ impl PasCraftOptionsView {
             });
         self.open = open;
         if !open {
+            self.shortcuts.cancel();
             self.name = None;
             self.error.clear();
         }
@@ -253,8 +265,7 @@ impl PasCraftOptionsView {
         ui.checkbox(&mut editor.line_numbers, "Mostrar os números das linhas");
         ui.checkbox(&mut editor.current_line, "Destacar a linha do cursor");
         ui.add_space(8.0);
-        let help = "Ctrl e a roda do mouse, ou Ctrl+ e Ctrl-, também mudam o tamanho da letra. \
-                    Ctrl+0 volta ao padrão.";
+        let help = "Ctrl e a roda do mouse também mudam o tamanho da letra.";
         ui.label(RichText::new(help).color(theme::weak_text()));
         ui.add_space(8.0);
         if ui.button("Restaurar o padrão do editor").clicked() {

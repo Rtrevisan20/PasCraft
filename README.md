@@ -52,6 +52,9 @@ o painel à direita mostra as variáveis, as expressões que você escreveu e as
 um nome no código mostra o valor. O programa também para quando ocorre uma exceção, a não ser que você
 desmarque a opção.
 
+Os atalhos podem ser trocados nas Opções, página Atalhos, uma tecla por vez ou todos para o estilo do
+VS Code.
+
 ## Personalizar
 
 O botão de controles deslizantes, depois de Pacotes, abre as Opções. Há três temas: Escuro, Claro e
