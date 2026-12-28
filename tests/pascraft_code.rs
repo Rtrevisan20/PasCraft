@@ -1,0 +1,148 @@
+//! Editor, compilação e execução, na janela inteira.
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::{Window, temp_dir};
+use eframe::egui::{Key, Modifiers};
+use pascraft::controller::pascraft_workspace::Command;
+use pascraft::model::pascraft_messages::Severity;
+use pascraft::model::pascraft_text::Pos;
+
+fn errors(window: &Window) -> Vec<String> {
+    let messages = window.view.workspace.messages.iter();
+    messages.filter(|m| m.severity == Severity::Error).map(|m| m.text.clone()).collect()
+}
+
+fn run(window: &mut Window) -> String {
+    window.run(Command::Run);
+    assert!(errors(window).is_empty(), "{:?}", errors(window));
+    let start = Instant::now();
+    while window.view.workspace.is_running() {
+        assert!(start.elapsed() < Duration::from_secs(20), "o programa não terminou");
+        std::thread::sleep(Duration::from_millis(10));
+        window.frame(vec![]);
+    }
+    window.view.workspace.messages.last().unwrap().text.clone()
+}
+
+/// Do projeto novo ao programa em execução, passando por um erro.
+#[test]
+fn builds_fixes_and_runs_a_project() {
+    let dir = temp_dir("build");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 48.0);
+    window.set("Caption", "Olá");
+    window.key(Key::F12);
+    assert!(!window.document().show_form);
+
+    // O programa confere o formulário e sai com 42
+    let code = window.code();
+    let line = code.split('\n').position(|l| l == "implementation").unwrap();
+    let end = window.code_at(line, 14);
+    window.click(end);
+    window.type_text("\ninitialization\n  Halt(Erro);");
+    window.run(Command::Compile);
+    assert!(errors(&window).iter().any(|e| e.contains("Identifier not found \"Erro\"")), "{:?}", errors(&window));
+    // O cursor vai para a linha do erro
+    assert_eq!(window.document().name(), "unit1.pas");
+    let cursor = window.document().buffer.cursor();
+    assert_eq!(cursor.line, line + 2);
+
+    window.key(Key::Home);
+    window.key_with(Key::End, Modifiers::SHIFT);
+    window.type_text("Halt(0);");
+    window.run(Command::Compile);
+    assert!(errors(&window).is_empty(), "{:?}", errors(&window));
+    assert!(dir.join("demo.exe").is_file());
+
+    // Agora o programa de verdade, com o formulário
+    let main = dir.join("demo.lpr");
+    window.run(Command::Open(dir.join("unit1.pas")));
+    // Desfaz só o que foi digitado, até o componente ser o último passo
+    while window.code().contains("initialization") {
+        window.key_with(Key::Z, Modifiers::COMMAND);
+    }
+    assert!(window.code().contains("Button1: TButton;"));
+    window.run(Command::SaveAll { overwrite: false });
+    let source = std::fs::read_to_string(&main).unwrap();
+    let check = "  if (Form1.Button1.Caption = 'Olá') and (Form1.Button1.Left = 40) then Halt(42);\r\n  Application.Run;";
+    std::fs::write(&main, source.replace("  Application.Run;", check)).unwrap();
+    assert_eq!(run(&mut window), "O programa terminou com o código 42.");
+
+    // Mudar só o formulário, logo depois de compilar, também vale
+    window.key(Key::F12);
+    let button = window.at(60.0, 60.0);
+    window.click(button);
+    window.set("Caption", "Tchau");
+    let source = std::fs::read_to_string(&main).unwrap().replace("Halt(42)", "Halt(42) else Halt(7)");
+    std::fs::write(&main, source).unwrap();
+    assert_eq!(run(&mut window), "O programa terminou com o código 7.");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stops_a_running_program() {
+    let dir = temp_dir("stop");
+    let mut window = Window::new_project(&dir);
+    window.run(Command::Run);
+    assert!(errors(&window).is_empty(), "{:?}", errors(&window));
+    assert!(window.view.workspace.is_running());
+    window.run(Command::Compile);
+    assert!(window.view.workspace.status.contains("Pare-o"));
+    window.run(Command::Stop);
+    assert!(!window.view.workspace.is_running());
+    std::fs::remove_file(dir.join("demo.exe")).expect("o programa foi mesmo encerrado");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn edits_with_mouse_and_keyboard() {
+    let dir = temp_dir("edit");
+    let file = dir.join("a.pas");
+    std::fs::write(&file, "begin\r\n  ação := 1;\r\nend.\r\n").unwrap();
+    let mut window = Window::open(file.clone());
+    let at = window.code_at(1, 6);
+    window.click(at);
+    assert_eq!(window.document().buffer.cursor(), Pos::new(1, 8), "depois de \"ação\"");
+    window.type_text("2");
+    window.key(Key::ArrowDown);
+    window.key(Key::ArrowUp);
+    assert_eq!(window.document().buffer.cursor(), Pos::new(1, 9), "a coluna é lembrada");
+    window.key(Key::End);
+    window.type_text("\nx;");
+    assert_eq!(window.code(), "begin\n  ação2 := 1;\n  x;\nend.\n");
+    window.key_with(Key::Home, Modifiers::SHIFT);
+    window.key(Key::Backspace);
+    window.key_with(Key::Backspace, Modifiers::COMMAND);
+    window.run(Command::Save { overwrite: false });
+    let saved = std::fs::read(&file).unwrap();
+    assert_eq!(String::from_utf8(saved).unwrap().replace("\r\n", "\n"), window.code());
+
+    // Outro programa mudou o arquivo: não grava por cima sem perguntar
+    std::fs::write(&file, "do lazarus").unwrap();
+    window.type_text("z");
+    window.view.workspace.run(Command::Save { overwrite: false });
+    assert!(window.view.workspace.conflict.take().is_some());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "do lazarus");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn opens_a_big_file_quickly() {
+    let dir = temp_dir("big");
+    let file = dir.join("big.pas");
+    let text: String = (0..50_000).map(|i| format!("  X{i} := 'texto'; {{ nota }}\n")).collect();
+    std::fs::write(&file, text).unwrap();
+    let mut window = Window::open(file.clone());
+    window.run(Command::GoTo { file, line: 49_000, column: 3 });
+    let start = Instant::now();
+    for _ in 0..50 {
+        window.type_text("a");
+    }
+    let frame = start.elapsed() / 50;
+    println!("quadro com tecla: {frame:?}");
+    assert!(frame < Duration::from_millis(100), "{frame:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

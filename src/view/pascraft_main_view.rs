@@ -3,35 +3,69 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Ui};
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText, Ui};
 
 use super::pascraft_designer_view::PasCraftDesignerView;
+use super::pascraft_editor_view::PasCraftEditorView;
 use super::pascraft_inspector_view::PasCraftInspectorView;
 use super::pascraft_theme as theme;
-use crate::controller::pascraft_controller::{Action, HostStatus, PasCraftController};
+use crate::controller::pascraft_designer::{Action, HostStatus};
+use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use crate::model::pascraft_design::PALETTE;
+use crate::model::pascraft_messages::Severity;
 
-const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
-const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
-const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const fn key(modifiers: Modifiers, key: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(modifiers, key)
+}
+
+const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+const NEW: KeyboardShortcut = key(CTRL_SHIFT, Key::N);
+const OPEN: KeyboardShortcut = key(Modifiers::COMMAND, Key::O);
+const SAVE: KeyboardShortcut = key(Modifiers::COMMAND, Key::S);
+const SAVE_ALL: KeyboardShortcut = key(CTRL_SHIFT, Key::S);
+const FIND: KeyboardShortcut = key(Modifiers::COMMAND, Key::F);
+const CLOSE: KeyboardShortcut = key(Modifiers::COMMAND, Key::W);
+// Os mesmos atalhos do Lazarus
+const FIND_NEXT: KeyboardShortcut = key(Modifiers::NONE, Key::F3);
+const RUN: KeyboardShortcut = key(Modifiers::NONE, Key::F9);
+const COMPILE: KeyboardShortcut = key(Modifiers::COMMAND, Key::F9);
+const STOP: KeyboardShortcut = key(Modifiers::COMMAND, Key::F2);
+const TOGGLE_FORM: KeyboardShortcut = key(Modifiers::NONE, Key::F12);
 
 pub struct PasCraftMainView {
-    pub controller: PasCraftController,
+    pub workspace: PasCraftWorkspace,
+    pub editor: PasCraftEditorView,
     designer: PasCraftDesignerView,
     inspector: PasCraftInspectorView,
     tool: Option<&'static str>,
     window_title: String,
+    /// Texto procurado, quando a busca está aberta.
+    find: Option<String>,
+    focus_find: bool,
+}
+
+fn ask(text: &str) -> bool {
+    rfd::MessageDialog::new()
+        .set_title("PasCraft")
+        .set_description(text)
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .set_level(rfd::MessageLevel::Warning)
+        .show()
+        == rfd::MessageDialogResult::Yes
 }
 
 impl PasCraftMainView {
-    pub fn new(ctx: &egui::Context, controller: PasCraftController) -> Self {
+    pub fn new(ctx: &egui::Context, workspace: PasCraftWorkspace) -> Self {
         theme::apply(ctx);
         Self {
-            controller,
+            workspace,
+            editor: PasCraftEditorView::default(),
             designer: PasCraftDesignerView::default(),
             inspector: PasCraftInspectorView::default(),
             tool: None,
             window_title: String::new(),
+            find: None,
+            focus_find: false,
         }
     }
 
@@ -47,55 +81,144 @@ impl PasCraftMainView {
 
     /// Verdadeiro se nada se perde ou se a pessoa aceitou descartar.
     fn can_discard(&self) -> bool {
-        !self.controller.modified
-            || rfd::MessageDialog::new()
-                .set_title("PasCraft")
-                .set_description("O formulário tem mudanças que não foram salvas. Descartar?")
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .set_level(rfd::MessageLevel::Warning)
-                .show()
-                == rfd::MessageDialogResult::Yes
+        !self.workspace.any_modified()
+            || ask("Há mudanças que não foram salvas. Descartar todas?")
+    }
+
+    fn new_project(&self) -> Option<PathBuf> {
+        self.can_discard().then(|| {
+            rfd::FileDialog::new()
+                .set_title("Novo projeto: escolha uma pasta vazia")
+                .add_filter("Projeto do Lazarus", &["lpi"])
+                .set_file_name("project1.lpi")
+                .save_file()
+        })?
     }
 
     fn open(&self) -> Option<PathBuf> {
-        self.can_discard()
-            .then(|| rfd::FileDialog::new().add_filter("Formulário", &["lfm"]).pick_file())
-            .flatten()
+        let file = rfd::FileDialog::new()
+            .add_filter("Projetos e código", &["lpi", "lpr", "pas", "pp", "inc", "lfm"])
+            .add_filter("Todos", &["*"])
+            .pick_file()?;
+        let project = file.with_extension("lpi");
+        // Abrir um projeto fecha os arquivos do anterior
+        let replaces = file.extension().is_some_and(|e| e == "lpi" || e == "lpr") && project.is_file();
+        (!replaces || self.can_discard()).then_some(file)
     }
 
-    fn save_path(&self, ask: bool) -> Option<PathBuf> {
-        match &self.controller.file {
-            Some(file) if !ask => Some(file.clone()),
-            _ => rfd::FileDialog::new()
-                .add_filter("Formulário", &["lfm"])
-                .set_file_name("unit1.lfm")
-                .save_file(),
+    fn toolbar(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        let pressed =
+            |ui: &Ui, shortcut: &KeyboardShortcut| ui.input_mut(|i| i.consume_shortcut(shortcut));
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            let button = |ui: &mut Ui, text: &str, enabled: bool, shortcut: &KeyboardShortcut| {
+                let hint = ui.ctx().format_shortcut(shortcut);
+                let clicked = ui
+                    .add_enabled(enabled, egui::Button::new(text))
+                    .on_hover_text(hint)
+                    .clicked();
+                clicked || (pressed(ui, shortcut) && enabled)
+            };
+            let has_document = self.workspace.document().is_some();
+            if button(ui, "Novo projeto", true, &NEW) {
+                commands.extend(self.new_project().map(Command::NewProject));
+            }
+            if button(ui, "Abrir...", true, &OPEN) {
+                commands.extend(self.open().map(Command::Open));
+            }
+            // O mais específico primeiro: Ctrl+S também aceitaria Ctrl+Shift+S
+            if button(ui, "Salvar tudo", has_document, &SAVE_ALL) {
+                commands.push(Command::SaveAll { overwrite: false });
+            }
+            if button(ui, "Salvar", has_document, &SAVE) {
+                commands.push(Command::Save { overwrite: false });
+            }
+            ui.separator();
+            let busy = self.workspace.is_building();
+            let running = self.workspace.is_running();
+            let can_build = has_document && !busy && !running;
+            if button(ui, "Compilar", can_build, &COMPILE) {
+                commands.push(Command::Compile);
+            }
+            if button(ui, "Executar", can_build, &RUN) {
+                commands.push(Command::Run);
+            }
+            if button(ui, "Parar", busy || running, &STOP) {
+                commands.push(Command::Stop);
+            }
+            if busy {
+                ui.spinner();
+            }
+            let form = self.workspace.document().filter(|d| d.form.is_some());
+            if let Some(show_form) = form.map(|d| d.show_form) {
+                ui.separator();
+                let toggle = pressed(ui, &TOGGLE_FORM);
+                if ui.selectable_label(!show_form, "Código").on_hover_text("F12").clicked() {
+                    commands.push(Command::ShowForm(false));
+                }
+                if ui.selectable_label(show_form, "Formulário").on_hover_text("F12").clicked() {
+                    commands.push(Command::ShowForm(true));
+                }
+                if toggle {
+                    commands.push(Command::ShowForm(!show_form));
+                }
+            }
+        });
+    }
+
+    fn tabs(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        if ui.input_mut(|i| i.consume_shortcut(&CLOSE))
+            && let Some(active) = self.workspace.active
+        {
+            self.close(active, commands);
+        }
+        egui::ScrollArea::horizontal().id_salt("tabs").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (index, document) in self.workspace.documents.iter().enumerate() {
+                    let mark = if self.workspace.is_modified(document) { "*" } else { "" };
+                    let title = format!("{mark}{}", document.name());
+                    let active = self.workspace.active == Some(index);
+                    let tab = ui
+                        .selectable_label(active, title)
+                        .on_hover_text(document.path.display().to_string());
+                    if tab.clicked() {
+                        commands.push(Command::Activate(index));
+                    }
+                    if ui.small_button("×").on_hover_text("Fechar").clicked() || tab.middle_clicked()
+                    {
+                        self.close(index, commands);
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        });
+    }
+
+    fn close(&self, index: usize, commands: &mut Vec<Command>) {
+        let document = &self.workspace.documents[index];
+        let question = format!("{} tem mudanças que não foram salvas. Descartar?", document.name());
+        if !self.workspace.is_modified(document) || ask(&question) {
+            commands.push(Command::Close(index));
         }
     }
 
-    fn toolbar(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let (new, open, save) = ui.input_mut(|i| {
-            (i.consume_shortcut(&NEW), i.consume_shortcut(&OPEN), i.consume_shortcut(&SAVE))
-        });
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            if (ui.button("Novo").clicked() || new) && self.can_discard() {
-                actions.push(Action::New);
+    fn project(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        let Some(project) = &self.workspace.project else {
+            ui.label(RichText::new("Nenhum projeto aberto.").color(theme::WEAK_TEXT));
+            return;
+        };
+        ui.strong(project.name());
+        ui.add_space(4.0);
+        let active = self.workspace.document().map(|d| &d.path);
+        for unit in &project.units {
+            let name = unit.file_name().unwrap_or_default().to_string_lossy();
+            if ui.selectable_label(active == Some(unit), name).clicked() {
+                commands.push(Command::Open(unit.clone()));
             }
-            if ui.button("Abrir...").clicked() || open {
-                actions.extend(self.open().map(Action::Open));
-            }
-            if ui.button("Salvar").clicked() || save {
-                actions.extend(self.save_path(false).map(Action::Save));
-            }
-            if ui.button("Salvar como...").clicked() {
-                actions.extend(self.save_path(true).map(Action::Save));
-            }
-        });
+        }
     }
 
     fn palette(&mut self, ui: &mut Ui) {
-        ui.add_space(6.0);
         ui.strong("Componentes");
         ui.add_space(4.0);
         for class in PALETTE {
@@ -106,35 +229,152 @@ impl PasCraftMainView {
         }
         ui.add_space(8.0);
         let help = "Escolha um e clique no formulário.";
-        ui.label(egui::RichText::new(help).small().color(theme::WEAK_TEXT));
+        ui.label(RichText::new(help).small().color(theme::WEAK_TEXT));
     }
 
-    fn status(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let problem = match &self.controller.status {
-            HostStatus::Stopped(reason) => Some(reason.as_str()),
-            _ if self.controller.stuck() => Some("O designer não está respondendo."),
+    fn messages(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
+            for message in &self.workspace.messages {
+                let place = message.file.as_ref().map(|file| {
+                    let name = file.file_name().unwrap_or_default().to_string_lossy();
+                    format!("{name}({},{}) ", message.line, message.column)
+                });
+                let text = format!("{}{}", place.unwrap_or_default(), message.text);
+                let text = RichText::new(text).color(theme::severity_color(message.severity));
+                match &message.file {
+                    Some(file) => {
+                        if ui.selectable_label(false, text).clicked() {
+                            commands.push(Command::GoTo {
+                                file: file.clone(),
+                                line: message.line,
+                                column: message.column,
+                            });
+                        }
+                    }
+                    None => {
+                        ui.label(text);
+                    }
+                }
+            }
+        });
+    }
+
+    fn status(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        let designer = &self.workspace.designer;
+        let form_open = self.workspace.document().is_some_and(|d| d.show_form);
+        let problem = match &designer.status {
+            HostStatus::Stopped(reason) if form_open => Some(reason.as_str()),
+            _ if designer.stuck() => Some("O designer não está respondendo."),
             _ => None,
         };
         ui.horizontal(|ui| {
             if let Some(problem) = problem {
                 ui.colored_label(theme::WARNING, problem);
                 if ui.button("Reiniciar o designer").clicked() {
-                    actions.push(Action::Restart);
+                    commands.push(Command::Design(Action::Restart));
                 }
-            } else if self.controller.status == HostStatus::Starting {
-                ui.spinner();
-                ui.label("Preparando o designer...");
+            } else if !self.workspace.status.is_empty() {
+                ui.label(&self.workspace.status);
             } else {
-                ui.label(&self.controller.message);
+                ui.label(&designer.message);
+            }
+            if let Some(document) = self.workspace.document().filter(|d| !d.show_form) {
+                let cursor = document.buffer.cursor();
+                let line = &document.buffer.lines()[cursor.line];
+                let column = line[..cursor.byte].chars().count() + 1;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(format!("Linha {}, coluna {column}", cursor.line + 1));
+                });
             }
         });
     }
 
+    fn find_bar(&mut self, ui: &mut Ui) {
+        let code = self.workspace.document().is_some_and(|d| !d.show_form);
+        if code && ui.input_mut(|i| i.consume_shortcut(&FIND)) {
+            let selected = self.workspace.document().map(|d| d.buffer.selected_text());
+            let selected = selected.filter(|t| !t.is_empty() && !t.contains('\n'));
+            self.find = selected.or_else(|| self.find.take()).or(Some(String::new()));
+            self.focus_find = true;
+        }
+        let next = ui.input_mut(|i| i.consume_shortcut(&FIND_NEXT));
+        let Some(text) = &mut self.find else { return };
+        if !code {
+            return;
+        }
+        let mut search = next;
+        let mut close = false;
+        egui::Panel::top("find").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Procurar:");
+                let field = ui.add(egui::TextEdit::singleline(text).desired_width(260.0));
+                if std::mem::take(&mut self.focus_find) {
+                    field.request_focus();
+                }
+                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    search = true;
+                    field.request_focus();
+                }
+                close |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape));
+                search |= ui.button("Próximo").on_hover_text("F3").clicked();
+                close |= ui.small_button("×").clicked();
+            });
+        });
+        let document = self.workspace.active.and_then(|i| self.workspace.documents.get_mut(i));
+        if search && let Some(document) = document {
+            if document.buffer.find_next(text) {
+                self.workspace.status.clear();
+                self.editor.scroll_to_cursor();
+            } else {
+                self.workspace.status = format!("\"{text}\" não foi encontrado.");
+            }
+        }
+        if close {
+            self.find = None;
+        }
+    }
+
+    fn welcome(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.3);
+            ui.heading("PasCraft");
+            ui.add_space(12.0);
+            if ui.button("Novo projeto").clicked() {
+                commands.extend(self.new_project().map(Command::NewProject));
+            }
+            if ui.button("Abrir projeto ou arquivo...").clicked() {
+                commands.extend(self.open().map(Command::Open));
+            }
+        });
+    }
+
+    fn center(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        let Some(active) = self.workspace.active else {
+            self.welcome(ui, commands);
+            return;
+        };
+        let PasCraftWorkspace { documents, designer, messages, reveal_cursor, .. } =
+            &mut self.workspace;
+        let document = &mut documents[active];
+        if document.show_form {
+            let mut actions = Vec::new();
+            self.designer.show(ui, designer, &mut self.tool, &mut actions);
+            commands.extend(actions.into_iter().map(Command::Design));
+        } else {
+            let errors: Vec<usize> = messages
+                .iter()
+                .filter(|m| m.severity == Severity::Error && m.file.as_ref() == Some(&document.path))
+                .map(|m| m.line)
+                .collect();
+            self.editor.show(ui, document, &errors, reveal_cursor);
+        }
+    }
+
     fn update_title(&mut self, ctx: &egui::Context) {
-        let file = self.controller.file.as_ref().and_then(|f| f.file_name());
-        let name = file.map_or("Formulário novo".into(), |f| f.to_string_lossy());
-        let mark = if self.controller.modified { "*" } else { "" };
-        let title = format!("{mark}{name} - PasCraft");
+        let title = match &self.workspace.project {
+            Some(project) => format!("{} - PasCraft", project.name()),
+            None => "PasCraft".to_owned(),
+        };
         if title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;
@@ -142,9 +382,20 @@ impl PasCraftMainView {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
-        self.controller.poll();
-        let mut actions = Vec::new();
-
+        self.workspace.poll();
+        if let Some((path, retry)) = self.workspace.conflict.take() {
+            let question = format!(
+                "{} foi mudado por outro programa depois que você o abriu.\nGravar por cima?",
+                path.display()
+            );
+            if ask(&question) {
+                // Compilar salva sem perguntar de novo, então grava antes
+                if matches!(retry, Command::Compile | Command::Run) {
+                    self.workspace.run(Command::SaveAll { overwrite: true });
+                }
+                self.workspace.run(retry);
+            }
+        }
         if ui.input(|i| i.viewport().close_requested()) && !self.can_discard() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -152,26 +403,51 @@ impl PasCraftMainView {
             self.tool = None;
         }
 
-        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &mut actions));
-        egui::Panel::bottom("status").show(ui, |ui| self.status(ui, &mut actions));
-        egui::Panel::left("palette").default_size(150.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.palette(ui));
+        let mut commands = Vec::new();
+        let form = self.workspace.document().is_some_and(|d| d.show_form);
+        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &mut commands));
+        egui::Panel::bottom("status").show(ui, |ui| self.status(ui, &mut commands));
+        egui::Panel::left("left").default_size(180.0).resizable(true).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.add_space(6.0);
+                self.project(ui, &mut commands);
+                if form {
+                    ui.separator();
+                    self.palette(ui);
+                }
+            });
         });
-        egui::Panel::right("inspector").default_size(300.0).show(ui, |ui| {
-            self.inspector.show(ui, &self.controller, &mut actions);
-        });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BACKGROUND)).show(
-            ui,
-            |ui| self.designer.show(ui, &self.controller, &mut self.tool, &mut actions),
-        );
+        if form {
+            egui::Panel::right("inspector").default_size(300.0).resizable(true).show(ui, |ui| {
+                let mut actions = Vec::new();
+                self.inspector.show(ui, &self.workspace.designer, &mut actions);
+                commands.extend(actions.into_iter().map(Command::Design));
+            });
+        }
+        if !self.workspace.messages.is_empty() {
+            egui::Panel::bottom("messages")
+                .default_size(130.0)
+                .resizable(true)
+                .show(ui, |ui| self.messages(ui, &mut commands));
+        }
+        if !self.workspace.documents.is_empty() {
+            egui::Panel::top("tabs").show(ui, |ui| self.tabs(ui, &mut commands));
+        }
+        self.find_bar(ui);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::BACKGROUND))
+            .show(ui, |ui| self.center(ui, &mut commands));
 
-        for action in actions {
-            self.controller.run(action);
+        let acted = !commands.is_empty();
+        for command in commands {
+            self.workspace.run(command);
         }
         self.update_title(ui.ctx());
-        if self.controller.busy() {
-            // Só para notar um processo travado: as respostas já acordam a janela
-            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        if acted {
+            ui.ctx().request_repaint();
+        } else if self.workspace.is_waiting() || self.workspace.is_running() {
+            // As respostas já acordam a janela; isto nota um processo travado ou encerrado
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
     }
 }

@@ -3,7 +3,7 @@
 use eframe::egui::{self, Key, TextEdit, Ui};
 
 use super::pascraft_theme as theme;
-use crate::controller::pascraft_controller::{Action, PasCraftController};
+use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
 use crate::model::pascraft_design::Property;
 
 #[derive(Default)]
@@ -17,7 +17,7 @@ impl PasCraftInspectorView {
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        controller: &PasCraftController,
+        controller: &PasCraftDesigner,
         actions: &mut Vec<Action>,
     ) {
         let design = &controller.design;

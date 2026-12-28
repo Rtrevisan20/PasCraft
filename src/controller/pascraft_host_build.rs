@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::model::pascraft_packages::TARGET;
+
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const TARGET: &str = "x86_64-win64";
 const EXE: &str = "PasCraftHost.exe";
 
 macro_rules! host_sources {
@@ -35,7 +36,7 @@ pub fn lazarus_dir() -> PathBuf {
 }
 
 /// A pasta `bin` do FPC que vem com o Lazarus. Com várias versões, usa a mais nova.
-fn find_fpc(lazarus: &Path) -> Result<PathBuf, String> {
+pub fn find_fpc(lazarus: &Path) -> Result<PathBuf, String> {
     let version = |dir: &PathBuf| -> Vec<u32> {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         name.split('.').map(|part| part.parse().unwrap_or(0)).collect()
@@ -49,6 +50,13 @@ fn find_fpc(lazarus: &Path) -> Result<PathBuf, String> {
         .max_by_key(version)
         .map(|dir| dir.join("bin").join(TARGET))
         .ok_or_else(|| format!("FPC não encontrado em {}.", lazarus.display()))
+}
+
+/// O FPC procura o windres e o fpcres no PATH.
+pub fn path_with(bin: &Path) -> Result<std::ffi::OsString, String> {
+    let mut path = vec![bin.to_path_buf()];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    std::env::join_paths(path).map_err(|e| e.to_string())
 }
 
 /// Devolve o executável, compilando só quando algo mudou.
@@ -97,14 +105,9 @@ fn compile(bin: &Path, lazarus: &Path, lcl: &Path, work: &Path) -> Result<(), St
     let units = |path: PathBuf| format!("-Fu{}", path.display());
     let component = |name: &str| lazarus.join("components").join(name).join("lib").join(TARGET);
 
-    // O windres precisa estar no PATH para o recurso do manifesto
-    let mut path = vec![bin.to_path_buf()];
-    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
-    let path = std::env::join_paths(path).map_err(|e| e.to_string())?;
-
     let output = Command::new(bin.join("fpc.exe"))
         .current_dir(work)
-        .env("PATH", path)
+        .env("PATH", path_with(bin)?)
         .args(["-MObjFPC", "-Sh", "-O1", "-Xs", "-FcUTF8", "-vew"])
         .arg(units(lcl.join("win32")))
         .arg(units(lcl.to_path_buf()))

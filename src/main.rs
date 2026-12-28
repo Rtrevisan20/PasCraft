@@ -1,11 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
-use pascraft::controller::pascraft_controller::PasCraftController;
+use pascraft::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use pascraft::view::pascraft_main_view::PasCraftMainView;
 
 fn main() -> eframe::Result {
-    let file = std::env::args_os().nth(1).map(Into::into);
+    let file = std::env::args_os().nth(1);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("PasCraft")
@@ -19,8 +19,12 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
-            let controller = PasCraftController::new(move || ctx.request_repaint(), file);
-            Ok(Box::new(PasCraftMainView::new(&cc.egui_ctx, controller)))
+            let mut workspace =
+                PasCraftWorkspace::new(std::sync::Arc::new(move || ctx.request_repaint()));
+            if let Some(file) = file {
+                workspace.run(Command::Open(std::path::absolute(file)?));
+            }
+            Ok(Box::new(PasCraftMainView::new(&cc.egui_ctx, workspace)))
         }),
     )
 }

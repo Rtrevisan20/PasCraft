@@ -1,0 +1,175 @@
+//! A janela inteira, com mouse e teclado simulados, e o FPC e o designer de verdade.
+//! Precisa do Lazarus em C:\lazarus (ou em PASCRAFT_LAZARUS).
+#![allow(dead_code)] // cada arquivo de testes usa uma parte
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+use pascraft::controller::pascraft_designer::{Action, PasCraftDesigner};
+use pascraft::controller::pascraft_workspace::{Command, Document, PasCraftWorkspace};
+use pascraft::view::pascraft_main_view::PasCraftMainView;
+
+pub struct Window {
+    ctx: egui::Context,
+    pub view: PasCraftMainView,
+    time: f64,
+}
+
+impl Window {
+    pub fn open(file: PathBuf) -> Self {
+        let mut window = Self::empty();
+        window.run(Command::Open(file));
+        window
+    }
+
+    pub fn new_project(folder: &std::path::Path) -> Self {
+        let mut window = Self::empty();
+        window.run(Command::NewProject(folder.join("demo.lpi")));
+        assert_eq!(window.view.workspace.status, "");
+        window
+    }
+
+    fn empty() -> Self {
+        let ctx = egui::Context::default();
+        let view = PasCraftMainView::new(&ctx, PasCraftWorkspace::new(Arc::new(|| {})));
+        Self { ctx, view, time: 0.0 }
+    }
+
+    pub fn run(&mut self, command: Command) {
+        self.view.workspace.run(command);
+        self.settle();
+    }
+
+    pub fn designer(&self) -> &PasCraftDesigner {
+        &self.view.workspace.designer
+    }
+
+    pub fn document(&self) -> &Document {
+        self.view.workspace.document().expect("documento aberto")
+    }
+
+    pub fn code(&self) -> String {
+        self.document().buffer.text()
+    }
+
+    pub fn lfm(&self) -> String {
+        self.designer().form(self.document().id).unwrap().lfm.clone()
+    }
+
+    pub fn frame(&mut self, mut events: Vec<Event>) {
+        self.time += 0.05;
+        let modifiers = events.iter().rev().find_map(|e| match e {
+            Event::Key { modifiers, .. } => Some(*modifiers),
+            _ => None,
+        });
+        events.insert(0, Event::ModifiersChanged(modifiers.unwrap_or_default()));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 720.0))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let mut output = self.ctx.run_ui(input, |ui| self.view.show(ui));
+        output.textures_delta.clear();
+    }
+
+    /// Roda quadros até o designer responder tudo.
+    pub fn settle(&mut self) {
+        let start = Instant::now();
+        self.frame(vec![]);
+        while self.view.workspace.is_waiting() {
+            assert!(start.elapsed() < Duration::from_secs(40), "a IDE não terminou");
+            std::thread::sleep(Duration::from_millis(5));
+            self.frame(vec![]);
+        }
+        self.frame(vec![]);
+    }
+
+    /// Ponto do formulário em coordenadas da janela.
+    pub fn at(&self, x: f32, y: f32) -> Pos2 {
+        let form = self.view.form_origin().expect("formulário na tela");
+        pos2(form.x + x, form.y + y)
+    }
+
+    pub fn button(&mut self, pos: Pos2, pressed: bool) {
+        self.frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+
+    pub fn click(&mut self, pos: Pos2) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.button(pos, true);
+        self.button(pos, false);
+        self.settle();
+    }
+
+    pub fn key(&mut self, key: Key) {
+        self.key_with(key, Modifiers::NONE);
+    }
+
+    pub fn key_with(&mut self, key: Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            }]);
+        }
+        self.settle();
+    }
+
+    pub fn add(&mut self, class: &'static str, x: f32, y: f32) {
+        self.view.choose_tool(class);
+        let pos = self.at(x, y);
+        self.click(pos);
+        assert_eq!(self.designer().message, "");
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            if c == '\n' {
+                self.key(Key::Enter);
+            } else {
+                self.frame(vec![Event::Text(c.into())]);
+            }
+        }
+    }
+
+    /// Ponto de uma linha e coluna do editor, a partir de zero.
+    pub fn code_at(&self, line: usize, column: usize) -> Pos2 {
+        let (origin, cell) = self.view.editor.origin.expect("editor na tela");
+        origin + vec2(column as f32 * cell.x + 1.0, (line as f32 + 0.5) * cell.y)
+    }
+
+    pub fn position(&self, name: &str) -> (i32, i32) {
+        let component = self.designer().design.find(name).expect(name);
+        (component.left, component.top)
+    }
+
+    pub fn set(&mut self, prop: &str, value: &str) {
+        let name = self.designer().design.selected.clone();
+        self.run(Command::Design(Action::SetProperty {
+            name,
+            prop: prop.into(),
+            value: value.into(),
+        }));
+    }
+}
+
+pub fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("pascraft ação {name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+

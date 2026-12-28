@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 use super::pascraft_theme as theme;
-use crate::controller::pascraft_controller::{Action, PasCraftController};
+use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
 
 const MARGIN: f32 = 24.0;
 const TITLE_HEIGHT: f32 = 28.0;
@@ -44,12 +44,19 @@ impl PasCraftDesignerView {
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        controller: &PasCraftController,
+        controller: &PasCraftDesigner,
         tool: &mut Option<&'static str>,
         actions: &mut Vec<Action>,
     ) {
         let design = &controller.design;
+        if let Some(error) = &controller.load_error {
+            self.origin = None;
+            let text = format!("Não foi possível abrir o formulário.\n{error}");
+            ui.centered_and_justified(|ui| ui.colored_label(theme::WARNING, text));
+            return;
+        }
         if controller.image.is_empty() {
+            self.origin = None;
             ui.centered_and_justified(|ui| ui.label("Preparando o designer..."));
             return;
         }
@@ -106,7 +113,7 @@ impl PasCraftDesignerView {
         &mut self,
         ui: &Ui,
         form: Rect,
-        controller: &PasCraftController,
+        controller: &PasCraftDesigner,
         tool: &mut Option<&'static str>,
         actions: &mut Vec<Action>,
     ) {
@@ -210,7 +217,7 @@ impl PasCraftDesignerView {
         }
     }
 
-    fn keyboard(&self, ui: &Ui, controller: &PasCraftController, actions: &mut Vec<Action>) {
+    fn keyboard(&self, ui: &Ui, controller: &PasCraftDesigner, actions: &mut Vec<Action>) {
         let design = &controller.design;
         let Some(selected) = design.find(&design.selected) else { return };
         if controller.busy() {

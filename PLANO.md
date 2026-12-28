@@ -16,8 +16,8 @@
 - No Rust os arquivos ficam em minúsculas com `_`, porque o compilador avisa quando fogem disso.
 
 ## Etapas
-1. **Protótipo do designer (maior risco).** O Rust compila e abre o `host`, que mostra um formulário com um `TButton` real dentro da janela da IDE. Pronto quando der para mover o botão, mudar o `Caption`, salvar o `.lfm` e o Lazarus abrir o resultado.
-2. **IDE mínima.** Abrir projeto, editar com cores, compilar, executar e clicar no erro para ir até a linha.
+1. **Protótipo do designer (maior risco). Feita.** O Rust compila e abre o `host`, que mostra um formulário com um `TButton` real dentro da janela da IDE. Pronto quando der para mover o botão, mudar o `Caption`, salvar o `.lfm` e o Lazarus abrir o resultado.
+2. **IDE mínima. Feita.** Abrir projeto, editar com cores, compilar, executar e clicar no erro para ir até a linha.
    - Junto com ela: logo, ícone do programa e ícones da interface, antes de publicar no GitHub.
 3. **Designer utilizável.** Paleta, Inspetor de Objetos, eventos que criam o método no `.pas`, desfazer.
 4. **Analisador de Pascal em Rust.** Autocompletar, ir para a declaração e erros enquanto digita.

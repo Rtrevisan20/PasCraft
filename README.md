@@ -3,7 +3,8 @@
 IDE de Pascal feita do zero em Rust. Usa o compilador FPC e os componentes da LCL, e gera
 arquivos `.pas` e `.lfm` normais, que o Lazarus também abre.
 
-**Estado: protótipo do designer de formulários.** O plano completo está em [PLANO.md](PLANO.md).
+**Estado: em desenvolvimento, etapa 2 de 6.** Já dá para criar um projeto, desenhar
+formulários, escrever código, compilar e executar. O plano está em [PLANO.md](PLANO.md).
 
 ## Usar
 
@@ -12,6 +13,16 @@ Precisa de Windows 64 bits, Rust e Lazarus 4.8 em `C:\lazarus` (ou no caminho da
 
     cargo run --release
     cargo test
+
+| Atalho | Ação |
+|---|---|
+| Ctrl+Shift+N, Ctrl+O | Novo projeto, abrir |
+| Ctrl+S, Ctrl+Shift+S | Salvar, salvar tudo |
+| F9, Ctrl+F9, Ctrl+F2 | Executar, compilar, parar |
+| F12 | Alternar entre código e formulário |
+| Ctrl+F, F3 | Procurar, próxima ocorrência |
+
+Clicar em um erro leva até a linha. No designer:
 
 - Escolha um componente à esquerda e clique no formulário.
 - Arraste para mover, encaixando na grade de 8 pontos. Com Alt, sem grade.
@@ -25,7 +36,16 @@ Precisa de Windows 64 bits, Rust e Lazarus 4.8 em `C:\lazarus` (ou no caminho da
   `%LOCALAPPDATA%\PasCraft`. Ele cria os componentes reais fora da tela e manda a imagem.
   Se um componente travar ou cair, a IDE continua aberta e reinicia só esse processo.
 
+## Limites de hoje
+
+- Ainda não há autocompletar, depurador, instalação de componentes nem criação de eventos.
+- O designer conhece poucos componentes. Um formulário com outros não abre, mas o código
+  continua editável e o `.lfm` não é alterado.
+- Dos modos de compilação do Lazarus, só o padrão é usado.
+- Os pacotes que o projeto usa precisam já ter sido compilados no Lazarus.
+
 ## Licença
 
 GPL-3.0 ou posterior. A pasta `host` usa a licença MIT, para aceitar componentes comerciais.
 Os programas criados com a IDE pertencem a quem os fez.
+A fonte JetBrains Mono, em `assets`, usa a licença SIL OFL 1.1.

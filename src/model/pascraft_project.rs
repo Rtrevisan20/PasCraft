@@ -1,0 +1,363 @@
+//! Model: projetos do Lazarus (.lpi).
+
+use std::path::{Path, PathBuf};
+
+use roxmltree::{Document, Node};
+
+use super::pascraft_files;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Project {
+    pub file: PathBuf,
+    /// O .lpr.
+    pub main: PathBuf,
+    /// Arquivos do projeto, com o .lpr primeiro.
+    pub units: Vec<PathBuf>,
+    /// Nome e, se o projeto disser, o .lpk.
+    pub packages: Vec<(String, Option<PathBuf>)>,
+    pub executable: PathBuf,
+    pub unit_output: PathBuf,
+    pub unit_paths: Vec<PathBuf>,
+    pub include_paths: Vec<PathBuf>,
+    /// Janela, sem console.
+    pub graphical: bool,
+    pub manifest: bool,
+    /// Opções do FPC que o projeto pede.
+    pub options: Vec<String>,
+}
+
+pub fn parse_xml(text: &str) -> Result<Document<'_>, String> {
+    Document::parse(text.trim_start_matches('\u{feff}')).map_err(|e| format!("XML inválido: {e}"))
+}
+
+fn child<'a>(node: Node<'a, 'a>, path: &[&str]) -> Option<Node<'a, 'a>> {
+    path.iter().try_fold(node, |node, tag| node.children().find(|c| c.has_tag_name(*tag)))
+}
+
+/// Os itens de uma lista: `<Item>`, `<Unit>` ou, nos arquivos antigos, `<Item1>`, `<Unit0>`.
+pub fn items<'a>(xml: &'a Document<'a>, path: &[&str]) -> Vec<Node<'a, 'a>> {
+    child(xml.root_element(), path)
+        .map(|list| list.children().filter(Node::is_element).collect())
+        .unwrap_or_default()
+}
+
+pub fn attribute(item: Node, tag: &str) -> Option<String> {
+    let node = item.children().find(|c| c.has_tag_name(tag))?;
+    node.attribute("Value").map(str::to_owned)
+}
+
+/// Troca as variáveis do Lazarus. None se sobrar alguma que a IDE não conhece.
+pub fn expand_macros(text: &str, lazarus: &Path, output: &str) -> Option<String> {
+    let text = text
+        .replace("$(TargetCPU)", "x86_64")
+        .replace("$(TargetOS)", "win64")
+        .replace("$(SrcOS)", "win")
+        .replace("$(LCLWidgetType)", "win32")
+        .replace("$(BuildMode)", "Default")
+        .replace("$(ProjOutDir)", output)
+        .replace("$(ProjPath)", "")
+        .replace("$(LazarusDir)", &lazarus.to_string_lossy());
+    (!text.contains("$(")).then_some(text)
+}
+
+pub fn split_paths(list: &str, folder: &Path, lazarus: &Path, output: &str) -> Vec<PathBuf> {
+    list.split(';')
+        .filter(|p| !p.trim().is_empty())
+        .filter_map(|p| expand_macros(p.trim(), lazarus, output))
+        .map(|p| folder.join(p))
+        .collect()
+}
+
+impl Project {
+    pub fn load(file: &Path, lazarus: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        Self::parse(&text, file, lazarus)
+    }
+
+    /// Um programa de console sem .lpi.
+    pub fn for_program(main: &Path) -> Self {
+        let folder = main.parent().unwrap_or(Path::new(""));
+        Self {
+            file: main.to_owned(),
+            main: main.to_owned(),
+            units: vec![main.to_owned()],
+            executable: main.with_extension("exe"),
+            unit_output: folder.join("lib").join("x86_64-win64"),
+            options: ["-MObjFPC", "-Scghi", "-O1", "-gw", "-gl"].map(str::to_owned).to_vec(),
+            ..Default::default()
+        }
+    }
+
+    pub fn folder(&self) -> &Path {
+        self.file.parent().unwrap_or(Path::new(""))
+    }
+
+    pub fn name(&self) -> String {
+        self.file.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    fn parse(text: &str, file: &Path, lazarus: &Path) -> Result<Self, String> {
+        let xml = parse_xml(text)?;
+        let root = xml.root_element();
+        let folder = file.parent().unwrap_or(Path::new(""));
+        let options = child(root, &["CompilerOptions"]);
+        let value = |path: &[&str]| -> Option<String> {
+            child(options?, path)?.attribute("Value").map(str::to_owned)
+        };
+        let flag = |path: &[&str]| value(path).is_some_and(|v| v.eq_ignore_ascii_case("true"));
+
+        let mut units: Vec<PathBuf> = items(&xml, &["ProjectOptions", "Units"])
+            .into_iter()
+            .filter(|u| {
+                attribute(*u, "IsPartOfProject").is_some_and(|v| v.eq_ignore_ascii_case("true"))
+            })
+            .filter_map(|u| attribute(u, "Filename"))
+            .map(|f| folder.join(f))
+            .collect();
+        let is_main = |p: &PathBuf| {
+            p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lpr") || e.eq_ignore_ascii_case("dpr"))
+        };
+        let main = units.iter().position(is_main).unwrap_or(0);
+        if units.is_empty() {
+            return Err("o projeto não tem um programa principal".into());
+        }
+        let main = units.remove(main);
+        units.insert(0, main.clone());
+
+        let packages = items(&xml, &["ProjectOptions", "RequiredPackages"])
+            .into_iter()
+            .filter_map(|item| {
+                let file = attribute(item, "DefaultFilename").map(|f| folder.join(f));
+                Some((attribute(item, "PackageName")?, file))
+            })
+            .collect();
+
+        let output = value(&["SearchPaths", "UnitOutputDirectory"])
+            .and_then(|v| expand_macros(&v, lazarus, ""))
+            .unwrap_or_default();
+        let paths = |tag: &str| {
+            value(&["SearchPaths", tag])
+                .map(|v| split_paths(&v, folder, lazarus, &output))
+                .unwrap_or_default()
+        };
+
+        let target = value(&["Target", "Filename"])
+            .and_then(|v| expand_macros(&v, lazarus, &output))
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| main.with_extension(""), |v| folder.join(v));
+        let has_exe = target.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+        let mut executable = target.into_os_string();
+        if !has_exe {
+            executable.push(".exe");
+        }
+
+        let mode = value(&["Parsing", "SyntaxOptions", "SyntaxMode"]);
+        let mut flags = vec![format!("-M{}", mode.as_deref().unwrap_or("ObjFPC"))];
+        flags.push("-Scghi".into());
+        let level = value(&["CodeGeneration", "Optimizations", "OptimizationLevel"]);
+        flags.push(format!("-O{}", level.as_deref().unwrap_or("1")));
+        let checks = child(root, &["CompilerOptions", "CodeGeneration", "Checks"]);
+        for (name, option) in [
+            ("IOChecks", "-Ci"),
+            ("RangeChecks", "-Cr"),
+            ("OverflowChecks", "-Co"),
+            ("StackChecks", "-Ct"),
+        ] {
+            let on = checks.and_then(|c| c.children().find(|n| n.has_tag_name(name)));
+            if on.and_then(|n| n.attribute("Value")).is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+                flags.push(option.into());
+            }
+        }
+        let debug = value(&["Linking", "Debugging", "GenerateDebugInfo"]);
+        if !debug.is_some_and(|v| v.eq_ignore_ascii_case("false")) {
+            flags.extend(["-gw".into(), "-gl".into()]);
+        }
+        if flag(&["CodeGeneration", "SmartLinkUnit"]) {
+            flags.push("-CX".into());
+        }
+        if flag(&["Linking", "LinkSmart"]) {
+            flags.push("-XX".into());
+        }
+        let custom = value(&["Other", "CustomOptions"]).unwrap_or_default();
+        flags.extend(custom.split_whitespace().filter(|o| !o.contains("$(")).map(str::to_owned));
+
+        let manifest = child(root, &["ProjectOptions", "General", "UseXPManifest"]);
+        Ok(Self {
+            file: file.to_owned(),
+            unit_paths: paths("OtherUnitFiles"),
+            include_paths: paths("IncludeFiles"),
+            unit_output: folder.join(&output),
+            graphical: flag(&["Linking", "Options", "Win32", "GraphicApplication"]),
+            manifest: manifest
+                .and_then(|n| n.attribute("Value"))
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            main,
+            units,
+            packages,
+            executable: executable.into(),
+            options: flags,
+        })
+    }
+}
+
+/// Um .res com o manifesto que liga os controles modernos do Windows.
+pub fn manifest_resource() -> Vec<u8> {
+    let manifest = include_bytes!("../../host/PasCraftHost.manifest");
+    let mut res = Vec::new();
+    let mut entry = |data: &[u8], kind: u16, name: u16, flags: u16| {
+        res.extend((data.len() as u32).to_le_bytes());
+        res.extend(32u32.to_le_bytes());
+        for id in [0xFFFF, kind, 0xFFFF, name] {
+            res.extend(id.to_le_bytes());
+        }
+        res.extend(0u32.to_le_bytes());
+        res.extend(flags.to_le_bytes());
+        res.extend([0; 10]); // idioma, versão e características
+        res.extend(data);
+        res.resize(res.len().next_multiple_of(4), 0);
+    };
+    entry(&[], 0, 0, 0); // todo .res de 32 bits começa com uma entrada vazia
+    entry(manifest, 24, 1, 0x1030);
+    res
+}
+
+/// Cria um projeto com um formulário vazio. Recusa se algum arquivo já existir.
+pub fn create_project(file: &Path) -> Result<(), String> {
+    let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    if !pascraft_files::is_pascal_identifier(&name) {
+        return Err(format!("\"{name}\" não serve como nome de programa em Pascal."));
+    }
+    if name.eq_ignore_ascii_case("unit1") {
+        return Err("Unit1 já é o nome do primeiro formulário. Escolha outro.".into());
+    }
+    let folder = file.parent().unwrap_or(Path::new(""));
+    let files = [
+        (file.with_extension("lpi"), project_xml(&name)),
+        (file.with_extension("lpr"), program_source(&name)),
+        (folder.join("unit1.pas"), new_form_unit("Unit1", "Form1")),
+        (folder.join("unit1.lfm"), new_form_lfm("Form1")),
+    ];
+    let res = file.with_extension("res");
+    if let Some(existing) =
+        files.iter().map(|(path, _)| path).chain([&res]).find(|path| path.exists())
+    {
+        return Err(format!("{} já existe. Escolha uma pasta vazia.", existing.display()));
+    }
+    let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    for (path, text) in &files {
+        std::fs::write(path, text.replace('\n', "\r\n")).map_err(|e| failed(path, e))?;
+    }
+    std::fs::write(&res, manifest_resource()).map_err(|e| failed(&res, e))
+}
+
+pub fn new_form_lfm(form: &str) -> String {
+    format!(
+        "object {form}: T{form}\n  Left = 300\n  Height = 320\n  Top = 200\n  Width = 480\n  \
+         Caption = '{form}'\nend\n"
+    )
+}
+
+pub fn new_form_unit(unit: &str, form: &str) -> String {
+    format!(
+        "unit {unit};\n\n{{$mode objfpc}}{{$H+}}\n\ninterface\n\nuses\n  Classes, SysUtils, Forms, \
+         Controls, Graphics, Dialogs;\n\ntype\n  T{form} = class(TForm)\n  private\n\n  public\n\n  \
+         end;\n\nvar\n  {form}: T{form};\n\nimplementation\n\n{{$R *.lfm}}\n\nend.\n"
+    )
+}
+
+fn program_source(name: &str) -> String {
+    format!(
+        "program {name};\n\n{{$mode objfpc}}{{$H+}}\n\nuses\n  {{$IFDEF UNIX}}\n  cthreads,\n  \
+         {{$ENDIF}}\n  Interfaces, // widgetset da LCL\n  Forms, Unit1;\n\n{{$R *.res}}\n\nbegin\n  \
+         RequireDerivedFormResource := True;\n  Application.Initialize;\n  \
+         Application.CreateForm(TForm1, Form1);\n  Application.Run;\nend.\n"
+    )
+}
+
+fn project_xml(name: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <ProjectOptions>
+    <Version Value="12"/>
+    <General>
+      <SessionStorage Value="InProjectDir"/>
+      <Title Value="{name}"/>
+      <ResourceType Value="res"/>
+      <UseXPManifest Value="True"/>
+    </General>
+    <BuildModes>
+      <Item Name="Default" Default="True"/>
+    </BuildModes>
+    <PublishOptions>
+      <Version Value="2"/>
+    </PublishOptions>
+    <RunParams>
+      <FormatVersion Value="2"/>
+    </RunParams>
+    <RequiredPackages>
+      <Item>
+        <PackageName Value="LCL"/>
+      </Item>
+    </RequiredPackages>
+    <Units>
+      <Unit>
+        <Filename Value="{name}.lpr"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="unit1.pas"/>
+        <IsPartOfProject Value="True"/>
+        <ComponentName Value="Form1"/>
+        <HasResources Value="True"/>
+        <ResourceBaseClass Value="Form"/>
+        <UnitName Value="Unit1"/>
+      </Unit>
+    </Units>
+  </ProjectOptions>
+  <CompilerOptions>
+    <Version Value="11"/>
+    <Target>
+      <Filename Value="{name}"/>
+    </Target>
+    <SearchPaths>
+      <IncludeFiles Value="$(ProjOutDir)"/>
+      <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
+    </SearchPaths>
+    <Linking>
+      <Options>
+        <Win32>
+          <GraphicApplication Value="True"/>
+        </Win32>
+      </Options>
+    </Linking>
+  </CompilerOptions>
+</CONFIG>
+"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_its_own_project() {
+        let file = Path::new(r"C:\x\demo.lpi");
+        let p = Project::parse(&project_xml("demo"), file, Path::new(r"C:\lazarus")).unwrap();
+        assert_eq!(p.main, Path::new(r"C:\x\demo.lpr"));
+        assert_eq!(p.units.len(), 2);
+        assert_eq!(p.executable, Path::new(r"C:\x\demo.exe"));
+        assert_eq!(p.unit_output, Path::new(r"C:\x\lib/x86_64-win64"));
+        assert!(p.graphical && p.manifest);
+        assert_eq!(p.packages, [("LCL".to_owned(), None)]);
+        assert_eq!(p.options, ["-MObjFPC", "-Scghi", "-O1", "-gw", "-gl"]);
+    }
+
+    #[test]
+    fn unknown_macros_are_dropped() {
+        let lazarus = Path::new(r"C:\lazarus");
+        let list = split_paths("a;$(Nada)/b;$(LazarusDir)/c", Path::new("p"), lazarus, "");
+        assert_eq!(list, [Path::new("p/a"), Path::new(r"C:\lazarus/c")]);
+    }
+}
