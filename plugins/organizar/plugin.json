@@ -1,0 +1,6 @@
+{
+  "name": "Organizar código",
+  "description": "Ordena as linhas selecionadas e alinha as atribuições. Exemplo de plugin em Pascal.",
+  "author": "PasCraft",
+  "program": "organizar.lpr"
+}

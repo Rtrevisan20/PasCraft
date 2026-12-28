@@ -11,10 +11,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::model::pascraft_packages::TARGET;
+use crate::model::pascraft_files::is_pascal_identifier;
+use crate::model::pascraft_packages::{PackageFinder, PackageRef, PackageUse, TARGET};
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const EXE: &str = "PasCraftHost.exe";
+const MAX_HOSTS: usize = 8;
+const PACKAGES_UNIT: &str = "PasCraftHostPackages.pas";
 
 macro_rules! host_sources {
     ($($name:literal),* $(,)?) => {
@@ -29,8 +32,16 @@ const SOURCES: &[(&str, &[u8])] = host_sources![
     "PasCraftHostMain.pas",
     "PasCraftHostForm.pas",
     "PasCraftHostPalette.pas",
+    "PasCraftHostPackages.pas",
+    "PasCraftHostIde.pas",
     "PasCraftHostCapture.pas",
 ];
+
+/// Onde o PasCraft guarda o que é dele.
+pub fn data_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    base.join("PasCraft")
+}
 
 pub fn lazarus_dir() -> PathBuf {
     std::env::var_os("PASCRAFT_LAZARUS").map_or_else(|| r"C:\lazarus".into(), PathBuf::from)
@@ -61,7 +72,7 @@ pub fn path_with(bin: &Path) -> Result<std::ffi::OsString, String> {
 }
 
 /// Devolve o executável, compilando só quando algo mudou.
-pub fn build_host(lazarus: &Path) -> Result<PathBuf, String> {
+pub fn build_host(lazarus: &Path, packages: &[PackageRef]) -> Result<PathBuf, String> {
     let bin = find_fpc(lazarus)?;
     let lcl = lazarus.join("lcl").join("units").join(TARGET);
 
@@ -75,8 +86,25 @@ pub fn build_host(lazarus: &Path) -> Result<PathBuf, String> {
         (info.len(), info.modified().ok()).hash(&mut hasher);
     }
 
-    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
-    let root = base.join("PasCraft").join("host");
+    let packages = PackageFinder::for_user(lazarus).resolve(packages);
+    let unit = packages_unit(&packages)?;
+    unit.hash(&mut hasher);
+    if !packages.register.is_empty() {
+        // O código de um pacote mudou: compila de novo
+        for folder in packages.unit_paths.iter().chain(&packages.sources) {
+            folder.hash(&mut hasher);
+            let mut files: Vec<_> =
+                fs::read_dir(folder).into_iter().flatten().flatten().collect();
+            files.sort_by_key(fs::DirEntry::file_name);
+            for file in files {
+                let info = file.metadata().ok().filter(fs::Metadata::is_file);
+                let info = info.map(|i| (i.len(), i.modified().ok()));
+                (file.file_name(), info).hash(&mut hasher);
+            }
+        }
+    }
+
+    let root = data_dir().join("host");
     let target = root.join(format!("{:016x}", hasher.finish()));
     let exe = target.join(EXE);
     if exe.is_file() {
@@ -87,7 +115,8 @@ pub fn build_host(lazarus: &Path) -> Result<PathBuf, String> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let work = root.join(format!("tmp-{}-{id}", std::process::id()));
-    let result = compile(&bin, lazarus, &lcl, &work).and_then(|()| {
+    let result = compile(&bin, lazarus, &lcl, &work, &packages, &unit).and_then(|()| {
+        keep_only_exe(&work);
         match fs::rename(&work, &target) {
             _ if exe.is_file() => Ok(exe),
             Err(error) => Err(format!("Não foi possível guardar o designer: {error}")),
@@ -95,26 +124,99 @@ pub fn build_host(lazarus: &Path) -> Result<PathBuf, String> {
         }
     });
     let _ = fs::remove_dir_all(&work);
+    drop_old_hosts(&root);
     result
 }
 
-fn compile(bin: &Path, lazarus: &Path, lcl: &Path, work: &Path) -> Result<(), String> {
+/// As units compiladas só servem para gerar o executável.
+fn keep_only_exe(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_name() != EXE {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Cada combinação de pacotes gera um executável. Guarda os mais novos.
+fn drop_old_hosts(root: &Path) {
+    let mut hosts: Vec<_> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let exe = entry.path().join(EXE);
+            let provisional = entry.file_name().to_string_lossy().starts_with("tmp-");
+            let time = fs::metadata(&exe).and_then(|m| m.modified()).ok()?;
+            (!provisional).then_some((time, exe))
+        })
+        .collect();
+    hosts.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+    for (_, exe) in hosts.into_iter().skip(MAX_HOSTS) {
+        // Falha se outra IDE estiver com ele aberto, e então a pasta fica
+        if fs::remove_file(&exe).is_ok()
+            && let Some(folder) = exe.parent()
+        {
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+}
+
+/// A unit que chama o registro de cada pacote.
+fn packages_unit(packages: &PackageUse) -> Result<String, String> {
+    let mut uses = Vec::new();
+    if packages.uses_ide {
+        uses.push("PasCraftHostIde");
+    }
+    let mut calls = String::new();
+    for (package, unit) in &packages.register {
+        // Os nomes vêm de um arquivo de terceiros e vão para dentro de código
+        let plain = |c: char| c.is_alphanumeric() || " ._-".contains(c);
+        if !unit.split('.').all(is_pascal_identifier) || !package.chars().all(plain) {
+            return Err(format!("Nome inválido no pacote {package}: {unit}"));
+        }
+        uses.push(unit.as_str());
+        calls.push_str(&format!("  ACall('{package}', '{unit}', @{unit}.Register);\n"));
+    }
+    let uses = if uses.is_empty() { String::new() } else { format!("uses\n  {};\n\n", uses.join(",\n  ")) };
+    Ok(format!(
+        "unit PasCraftHostPackages;\n\n{{$mode objfpc}}{{$H+}}\n\ninterface\n\ntype\n  \
+         TCallRegister = procedure(const APackage, AUnit: String; ARegister: TProcedure);\n\n\
+         procedure RegisterPackages(ACall: TCallRegister);\n\nimplementation\n\n{uses}\
+         procedure RegisterPackages(ACall: TCallRegister);\nbegin\n{calls}end;\n\nend.\n"
+    ))
+}
+
+fn compile(
+    bin: &Path,
+    lazarus: &Path,
+    lcl: &Path,
+    work: &Path,
+    packages: &PackageUse,
+    packages_unit: &str,
+) -> Result<(), String> {
     fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
     for (name, content) in SOURCES {
         fs::write(work.join(name), content).map_err(|e| format!("{name}: {e}"))?;
     }
+    fs::write(work.join(PACKAGES_UNIT), packages_unit)
+        .map_err(|e| format!("{PACKAGES_UNIT}: {e}"))?;
     let units = |path: PathBuf| format!("-Fu{}", path.display());
     let component = |name: &str| lazarus.join("components").join(name).join("lib").join(TARGET);
 
     let output = Command::new(bin.join("fpc.exe"))
         .current_dir(work)
         .env("PATH", path_with(bin)?)
-        .args(["-MObjFPC", "-Sh", "-O1", "-Xs", "-FcUTF8", "-vew"])
+        .args(["-MObjFPC", "-Scghi", "-O1", "-Xs", "-FcUTF8", "-vew", "-dLCL", "-dLCLwin32"])
+        // Sem isto o FPC gravaria as units compiladas ao lado do código dos pacotes
+        .args(["-FU.", "-FE."])
+        .args(&packages.options)
         .arg(units(lcl.join("win32")))
         .arg(units(lcl.to_path_buf()))
         .arg(units(component("lazutils")))
         .arg(units(component("freetype")))
         .arg(units(lazarus.join("packager").join("units").join(TARGET)))
+        .args(packages.unit_paths.iter().cloned().map(units))
+        .args(packages.include_paths.iter().map(|p| format!("-Fi{}", p.display())))
         .arg("PasCraftHost.lpr")
         .stdin(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
@@ -126,5 +228,6 @@ fn compile(bin: &Path, lazarus: &Path, lcl: &Path, work: &Path) -> Result<(), St
     let text = String::from_utf8_lossy(&output.stdout);
     let errors: Vec<&str> =
         text.lines().filter(|l| l.contains("Error:") || l.contains("Fatal:")).take(5).collect();
-    Err(format!("O FPC não compilou o designer:\n{}", errors.join("\n")))
+    let warnings = packages.warnings.join("\n");
+    Err(format!("{warnings}\nO FPC não compilou o designer:\n{}", errors.join("\n")))
 }

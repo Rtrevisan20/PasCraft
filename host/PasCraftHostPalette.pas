@@ -16,11 +16,13 @@ uses
 
 procedure RegisterInstalledComponents;
 function PaletteToJSON: TJSONArray;
+{ O que os pacotes não conseguiram registrar }
+function PackageErrorsToJSON: TJSONArray;
 
 implementation
 
 uses
-  LazarusPackageIntf, ActnList, DB, RegisterLCL;
+  LazarusPackageIntf, ActnList, DB, RegisterLCL, PasCraftHostPackages;
 
 type
   // A LCL só aceita um método aqui
@@ -30,6 +32,7 @@ type
 
 var
   Palette: TJSONArray;
+  PackageErrors: TJSONArray;
 
 procedure AddComponents(const APage: String; AClasses: array of TComponentClass);
 var
@@ -67,6 +70,18 @@ begin
   ARegister();
 end;
 
+{ Muitos pacotes também acrescentam menus e janelas ao Lazarus, que aqui não existem: a falha
+  de uma unit não pode impedir as outras }
+procedure CallPackage(const APackage, AUnit: String; ARegister: TProcedure);
+begin
+  try
+    ARegister();
+  except
+    on E: Exception do
+      PackageErrors.Add(APackage + ', ' + AUnit + ': ' + E.Message);
+  end;
+end;
+
 procedure RegisterInstalledComponents;
 begin
   RegisterComponentsProc := @AddComponents;
@@ -76,6 +91,7 @@ begin
   RegisterLCL.Register;
   // No Lazarus, quem registra este é o pacote da FCL
   RegisterComponents('Data Access', [TDataSource]);
+  RegisterPackages(@CallPackage);
 end;
 
 function PaletteToJSON: TJSONArray;
@@ -83,10 +99,17 @@ begin
   Result := TJSONArray(Palette.Clone);
 end;
 
+function PackageErrorsToJSON: TJSONArray;
+begin
+  Result := TJSONArray(PackageErrors.Clone);
+end;
+
 initialization
   Palette := TJSONArray.Create;
+  PackageErrors := TJSONArray.Create;
 
 finalization
   Palette.Free;
+  PackageErrors.Free;
 
 end.

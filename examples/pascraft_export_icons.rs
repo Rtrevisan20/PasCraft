@@ -110,6 +110,7 @@ fn main() {
         ("compilar", Tool::Compile),
         ("executar", Tool::Run),
         ("parar", Tool::Stop),
+        ("pacotes", Tool::Packages),
     ];
     for (name, tool) in tools {
         export(&folder.join("barra").join(format!("{name}.svg")), |p, r| icons::tool(p, r, tool));

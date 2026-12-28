@@ -32,8 +32,13 @@ impl Window {
     }
 
     fn empty() -> Self {
+        // Os testes não dependem dos pacotes que a pessoa instalou
+        Self::with_config(&std::env::temp_dir().join("pascraft-sem-pacotes"))
+    }
+
+    pub fn with_config(config: &std::path::Path) -> Self {
         let ctx = egui::Context::default();
-        let view = PasCraftMainView::new(&ctx, PasCraftWorkspace::new(Arc::new(|| {})));
+        let view = PasCraftMainView::new(&ctx, PasCraftWorkspace::new(Arc::new(|| {}), config));
         Self { ctx, view, time: 0.0 }
     }
 

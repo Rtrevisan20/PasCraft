@@ -7,14 +7,36 @@ use super::pascraft_project::{attribute, expand_macros, items, parse_xml, split_
 
 pub const TARGET: &str = "x86_64-win64";
 
+/// Nome e, se não for um dos que o Lazarus conhece, o .lpk.
+pub type PackageRef = (String, Option<PathBuf>);
+
+/// Pacotes que o designer já tem, ou que só servem à janela do Lazarus.
+const BUILT_IN: &[&str] = &["buildintf", "fcl", "freetypelaz", "ideintf", "lazutils", "lcl", "lclbase"];
+
+/// Um pacote que pode ser instalado.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackageInfo {
+    pub name: String,
+    pub file: PathBuf,
+    pub description: String,
+    pub author: String,
+}
+
 #[derive(Debug, Default)]
 pub struct PackageUse {
     pub unit_paths: Vec<PathBuf>,
+    pub include_paths: Vec<PathBuf>,
+    /// Pacote e unit que registra componentes.
+    pub register: Vec<(String, String)>,
+    /// Unit, em minúsculas, e o pacote onde ela está.
+    pub owners: HashMap<String, PackageRef>,
     /// Pastas com o código dos pacotes.
     pub sources: Vec<PathBuf>,
     pub options: Vec<String>,
     pub warnings: Vec<String>,
     pub uses_lcl: bool,
+    /// Algum pacote usa a interface da IDE do Lazarus.
+    pub uses_ide: bool,
 }
 
 pub struct PackageFinder {
@@ -24,6 +46,24 @@ pub struct PackageFinder {
 }
 
 impl PackageFinder {
+    /// Com os pacotes que a pessoa abriu no Lazarus.
+    pub fn for_user(lazarus: &Path) -> Self {
+        let config = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("lazarus"));
+        Self::new(lazarus, config.as_deref())
+    }
+
+    pub fn knows(&self, name: &str) -> bool {
+        self.links.contains_key(&name.to_lowercase())
+    }
+
+    /// Os que têm algo para instalar, em ordem alfabética.
+    pub fn installable(&self) -> Vec<PackageInfo> {
+        let mut list: Vec<_> = self.links.values().filter_map(|f| package_info(f).ok()).collect();
+        list.sort_by_key(|p| p.name.to_lowercase());
+        list.dedup_by_key(|p| p.name.to_lowercase());
+        list
+    }
+
     /// `config`: a pasta de configuração do Lazarus, com os pacotes que a pessoa abriu.
     pub fn new(lazarus: &Path, config: Option<&Path>) -> Self {
         let mut links = HashMap::new();
@@ -65,6 +105,7 @@ impl PackageFinder {
                 continue;
             }
             result.uses_lcl |= key == "lcl";
+            result.uses_ide |= key == "ideintf";
             let file = preferred.filter(|f| f.is_file()).or_else(|| self.links.get(&key).cloned());
             let Some(file) = file else {
                 // O que um pacote do Lazarus pede e não está nos links vem com o FPC
@@ -118,21 +159,39 @@ impl PackageFinder {
                 result.unit_paths.push(path);
             }
         }
-        if !output.is_dir() && !name.to_lowercase().starts_with("fcl") {
-            result.warnings.push(format!(
-                "O pacote {name} ainda não foi compilado. Compile-o uma vez no Lazarus."
-            ));
+        let files = items(&xml, &["Package", "Files"]);
+        for item in &files {
+            let Some(unit) = attribute(*item, "UnitName") else { continue };
+            // O caminho só vai junto quando o Lazarus não acharia o pacote sozinho
+            let path = (!self.knows(name)).then(|| file.to_owned());
+            result.owners.insert(unit.to_lowercase(), (name.to_owned(), path));
+            let registers = attribute(*item, "HasRegisterProc").is_some_and(|v| is_true(&v));
+            if registers && !BUILT_IN.contains(&name.to_lowercase().as_str()) {
+                result.register.push((name.to_owned(), unit));
+            }
         }
         let mut sources = vec![folder.to_owned()];
         for tag in ["OtherUnitFiles", "IncludeFiles"] {
             sources.extend(split_paths(&value(tag).unwrap_or_default(), folder, &self.lazarus, ""));
         }
-        for item in items(&xml, &["Package", "Files"]) {
+        for item in files {
             if let Some(file) = attribute(item, "Filename") {
                 sources.push(folder.join(file).parent().unwrap_or(folder).to_owned());
             }
         }
+        // Sem units prontas, o FPC compila o código do pacote junto com o de quem o usa
+        let compiled = std::fs::read_dir(&output).into_iter().flatten().flatten();
+        let compiled = compiled.into_iter().any(|e| {
+            e.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("ppu"))
+        });
         for source in sources {
+            if !compiled && source.is_dir() {
+                for list in [&mut result.unit_paths, &mut result.include_paths] {
+                    if !list.contains(&source) {
+                        list.push(source.clone());
+                    }
+                }
+            }
             if !result.sources.contains(&source) {
                 result.sources.push(source);
             }
@@ -144,9 +203,37 @@ impl PackageFinder {
         }
         for item in items(&xml, &["Package", "RequiredPkgs"]) {
             if let Some(name) = attribute(item, "PackageName") {
-                queue.push((name, None));
+                let file = attribute(item, "DefaultFilename");
+                let file = file.and_then(|f| expand_macros(&f, &self.lazarus, ""));
+                queue.push((name, file.map(|f| folder.join(f))));
             }
         }
         Ok(())
     }
+}
+
+fn is_true(value: &str) -> bool {
+    value.eq_ignore_ascii_case("true")
+}
+
+/// Lê um .lpk. Recusa os que não registram nada: não há o que instalar.
+pub fn package_info(file: &Path) -> Result<PackageInfo, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let xml = parse_xml(&text)?;
+    let package = xml.root_element().children().find(|n| n.has_tag_name("Package"));
+    let package = package.ok_or_else(|| format!("{} não é um pacote.", file.display()))?;
+    let value = |tag: &str| attribute(package, tag).unwrap_or_default();
+    let registers = items(&xml, &["Package", "Files"])
+        .into_iter()
+        .any(|item| attribute(item, "HasRegisterProc").is_some_and(|v| is_true(&v)));
+    let name = value("Name");
+    if !registers || BUILT_IN.contains(&name.to_lowercase().as_str()) {
+        return Err(format!("O pacote {name} não registra componentes."));
+    }
+    Ok(PackageInfo {
+        name,
+        file: file.to_owned(),
+        description: value("Description").split_whitespace().collect::<Vec<_>>().join(" "),
+        author: value("Author"),
+    })
 }

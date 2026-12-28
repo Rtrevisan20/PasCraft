@@ -10,14 +10,17 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use serde::Deserialize;
 
 use super::pascraft_host_build::{CREATE_NO_WINDOW, build_host};
 use crate::model::pascraft_design::{Component, PaletteItem, Property};
+use crate::model::pascraft_packages::PackageRef;
 
 /// Nenhum formulário chega perto disso; protege de uma resposta corrompida.
 const MAX_IMAGE_BYTES: usize = 512 * 1024 * 1024;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Um método que um evento chama.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -46,6 +49,8 @@ pub struct Reply {
     pub method: Option<Method>,
     /// Os componentes instalados. Vem só na primeira resposta.
     pub palette: Option<Vec<PaletteItem>>,
+    /// O que os pacotes não conseguiram registrar. Vem com a paleta.
+    pub package_errors: Vec<String>,
     /// Os métodos que os eventos do formulário chamam.
     pub events: Vec<String>,
     pub image_bytes: usize,
@@ -73,7 +78,11 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn start(lazarus: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
+    pub fn start(
+        lazarus: PathBuf,
+        packages: Vec<PackageRef>,
+        wake: impl Fn() + Send + 'static,
+    ) -> Self {
         let (commands, command_queue) = mpsc::channel::<String>();
         let (event_sender, events) = mpsc::channel();
         let process = Arc::new(Mutex::new(Process::default()));
@@ -83,7 +92,7 @@ impl Host {
                 let _ = event_sender.send(event);
                 wake();
             };
-            let reason = match run(&lazarus, command_queue, &shared, &send) {
+            let reason = match run(&lazarus, &packages, command_queue, &shared, &send) {
                 Ok(()) => "O designer foi encerrado.".to_owned(),
                 Err(error) => error,
             };
@@ -117,11 +126,12 @@ impl Drop for Host {
 
 fn run(
     lazarus: &std::path::Path,
+    packages: &[PackageRef],
     commands: Receiver<String>,
     process: &Mutex<Process>,
     send: &dyn Fn(HostEvent),
 ) -> Result<(), String> {
-    let exe = build_host(lazarus)?;
+    let exe = build_host(lazarus, packages)?;
     let (mut input, output) = {
         let mut process = process.lock().map_err(|e| e.to_string())?;
         if process.closed {
@@ -163,5 +173,44 @@ fn run(
         reply.image = vec![0; reply.image_bytes];
         output.read_exact(&mut reply.image).map_err(|e| e.to_string())?;
         send(HostEvent::Reply(Box::new(reply)));
+    }
+}
+
+/// Abre um processo recém-compilado e pergunta o que ele tem. Um pacote que o derruba ou o
+/// trava é descoberto aqui, antes de ser instalado.
+pub fn probe(exe: &std::path::Path) -> Result<(Vec<PaletteItem>, Vec<String>), String> {
+    let mut child = Command::new(exe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Não foi possível abrir o designer: {e}"))?;
+    let (input, output) = (child.stdin.take(), child.stdout.take());
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = Vec::new();
+        if let Some(output) = output {
+            let _ = BufReader::new(output).read_until(b'\n', &mut line);
+        }
+        let _ = sender.send(line);
+    });
+    let written = input.map(|mut input| {
+        let sent = input.write_all(b"{\"id\":1,\"cmd\":\"new\"}\n");
+        (sent, input) // fechar a entrada encerraria o processo antes da resposta
+    });
+    let line = receiver.recv_timeout(PROBE_TIMEOUT);
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(written);
+    let line = line.map_err(|_| "O designer travou ao abrir com este pacote.")?;
+    if line.is_empty() {
+        return Err("O designer fechou ao abrir com este pacote.".into());
+    }
+    let reply: Reply =
+        serde_json::from_slice(&line).map_err(|e| format!("Resposta inválida do designer: {e}"))?;
+    match reply.error {
+        Some(error) => Err(error),
+        None => Ok((reply.palette.unwrap_or_default(), reply.package_errors)),
     }
 }

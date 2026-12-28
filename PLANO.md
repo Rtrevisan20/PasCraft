@@ -21,7 +21,7 @@
    - Junto com ela: logo, ícone do programa e ícones da interface, antes de publicar no GitHub.
 3. **Designer utilizável. Feita.** Paleta, Inspetor de Objetos, eventos que criam o método no `.pas`, desfazer.
 4. **Analisador de Pascal em Rust. Feita.** Autocompletar, ir para a declaração e erros enquanto digita.
-5. **Componentes e plugins.** Instalar um pacote recompila só o `host`. Plugins rodam em processo separado, por uma API que nossos painéis já usam desde a etapa 2.
+5. **Componentes e plugins. Feita.** Instalar um pacote recompila só o `host`. Plugins rodam em processo separado, por uma API que nossos painéis já usam desde a etapa 2.
 6. **Depurador.** Por último, por ser grande e independente do resto.
 
 ## Como vamos trabalhar

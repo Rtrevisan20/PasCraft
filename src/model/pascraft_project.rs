@@ -200,6 +200,69 @@ impl Project {
     }
 }
 
+/// Acrescenta pacotes à lista do .lpi, sem mexer no resto. None se não há o que mudar ou se o
+/// arquivo não tem a forma esperada.
+pub fn add_packages(text: &str, packages: &[(String, Option<PathBuf>)]) -> Option<String> {
+    let old = Project::parse(text, Path::new("p.lpi"), Path::new("")).ok()?.packages;
+    let missing: Vec<_> = packages
+        .iter()
+        .filter(|(name, _)| !old.iter().any(|(o, _)| o.eq_ignore_ascii_case(name)))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let escape = |text: &str| {
+        text.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
+    };
+    let start = text.find("<RequiredPackages");
+    let section = start.and_then(|start| {
+        let end = start + text[start..].find("</RequiredPackages>")?;
+        Some((start, end))
+    });
+    // Os arquivos antigos numeram os itens: <RequiredPackages Count="1"><Item1>
+    let counted = section.is_some_and(|(start, end)| text[start..end].contains("Count=\""));
+    let mut items = String::new();
+    for (index, (name, file)) in missing.iter().enumerate() {
+        let tag = match counted {
+            true => format!("Item{}", old.len() + index + 1),
+            false => "Item".to_owned(),
+        };
+        items.push_str(&format!("      <{tag}>{newline}"));
+        if let Some(file) = file {
+            let file = escape(&file.to_string_lossy());
+            items.push_str(&format!("        <DefaultFilename Value=\"{file}\"/>{newline}"));
+        }
+        let name = escape(name);
+        items.push_str(&format!("        <PackageName Value=\"{name}\"/>{newline}"));
+        items.push_str(&format!("      </{tag}>{newline}"));
+    }
+    let result = match section {
+        Some((start, end)) => {
+            let at = text[..end].rfind('\n').map_or(end, |line| line + 1);
+            let at = if text[at..end].trim().is_empty() { at } else { end };
+            let mut head = text[start..at].to_owned();
+            if counted {
+                let (from, to) = (old.len(), old.len() + missing.len());
+                head = head.replacen(&format!("Count=\"{from}\""), &format!("Count=\"{to}\""), 1);
+            }
+            format!("{}{head}{items}{}", &text[..start], &text[at..])
+        }
+        None => {
+            let at = text.find("<Units")?;
+            let at = text[..at].rfind('\n').map_or(at, |line| line + 1);
+            format!(
+                "{}    <RequiredPackages>{newline}{items}    </RequiredPackages>{newline}{}",
+                &text[..at],
+                &text[at..]
+            )
+        }
+    };
+    // Só vale se o resultado for lido como esperado
+    let new = Project::parse(&result, Path::new("p.lpi"), Path::new("")).ok()?.packages;
+    (new.len() == old.len() + missing.len()).then_some(result)
+}
+
 /// Um .res com o manifesto que liga os controles modernos do Windows.
 pub fn manifest_resource() -> Vec<u8> {
     let manifest = include_bytes!("../../host/PasCraftHost.manifest");
@@ -352,6 +415,29 @@ mod tests {
         assert!(p.graphical && p.manifest);
         assert_eq!(p.packages, [("LCL".to_owned(), None)]);
         assert_eq!(p.options, ["-MObjFPC", "-Scghi", "-O1", "-gw", "-gl"]);
+    }
+
+    #[test]
+    fn adds_packages_to_any_project_file() {
+        let new = [("LCL".to_owned(), None), ("A&B".to_owned(), Some(PathBuf::from(r"D:\x.lpk")))];
+        let read = |text: &str| {
+            Project::parse(text, Path::new(r"C:\p.lpi"), Path::new("")).unwrap().packages
+        };
+        let modern = project_xml("demo");
+        let result = add_packages(&modern, &new).unwrap();
+        assert_eq!(read(&result)[1], ("A&B".to_owned(), Some(PathBuf::from(r"D:\x.lpk"))));
+        assert!(add_packages(&result, &new).is_none(), "uma vez só");
+        let old = modern
+            .replace("<RequiredPackages>", "<RequiredPackages Count=\"1\">")
+            .replace("<Item>\n        <Pack", "<Item1>\n        <Pack")
+            .replace("</Item>\n    </Req", "</Item1>\n    </Req")
+            .replace('\n', "\r\n");
+        let result = add_packages(&old, &new).unwrap();
+        assert!(result.contains("Count=\"2\"") && result.contains("</Item2>\r\n    </Req"), "{result}");
+        assert_eq!(read(&result).len(), 2);
+        let (start, end) = (modern.find("    <RequiredP").unwrap(), modern.find("    <Units").unwrap());
+        let none = format!("{}{}", &modern[..start], &modern[end..]);
+        assert_eq!(read(&add_packages(&none, &new).unwrap()).len(), 2);
     }
 
     #[test]

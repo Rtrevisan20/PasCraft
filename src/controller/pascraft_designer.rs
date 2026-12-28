@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::pascraft_host::{Host, HostEvent, Method, Reply};
 use super::pascraft_host_build::lazarus_dir;
 use crate::model::pascraft_design::{Component, Design, PaletteItem};
+use crate::model::pascraft_packages::PackageRef;
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -113,13 +114,14 @@ pub struct PasCraftDesigner {
     current: Option<u64>,
     loaded: Option<u64>,
     host: Host,
+    packages: Vec<PackageRef>,
     pending: Vec<Pending>,
     next_id: u64,
     wake: Wake,
 }
 
 impl PasCraftDesigner {
-    pub fn new(wake: Wake) -> Self {
+    pub fn new(packages: Vec<PackageRef>, wake: Wake) -> Self {
         Self {
             design: Design::default(),
             palette: Vec::new(),
@@ -133,16 +135,28 @@ impl PasCraftDesigner {
             forms: HashMap::new(),
             current: None,
             loaded: None,
-            host: Self::start_host(&wake),
+            host: Self::start_host(&packages, &wake),
+            packages,
             pending: Vec::new(),
             next_id: 0,
             wake,
         }
     }
 
-    fn start_host(wake: &Wake) -> Host {
+    fn start_host(packages: &[PackageRef], wake: &Wake) -> Host {
         let wake = wake.clone();
-        Host::start(lazarus_dir(), move || wake())
+        Host::start(lazarus_dir(), packages.to_vec(), move || wake())
+    }
+
+    /// Abre o processo de novo com outros pacotes.
+    pub fn set_packages(&mut self, packages: Vec<PackageRef>) {
+        self.packages = packages;
+        self.run(Action::Restart);
+    }
+
+    /// As units dos componentes de um formulário já aberto no designer.
+    pub fn units(&self, id: u64) -> impl Iterator<Item = &str> {
+        self.forms.get(&id).into_iter().flat_map(|f| f.components.iter().map(|c| c.unit.as_str()))
     }
 
     pub fn open(&mut self, id: u64, lfm: String) {
@@ -236,7 +250,8 @@ impl PasCraftDesigner {
             self.pending.clear();
             self.loaded = None;
             self.status = HostStatus::Starting;
-            self.host = Self::start_host(&self.wake);
+            self.host = Self::start_host(&self.packages, &self.wake);
+            self.clear();
             self.load();
             return;
         }
@@ -311,7 +326,7 @@ impl PasCraftDesigner {
         let on_screen = self.current == Some(pending.form);
         if let Some(error) = reply.error {
             if pending.request == Request::Load && on_screen {
-                self.load_error = Some(error);
+                self.load_error = Some(explain(error));
             } else {
                 self.message = error;
             }
@@ -392,6 +407,17 @@ impl PasCraftDesigner {
             self.image = reply.image;
             self.image_version += 1;
         }
+    }
+}
+
+/// Um componente que falta é o erro mais comum, e tem solução.
+fn explain(error: String) -> String {
+    let class = error.split_once("lass \"").and_then(|(_, rest)| rest.split_once("\" not found"));
+    match class {
+        Some((class, _)) => format!(
+            "O componente {class} não está instalado.\nInstale o pacote dele no botão Pacotes."
+        ),
+        None => error,
     }
 }
 

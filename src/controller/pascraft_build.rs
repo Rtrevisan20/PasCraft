@@ -103,8 +103,7 @@ fn compile(
     send: &dyn Fn(BuildEvent),
 ) -> Result<bool, String> {
     let bin = find_fpc(lazarus)?;
-    let config = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("lazarus"));
-    let packages = PackageFinder::new(lazarus, config.as_deref()).resolve(&project.packages);
+    let packages = PackageFinder::for_user(lazarus).resolve(&project.packages);
     for warning in &packages.warnings {
         send(BuildEvent::Message(Message::new(Severity::Warning, warning)));
     }
@@ -131,7 +130,7 @@ fn compile(
     let mut path = |option: &str, path: &Path| {
         command.arg(format!("{option}{}", path.display()));
     };
-    for include in &project.include_paths {
+    for include in project.include_paths.iter().chain(&packages.include_paths) {
         path("-Fi", include);
     }
     // Sem barra no fim: o Windows leria \" como aspas dentro do argumento

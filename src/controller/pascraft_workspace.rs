@@ -11,12 +11,16 @@ use super::pascraft_build::{Build, BuildEvent, Program};
 use super::pascraft_check::{OpenFile, PasCraftCheck};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
 use super::pascraft_host_build::lazarus_dir;
+use super::pascraft_package_manager::PasCraftPackageManager;
+use super::pascraft_plugin_manager::PasCraftPluginManager;
 use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_files;
 use crate::model::pascraft_highlight::{Language, LineStates};
 use crate::model::pascraft_library::Overlay;
 use crate::model::pascraft_messages::{Message, Severity};
-use crate::model::pascraft_project::{Project, create_project};
+use crate::model::pascraft_packages::{PackageFinder, PackageRef};
+use crate::model::pascraft_plugin_api::{Event, PluginRequest};
+use crate::model::pascraft_project::{Project, add_packages, create_project};
 use crate::model::pascraft_text::{Pos, TextBuffer};
 use crate::model::pascraft_unit_sync::{add_method, empty_methods, missing_methods, sync_fields};
 
@@ -37,11 +41,30 @@ pub enum Command {
     Ask(Question),
     /// Volta para onde o cursor estava antes de ir a uma declaração.
     Back,
+    InstallPackage(PathBuf),
+    UninstallPackage(String),
+    /// Os plugins são identificados pelo plugin.json.
+    InstallPlugin(PathBuf),
+    RemovePlugin(PathBuf),
+    RestartPlugin(PathBuf),
+    /// Um comando do menu de um plugin.
+    PluginMenu { plugin: PathBuf, id: String },
     Design(Action),
 }
 
 /// Pausa na digitação antes de verificar o código.
 const CHECK_DELAY: Duration = Duration::from_millis(700);
+
+/// Um plugin não pode encher o painel de mensagens sem fim.
+const MAX_PLUGIN_MESSAGES: usize = 5000;
+
+/// O texto que um plugin recebeu, e que ele pode trocar.
+struct PluginEdit {
+    plugin: PathBuf,
+    document: u64,
+    revision: u64,
+    selection: Option<(Pos, Pos)>,
+}
 
 pub struct Document {
     pub id: u64,
@@ -90,6 +113,11 @@ enum SaveError {
 
 pub struct PasCraftWorkspace {
     pub designer: PasCraftDesigner,
+    pub packages: PasCraftPackageManager,
+    pub plugins: PasCraftPluginManager,
+    plugin_edit: Option<PluginEdit>,
+    /// Pacotes que os componentes novos pedem e o .lpi ainda não tem.
+    new_packages: Vec<PackageRef>,
     assistant: PasCraftAssistant,
     check: PasCraftCheck,
     /// Resposta para o editor mostrar, com o documento.
@@ -132,9 +160,15 @@ fn has_extension(path: &Path, list: &[&str]) -> bool {
 }
 
 impl PasCraftWorkspace {
-    pub fn new(wake: Wake) -> Self {
+    /// `config`: onde ficam as escolhas da pessoa.
+    pub fn new(wake: Wake, config: &Path) -> Self {
+        let packages = PasCraftPackageManager::new(config, wake.clone());
         Self {
-            designer: PasCraftDesigner::new(wake.clone()),
+            designer: PasCraftDesigner::new(packages.refs(), wake.clone()),
+            packages,
+            plugins: PasCraftPluginManager::new(config, wake.clone()),
+            plugin_edit: None,
+            new_packages: Vec::new(),
             assistant: PasCraftAssistant::new(lazarus_dir(), wake.clone()),
             check: PasCraftCheck::new(lazarus_dir(), wake.clone()),
             completion: None,
@@ -182,6 +216,8 @@ impl PasCraftWorkspace {
             || !self.queue.is_empty()
             || self.is_building()
             || self.assistant.busy()
+            || self.packages.working().is_some()
+            || self.plugins.is_starting()
     }
 
     /// O código mudou e ainda não foi verificado.
@@ -199,6 +235,7 @@ impl PasCraftWorkspace {
                 | Command::Compile
                 | Command::Run
                 | Command::Close(_)
+                | Command::UninstallPackage(_)
         );
         let waits = self.designer.busy() && !self.designer.stuck();
         if needs_form && (waits || !self.queue.is_empty()) {
@@ -257,7 +294,114 @@ impl PasCraftWorkspace {
                     self.go_to(&file, pos);
                 }
             }
+            Command::InstallPackage(file) => {
+                let known = self.designer.palette.iter().map(|i| i.class.clone()).collect();
+                self.packages.install(&file, known);
+            }
+            Command::UninstallPackage(name) => {
+                if self.packages.uninstall(&name) {
+                    self.designer.set_packages(self.packages.refs());
+                }
+            }
+            Command::InstallPlugin(file) => {
+                let project = self.project.as_ref().map(|p| p.file.as_path());
+                if let Err(error) = self.plugins.install(&file, project) {
+                    self.status = error;
+                }
+            }
+            Command::RemovePlugin(file) => {
+                if let Err(error) = self.plugins.remove(&file) {
+                    self.status = error;
+                }
+            }
+            Command::RestartPlugin(file) => {
+                let project = self.project.as_ref().map(|p| p.file.as_path());
+                self.plugins.restart(&file, project);
+            }
+            Command::PluginMenu { plugin, id } => self.plugin_menu(plugin, &id),
             Command::Design(action) => self.designer.run(action),
+        }
+    }
+
+    // ---- plugins ----
+
+    fn plugin_menu(&mut self, plugin: PathBuf, id: &str) {
+        let document = self.document();
+        let buffer = document.map(|d| &d.buffer);
+        let cursor = buffer.map(TextBuffer::cursor).unwrap_or_default();
+        let column = buffer.map_or(0, |b| b.lines()[cursor.line][..cursor.byte].chars().count());
+        let event = Event::Menu {
+            id,
+            file: document.map(|d| d.path.as_path()),
+            text: buffer.map(TextBuffer::text).unwrap_or_default(),
+            selection: buffer.map(TextBuffer::selected_text).unwrap_or_default(),
+            line: cursor.line + 1,
+            column: column + 1,
+        };
+        self.plugins.send(&plugin, &event);
+        self.plugin_edit = document.map(|d| PluginEdit {
+            plugin,
+            document: d.id,
+            revision: d.buffer.revision,
+            selection: d.buffer.selection(),
+        });
+    }
+
+    fn poll_plugins(&mut self) {
+        for (plugin, request) in self.plugins.poll() {
+            match request {
+                PluginRequest::Menu { .. } => {}
+                PluginRequest::Status { text } => self.status = text,
+                PluginRequest::Message { text, severity, file, line, column } => {
+                    if self.messages.len() >= MAX_PLUGIN_MESSAGES {
+                        continue;
+                    }
+                    let severity = match severity.as_str() {
+                        "error" => Severity::Error,
+                        "warning" => Severity::Warning,
+                        _ => Severity::Info,
+                    };
+                    let (line, column) = (line.max(1), column.max(1));
+                    self.messages.push(Message { file, line, column, ..Message::new(severity, text) });
+                }
+                PluginRequest::Replace { text, selection } => {
+                    self.plugin_replace(&plugin, &text.replace("\r\n", "\n"), selection);
+                }
+                PluginRequest::Open { file, line: 0, .. } => self.run(Command::Open(file)),
+                PluginRequest::Open { file, line, column } => {
+                    self.run(Command::GoTo { file, line, column });
+                }
+                PluginRequest::Save => self.run(Command::SaveAll { overwrite: false }),
+                PluginRequest::Compile => self.run(Command::Compile),
+                PluginRequest::Run => self.run(Command::Run),
+            }
+        }
+    }
+
+    /// Só no texto que o plugin recebeu: o que a pessoa escreveu depois não pode se perder.
+    fn plugin_replace(&mut self, plugin: &Path, text: &str, selection: bool) {
+        let edit = self.plugin_edit.take_if(|e| e.plugin == plugin);
+        let document = edit.as_ref().and_then(|edit| {
+            let mut documents = self.documents.iter_mut();
+            documents.find(|d| d.id == edit.document && d.buffer.revision == edit.revision)
+        });
+        let (Some(edit), Some(document)) = (edit, document) else {
+            self.status = "O código mudou antes da resposta do plugin. Repita o comando.".into();
+            return;
+        };
+        if document.buffer.read_only {
+            self.status = "Este arquivo é somente leitura.".into();
+            return;
+        }
+        if !selection {
+            let old = document.buffer.text();
+            replace_changed_part(&mut document.buffer, &old, text);
+        } else if let Some((start, end)) = edit.selection {
+            document.buffer.replace(start, end, text);
+            let end = document.buffer.cursor();
+            document.buffer.select(start, end);
+        } else {
+            self.status = "Selecione um trecho antes.".into();
         }
     }
 
@@ -394,11 +538,13 @@ impl PasCraftWorkspace {
         }
         self.active = None;
         self.history.clear();
+        self.new_packages.clear();
         self.check.cancel();
         self.messages.clear();
         let form = project.units.iter().find(|u| u.with_extension("lfm").is_file());
         let first = form.unwrap_or(&project.main).clone();
         let has_form = form.is_some();
+        self.plugins.send_all(&Event::Project { file });
         self.project = Some(project);
         self.open_file(&first);
         self.execute(Command::ShowForm(has_form));
@@ -504,12 +650,14 @@ impl PasCraftWorkspace {
                 .map_err(|e| failed(&document.path, e))?;
             document.disk = hash_file(&document.path);
             document.buffer.mark_saved();
+            self.plugins.send_all(&Event::Saved { file: &document.path });
         }
         if let Some((path, form)) = form {
             pascraft_files::write_lfm(&path, &form.lfm).map_err(|e| failed(&path, e))?;
             document.form_disk = hash_file(&path);
             let id = document.id;
             self.designer.mark_saved(id);
+            self.plugins.send_all(&Event::Saved { file: &path });
         }
         Ok(())
     }
@@ -559,6 +707,50 @@ impl PasCraftWorkspace {
         removed
     }
 
+    /// Um componente de um pacote instalado faz o projeto depender desse pacote.
+    fn require_packages(&mut self, units: &[String]) {
+        let Some(project) = &mut self.project else { return };
+        if self.packages.installed().is_empty() || units.is_empty() {
+            return;
+        }
+        let finder = PackageFinder::for_user(&lazarus_dir());
+        let used = finder.resolve(&project.packages).owners;
+        let installed = finder.resolve(&self.packages.refs());
+        for unit in units {
+            let unit = unit.to_lowercase();
+            let Some(package) = installed.owners.get(&unit).filter(|_| !used.contains_key(&unit))
+            else {
+                continue;
+            };
+            if !project.packages.iter().any(|(name, _)| name.eq_ignore_ascii_case(&package.0)) {
+                project.packages.push(package.clone());
+                self.new_packages.push(package.clone());
+            }
+        }
+    }
+
+    /// Grava no .lpi os pacotes novos que algum formulário aberto ainda usa.
+    fn save_packages(&mut self) -> Result<(), String> {
+        let Some(project) = &self.project else { return Ok(()) };
+        if self.new_packages.is_empty() {
+            return Ok(());
+        }
+        let owners = PackageFinder::for_user(&lazarus_dir()).resolve(&self.packages.refs()).owners;
+        let units = self.documents.iter().flat_map(|d| self.designer.units(d.id));
+        let used: Vec<&PackageRef> = units.filter_map(|u| owners.get(&u.to_lowercase())).collect();
+        let needed: Vec<PackageRef> =
+            self.new_packages.iter().filter(|p| used.contains(p)).cloned().collect();
+        let failed = |e: std::io::Error| {
+            format!("Não foi possível gravar os pacotes em {}: {e}", project.file.display())
+        };
+        let text = std::fs::read_to_string(&project.file).map_err(failed)?;
+        if let Some(text) = add_packages(&text, &needed) {
+            std::fs::write(&project.file, text).map_err(failed)?;
+        }
+        self.new_packages.clear();
+        Ok(())
+    }
+
     /// Devolve falso se algo não foi salvo.
     fn save(&mut self, range: std::ops::Range<usize>, overwrite: bool, retry: Command) -> bool {
         for index in range.clone() {
@@ -577,6 +769,10 @@ impl PasCraftWorkspace {
                 }
             }
         }
+        if let Err(error) = self.save_packages() {
+            self.status = error;
+            return false;
+        }
         self.status = "Salvo.".into();
         true
     }
@@ -589,6 +785,10 @@ impl PasCraftWorkspace {
         }
         if self.is_running() {
             self.status = "O programa ainda está aberto. Pare-o antes de compilar.".into();
+            return;
+        }
+        let retry = if run { Command::Run } else { Command::Compile };
+        if !self.save(0..self.documents.len(), false, retry) {
             return;
         }
         let project = match (&self.project, self.document()) {
@@ -607,10 +807,6 @@ impl PasCraftWorkspace {
                 return;
             }
         };
-        let retry = if run { Command::Run } else { Command::Compile };
-        if !self.save(0..self.documents.len(), false, retry) {
-            return;
-        }
         self.check.cancel();
         self.messages = vec![Message::new(
             Severity::Info,
@@ -654,6 +850,7 @@ impl PasCraftWorkspace {
                 return;
             }
         }
+        self.plugins.send_all(&Event::Built { success });
         let text = if success {
             format!("Compilado em {seconds:.1} s.")
         } else {
@@ -683,7 +880,13 @@ impl PasCraftWorkspace {
 
     pub fn poll(&mut self) {
         self.designer.poll();
+        if self.packages.poll() {
+            self.designer.set_packages(self.packages.refs());
+        }
         for change in std::mem::take(&mut self.designer.changes) {
+            let known = |unit: &str| change.old.iter().any(|c| c.unit == unit);
+            let units = change.new.iter().filter(|c| !known(&c.unit)).map(|c| c.unit.clone());
+            self.require_packages(&units.collect::<Vec<_>>());
             let Some(document) = self.documents.iter_mut().find(|d| d.id == change.form) else {
                 continue;
             };
@@ -719,6 +922,7 @@ impl PasCraftWorkspace {
             }
         }
 
+        self.poll_plugins();
         self.poll_assistant();
         self.poll_check();
 

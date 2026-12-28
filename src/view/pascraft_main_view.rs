@@ -9,6 +9,7 @@ use super::pascraft_designer_view::PasCraftDesignerView;
 use super::pascraft_editor_view::PasCraftEditorView;
 use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
+use super::pascraft_packages_view::PasCraftPackagesView;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_designer::{Action, HostStatus};
@@ -43,6 +44,7 @@ pub struct PasCraftMainView {
     pub editor: PasCraftEditorView,
     designer: PasCraftDesignerView,
     inspector: PasCraftInspectorView,
+    pub packages: PasCraftPackagesView,
     tool: Option<String>,
     palette_filter: String,
     window_title: String,
@@ -85,6 +87,7 @@ impl PasCraftMainView {
             editor: PasCraftEditorView::default(),
             designer: PasCraftDesignerView::default(),
             inspector: PasCraftInspectorView::default(),
+            packages: PasCraftPackagesView::default(),
             tool: None,
             palette_filter: String::new(),
             window_title: String::new(),
@@ -169,6 +172,29 @@ impl PasCraftMainView {
             }
             if button(ui, Tool::Stop, "Parar", busy || running, &STOP) {
                 commands.push(Command::Stop);
+            }
+            ui.separator();
+            let packages = icon_button(ui, false, "Pacotes", |painter, rect| {
+                icons::tool(painter, rect, Tool::Packages);
+            });
+            if packages.on_hover_text("Instalar componentes e plugins").clicked() {
+                self.packages.open = true;
+            }
+            let plugins = &self.workspace.plugins.plugins;
+            if plugins.iter().any(|p| !p.menu.is_empty()) {
+                ui.menu_button("Plugins", |ui| {
+                    for plugin in plugins.iter().filter(|p| !p.menu.is_empty()) {
+                        ui.label(RichText::new(&plugin.manifest.name).small().color(theme::WEAK_TEXT));
+                        for item in &plugin.menu {
+                            if ui.button(&item.title).clicked() {
+                                commands.push(Command::PluginMenu {
+                                    plugin: plugin.file.clone(),
+                                    id: item.id.clone(),
+                                });
+                            }
+                        }
+                    }
+                });
             }
             if busy {
                 ui.spinner();
@@ -531,6 +557,9 @@ impl PasCraftMainView {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::BACKGROUND))
             .show(ui, |ui| self.center(ui, &mut commands));
+
+        let workspace = &mut self.workspace;
+        self.packages.show(ui.ctx(), &mut workspace.packages, &workspace.plugins, &mut commands);
 
         let acted = !commands.is_empty();
         for command in commands {

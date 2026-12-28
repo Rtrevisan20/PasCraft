@@ -178,7 +178,10 @@ begin
     end;
     // Uma vez só, mesmo se o primeiro formulário não abrir
     if not FPaletteSent then
+    begin
       Reply.Add('palette', PaletteToJSON);
+      Reply.Add('packageErrors', PackageErrorsToJSON);
+    end;
     FPaletteSent := True;
     Send(Reply, Image);
   finally

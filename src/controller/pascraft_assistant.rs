@@ -114,8 +114,7 @@ impl Setup {
     }
 
     fn library(&self, lazarus: &Path) -> Library {
-        let config = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("lazarus"));
-        let packages = PackageFinder::new(lazarus, config.as_deref()).resolve(&self.packages);
+        let packages = PackageFinder::for_user(lazarus).resolve(&self.packages);
         let mut folders = self.folders.clone();
         folders.extend(packages.sources);
         let mut defines = self.defines.clone();

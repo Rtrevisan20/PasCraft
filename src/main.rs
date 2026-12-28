@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
+use pascraft::controller::pascraft_host_build::data_dir;
 use pascraft::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use pascraft::view::pascraft_main_view::PasCraftMainView;
 
@@ -23,7 +24,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
             let mut workspace =
-                PasCraftWorkspace::new(std::sync::Arc::new(move || ctx.request_repaint()));
+                PasCraftWorkspace::new(std::sync::Arc::new(move || ctx.request_repaint()), &data_dir());
             if let Some(file) = file {
                 workspace.run(Command::Open(std::path::absolute(file)?));
             }

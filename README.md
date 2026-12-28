@@ -41,6 +41,16 @@ Clicar em um erro leva até a linha. No designer:
   do método basta para mantê-lo.
 - As propriedades ficam à direita. Enter confirma, Esc desiste.
 
+## Componentes e plugins
+
+O botão **Pacotes** instala componentes: os que vêm com o Lazarus, como SQLdb, TAChart e
+DateTimePicker, ou qualquer outro `.lpk`. Eles aparecem na paleta de todos os projetos, e o
+pacote entra no `.lpi` quando um componente dele é usado. Um pacote com defeito não é instalado, e
+o designer continua como estava. Nada é escrito na pasta do Lazarus nem na do pacote.
+
+Na aba **Plugins** entram programas que acrescentam comandos à IDE. Podem ser escritos em Pascal:
+veja [plugins/LEIAME.md](plugins/LEIAME.md).
+
 ## Como funciona
 
 - `src/model`, `src/view`, `src/controller`: a IDE, em Rust.
@@ -50,16 +60,17 @@ Clicar em um erro leva até a linha. No designer:
 
 ## Limites de hoje
 
-- Ainda não há autocompletar, depurador nem instalação de componentes.
-- O designer conhece os componentes da LCL. Um formulário com componentes de outros pacotes
-  não abre, mas o código continua editável e o `.lfm` não é alterado.
+- Ainda não há depurador.
+- Um formulário com componentes de um pacote que não está instalado não abre, mas o código
+  continua editável e o `.lfm` não é alterado.
+- Os pacotes trazem os componentes, e não os menus e janelas que acrescentam ao Lazarus.
 - Menus são editados pelo Inspetor (Novo item) e ainda não aparecem no desenho do formulário.
 - Colunas, nós de árvore e outras coleções ainda não têm editor.
 - Dos modos de compilação do Lazarus, só o padrão é usado.
-- Os pacotes que o projeto usa precisam já ter sido compilados no Lazarus.
 
 ## Licença
 
-GPL-3.0 ou posterior. A pasta `host` usa a licença MIT, para aceitar componentes comerciais.
+GPL-3.0 ou posterior. As pastas `host` e `plugins` usam a licença MIT, para aceitar componentes
+e plugins comerciais.
 Os programas criados com a IDE pertencem a quem os fez.
 A fonte JetBrains Mono, em `assets`, usa a licença SIL OFL 1.1.
