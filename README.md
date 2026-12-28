@@ -23,7 +23,10 @@ Precisa de Windows 64 bits, Rust e Lazarus 4.8 em `C:\lazarus` (ou no caminho da
 |---|---|
 | Ctrl+Shift+N, Ctrl+O | Novo projeto, abrir |
 | Ctrl+S, Ctrl+Shift+S | Salvar, salvar tudo |
-| F9, Ctrl+F9, Ctrl+F2 | Executar, compilar, parar |
+| F9, Ctrl+Shift+F9 | Depurar, executar sem o depurador |
+| Ctrl+F9, Ctrl+F2 | Compilar, parar |
+| F5, F4 | Ponto de parada, continuar até o cursor |
+| F8, F7, Shift+F8 | Próxima linha, entrar na rotina, sair dela |
 | F12 | Alternar entre código e formulário |
 | Ctrl+F, F3 | Procurar, próxima ocorrência |
 
@@ -41,6 +44,13 @@ Clicar em um erro leva até a linha. No designer:
   do método basta para mantê-lo.
 - As propriedades ficam à direita. Enter confirma, Esc desiste.
 
+## Depurar
+
+Clique na margem, ou use F5, para pôr um ponto de parada, e F9 para depurar. Com o programa parado,
+o painel à direita mostra as variáveis, as expressões que você escreveu e as chamadas. O mouse sobre
+um nome no código mostra o valor. O programa também para quando ocorre uma exceção, a não ser que você
+desmarque a opção.
+
 ## Componentes e plugins
 
 O botão **Pacotes** instala componentes: os que vêm com o Lazarus, como SQLdb, TAChart e
@@ -57,10 +67,13 @@ veja [plugins/LEIAME.md](plugins/LEIAME.md).
 - `host`: o processo de design, em Pascal. A IDE o compila com o FPC no primeiro uso, em
   `%LOCALAPPDATA%\PasCraft`. Ele cria os componentes reais fora da tela e manda a imagem.
   Se um componente travar ou cair, a IDE continua aberta e reinicia só esse processo.
+- `debugger`: o processo de depuração, em Pascal, sobre o FpDebug que vem com o Lazarus.
 
 ## Limites de hoje
 
-- Ainda não há depurador.
+- O depurador mostra campos e variáveis, mas não chama funções. Uma propriedade aparece quando o
+  campo dela tem o mesmo nome com F, como `FCaption`.
+- Os pontos de parada valem até fechar o projeto.
 - Um formulário com componentes de um pacote que não está instalado não abre, mas o código
   continua editável e o `.lfm` não é alterado.
 - Os pacotes trazem os componentes, e não os menus e janelas que acrescentam ao Lazarus.

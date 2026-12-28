@@ -678,6 +678,7 @@ pub enum Tool {
     SaveAll,
     Compile,
     Run,
+    Debug,
     Stop,
     Packages,
 }
@@ -698,6 +699,10 @@ pub fn tool(painter: &Painter, rect: Rect, tool: Tool) {
         }
         Tool::Compile => p.gear(8.0, 8.0),
         Tool::Run => p.solid(&[(4.0, 2.5), (13.5, 8.0), (4.0, 13.5)], GREEN),
+        Tool::Debug => {
+            p.solid(&[(6.5, 2.5), (14.5, 8.0), (6.5, 13.5)], GREEN);
+            p.dot(3.5, 8.0, 2.8, RED);
+        }
         Tool::Stop => p.fill(3.5, 3.5, 9.0, 9.0, RED),
         Tool::Packages => {
             p.solid(&[(8.0, 1.5), (14.0, 4.5), (8.0, 7.5), (2.0, 4.5)], YELLOW);

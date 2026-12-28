@@ -15,7 +15,7 @@ use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::PackageFinder;
 use crate::model::pascraft_project::{Project, manifest_resource};
 
-const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+pub const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 pub enum BuildEvent {
     Message(Message),

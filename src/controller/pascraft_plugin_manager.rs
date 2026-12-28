@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::pascraft_designer::Wake;
-use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, lazarus_dir, path_with};
+use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, lazarus_dir, run_fpc};
 use crate::model::pascraft_plugin_api::{API_VERSION, Event, Manifest, MenuItem, PluginRequest};
 
 /// A unit que os plugins em Pascal usam.
@@ -221,25 +221,17 @@ fn build(folder: &Path, program: &Path) -> Result<PathBuf, String> {
     let failed = |e: std::io::Error| format!("{}: {e}", target.display());
     std::fs::create_dir_all(&target).map_err(failed)?;
     std::fs::write(target.join("PasCraftPlugin.pas"), LIBRARY).map_err(failed)?;
-    let output = Command::new(bin.join("fpc.exe"))
-        .current_dir(&target)
-        .env("PATH", path_with(&bin)?)
-        .args(["-MObjFPC", "-Scghi", "-O1", "-Xs", "-FcUTF8", "-vew", "-FU.", "-Fu."])
-        .arg(format!("-Fu{}", folder.display()))
-        .arg(format!("-o{}", exe.display()))
-        .arg(&source)
-        .stdin(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Não foi possível executar o FPC: {e}"))?;
-    if output.status.success() && exe.is_file() {
-        return Ok(exe);
+    let result = run_fpc(&bin, &target, "o plugin", |command| {
+        command
+            .args(["-FU.", "-Fu."])
+            .arg(format!("-Fu{}", folder.display()))
+            .arg(format!("-o{}", exe.display()))
+            .arg(&source);
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&exe);
     }
-    let _ = std::fs::remove_file(&exe);
-    let text = String::from_utf8_lossy(&output.stdout);
-    let wrong = |l: &&str| l.contains("Error:") || l.contains("Fatal:");
-    let errors: Vec<&str> = text.lines().filter(wrong).take(5).collect();
-    Err(format!("O FPC não compilou o plugin:\n{}", errors.join("\n")))
+    result.map(|()| exe)
 }
 
 fn run(

@@ -1,5 +1,6 @@
 //! View: o editor de código. Desenha só as linhas visíveis.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{
@@ -18,6 +19,29 @@ use crate::model::pascraft_text::{Pos, TextBuffer};
 
 const FONT_SIZE: f32 = 14.0;
 const GUTTER_PADDING: f32 = 10.0;
+/// Espaço dos pontos de parada, à esquerda dos números.
+const GUTTER_MARKS: f32 = 10.0;
+
+/// O que a depuração mostra no editor.
+#[derive(Default)]
+pub struct EditorMarks<'a> {
+    /// Linhas com ponto de parada, a partir de 0, e se há código nelas.
+    pub breakpoints: Vec<(usize, bool)>,
+    /// A linha em que o programa está parado.
+    pub execution: Option<usize>,
+    /// Os valores do que já esteve sob o mouse, com o programa parado.
+    pub values: Option<&'a HashMap<String, Option<Result<String, String>>>>,
+}
+
+/// O que a pessoa pediu ao editor em um quadro.
+#[derive(Debug, Default)]
+pub struct EditorRequests {
+    pub question: Option<Question>,
+    /// Clique na margem.
+    pub breakpoint: Option<usize>,
+    /// Expressão sob o mouse, ainda sem valor.
+    pub evaluate: Option<String>,
+}
 
 #[derive(Default)]
 pub struct PasCraftEditorView {
@@ -28,8 +52,8 @@ pub struct PasCraftEditorView {
     /// Canto do texto e tamanho de uma letra, no último quadro.
     pub origin: Option<(Pos2, Vec2)>,
     pub completion: Option<PasCraftCompletionView>,
-    /// Pergunta feita neste quadro.
-    question: Option<Question>,
+    /// Pedidos feitos neste quadro.
+    requests: EditorRequests,
 }
 
 fn layout(ui: &Ui, line: &str, state: State, document: &Document) -> Arc<Galley> {
@@ -62,14 +86,15 @@ impl PasCraftEditorView {
         self.scroll = true;
     }
 
-    /// `completion`: a resposta de um pedido anterior. Devolve a pergunta que a pessoa fez agora.
+    /// `completion`: a resposta de um pedido anterior. Devolve o que a pessoa pediu agora.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         document: &mut Document,
         completion: Option<Completion>,
         reveal: &mut bool,
-    ) -> Option<Question> {
+        marks: &EditorMarks,
+    ) -> EditorRequests {
         if let Some(completion) = completion {
             self.completion = PasCraftCompletionView::new(document, completion);
         }
@@ -78,7 +103,7 @@ impl PasCraftEditorView {
             (f.glyph_width(&font, '0'), (f.row_height(&font) * 1.15).round())
         });
         let digits = document.buffer.lines().len().to_string().len().max(3);
-        let gutter = digits as f32 * char_width + GUTTER_PADDING * 2.0;
+        let gutter = GUTTER_MARKS + digits as f32 * char_width + GUTTER_PADDING * 2.0;
         // Estimativa barata; uma linha com muitos tabs só ganha rolagem a mais
         let widest = document.buffer.lines().iter().map(String::len).max().unwrap_or(0);
 
@@ -97,15 +122,24 @@ impl PasCraftEditorView {
                 self.origin = Some((text, vec2(char_width, row)));
 
                 let response = ui.interact(area.intersect(clip), id, Sense::click_and_drag());
-                if response.hovered() {
+                let in_gutter = |pos: Pos2| pos.x < clip.left() + gutter - GUTTER_PADDING / 2.0;
+                if response.hovered() && !response.hover_pos().is_some_and(in_gutter) {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                }
+                // Um clique na margem não move o cursor
+                let on_gutter = ui.input(|i| i.pointer.press_origin()).is_some_and(in_gutter);
+                if response.clicked()
+                    && let Some(pos) = response.interact_pointer_pos().filter(|p| in_gutter(*p))
+                {
+                    let line = ((pos.y - text.y) / row).max(0.0) as usize;
+                    self.requests.breakpoint = Some(line.min(lines - 1));
                 }
                 let mut moved = std::mem::take(reveal);
                 if moved {
                     response.request_focus();
                 }
                 moved |= std::mem::take(&mut self.scroll);
-                moved |= self.mouse(ui, &response, document, text, row);
+                moved |= !on_gutter && self.mouse(ui, &response, document, text, row);
                 if response.has_focus() {
                     ui.memory_mut(|m| {
                         m.set_focus_lock_filter(
@@ -122,8 +156,10 @@ impl PasCraftEditorView {
                     moved |= self.keyboard(ui, document, page);
                 }
 
-                self.paint(ui, document, text, row, gutter, response.has_focus());
-                self.hover(ui, &response, document, text, row);
+                self.paint(ui, document, text, row, gutter, response.has_focus(), marks);
+                if !response.hover_pos().is_some_and(in_gutter) {
+                    self.hover(ui, &response, document, text, row, marks);
+                }
 
                 let cursor = document.buffer.cursor();
                 let line = &document.buffer.lines()[cursor.line];
@@ -160,17 +196,39 @@ impl PasCraftEditorView {
                 }
             },
         );
-        self.question.take()
+        std::mem::take(&mut self.requests)
     }
 
-    /// O texto do erro, com o mouse parado sobre ele.
-    fn hover(&self, ui: &Ui, response: &egui::Response, document: &Document, text: Pos2, row: f32) {
+    /// O texto do erro ou, na depuração, o valor do que está sob o mouse.
+    fn hover(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        document: &Document,
+        text: Pos2,
+        row: f32,
+        marks: &EditorMarks,
+    ) {
         let Some(pointer) = response.hover_pos() else { return };
         let line = ((pointer.y - text.y) / row).max(0.0) as usize;
         let Some(content) = document.buffer.lines().get(line) else { return };
         let galley = layout(ui, content, State::Code, document);
         let byte = byte_at(&galley, content, pointer.x - text.x);
         let near = pointer.x - text.x <= galley.size().x + row;
+        if let Some(values) = marks.values
+            && near
+            && let Some(name) = expression_at(content, byte)
+        {
+            match values.get(name) {
+                None => self.requests.evaluate = Some(name.to_owned()),
+                Some(Some(Ok(value))) => {
+                    let value: String = value.chars().take(600).collect();
+                    response.clone().on_hover_text_at_pointer(format!("{name} = {value}"));
+                }
+                Some(_) => {} // palavras que não são variáveis
+            }
+            return;
+        }
         let here = document.problems.iter().filter(|p| {
             let (from, to) = problem_range(p, content);
             p.line == line + 1 && near && (from..=to).contains(&byte)
@@ -207,7 +265,7 @@ impl PasCraftEditorView {
             response.request_focus();
             document.buffer.move_to(pos, shift);
             if ui.input(|i| i.modifiers.command) {
-                self.question = Some(Question::Declaration);
+                self.requests.question = Some(Question::Declaration);
             }
         } else if down && response.dragged() {
             if document.buffer.cursor() == pos {
@@ -250,7 +308,7 @@ impl PasCraftEditorView {
                     let number = name.starts_with(|c: char| c.is_ascii_digit());
                     let ends = before.ends_with([')', ']', '^', '\'']) || !name.is_empty();
                     if text == "." && ends && !number {
-                        self.question = Some(Question::Complete);
+                        self.requests.question = Some(Question::Complete);
                     }
                     !text.is_empty()
                 }
@@ -311,6 +369,7 @@ impl PasCraftEditorView {
         document.buffer.move_to(pos, extend);
     }
 
+    #[expect(clippy::too_many_arguments, reason = "é tudo o que define um quadro")]
     fn paint(
         &self,
         ui: &Ui,
@@ -319,6 +378,7 @@ impl PasCraftEditorView {
         row: f32,
         gutter: f32,
         focused: bool,
+        marks: &EditorMarks,
     ) {
         let clip = ui.clip_rect();
         let count = document.buffer.lines().len();
@@ -333,7 +393,9 @@ impl PasCraftEditorView {
         for index in first..=last {
             let top = text.y + index as f32 * row;
             let band = Rect::from_min_size(pos2(clip.left(), top), vec2(clip.width(), row));
-            if index == cursor.line && selection.is_none() {
+            if marks.execution == Some(index) {
+                painter.rect_filled(band, 0.0, theme::EXECUTION);
+            } else if index == cursor.line && selection.is_none() {
                 painter.rect_filled(band, 0.0, theme::CURRENT_LINE);
             }
 
@@ -376,6 +438,14 @@ impl PasCraftEditorView {
             }
             code.galley(pos2(text.x, top + offset), galley, theme::CARET);
 
+            if let Some((_, valid)) = marks.breakpoints.iter().find(|(line, _)| *line == index) {
+                let center = pos2(clip.left() + GUTTER_MARKS, top + row / 2.0);
+                if *valid {
+                    painter.circle_filled(center, 5.0, theme::ERROR);
+                } else {
+                    painter.circle_stroke(center, 4.5, egui::Stroke::new(1.5, theme::LINE_NUMBER));
+                }
+            }
             let current = index == cursor.line;
             painter.text(
                 pos2(clip.left() + gutter - GUTTER_PADDING, top + row / 2.0),
@@ -390,6 +460,20 @@ impl PasCraftEditorView {
             );
         }
     }
+}
+
+/// O nome sob o mouse, com o que vem antes dele: em `Form1.Caption`, sobre Caption, tudo.
+fn expression_at(line: &str, byte: usize) -> Option<&str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let byte = byte.min(line.len());
+    let end = byte + line[byte..].find(|c| !word(c)).unwrap_or(line.len() - byte);
+    let start = line[..end].trim_end_matches(|c| word(c) || c == '.').len();
+    let name = line[start..end].trim_start_matches('.');
+    // Dentro de um texto ou de um comentário não há variáveis
+    let before = &line[..end - name.len()];
+    let inside = before.matches('\'').count() % 2 == 1 || before.contains("//");
+    let valid = name.starts_with(|c: char| c.is_alphabetic() || c == '_') && !name.ends_with('.');
+    (valid && !inside).then_some(name)
 }
 
 /// A palavra a que uma mensagem se refere, em bytes.
@@ -457,4 +541,21 @@ fn key_pressed(buffer: &mut TextBuffer, key: Key, modifiers: Modifiers) -> bool 
         _ => return false,
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_expression_under_the_mouse() {
+        let line = "  Form1.Caption := 'Texto' + Nome; // Nada";
+        assert_eq!(expression_at(line, 10), Some("Form1.Caption"));
+        assert_eq!(expression_at(line, 4), Some("Form1"));
+        assert_eq!(expression_at(line, 30), Some("Nome"));
+        assert_eq!(expression_at(line, 21), None, "dentro de um texto");
+        assert_eq!(expression_at(line, 38), None, "dentro de um comentário");
+        assert_eq!(expression_at(line, 16), None);
+        assert_eq!(expression_at("", 0), None);
+    }
 }

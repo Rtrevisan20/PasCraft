@@ -5,13 +5,15 @@ use std::time::Duration;
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText, Ui};
 
+use super::pascraft_debug_view::PasCraftDebugView;
 use super::pascraft_designer_view::PasCraftDesignerView;
-use super::pascraft_editor_view::PasCraftEditorView;
+use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
 use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
 use super::pascraft_packages_view::PasCraftPackagesView;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
+use crate::controller::pascraft_debugger::Step;
 use crate::controller::pascraft_designer::{Action, HostStatus};
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use crate::model::pascraft_messages::Severity;
@@ -29,7 +31,13 @@ const FIND: KeyboardShortcut = key(Modifiers::COMMAND, Key::F);
 const CLOSE: KeyboardShortcut = key(Modifiers::COMMAND, Key::W);
 // Os mesmos atalhos do Lazarus
 const FIND_NEXT: KeyboardShortcut = key(Modifiers::NONE, Key::F3);
-const RUN: KeyboardShortcut = key(Modifiers::NONE, Key::F9);
+const DEBUG: KeyboardShortcut = key(Modifiers::NONE, Key::F9);
+const RUN: KeyboardShortcut = key(CTRL_SHIFT, Key::F9);
+const STEP_OVER: KeyboardShortcut = key(Modifiers::NONE, Key::F8);
+const STEP_INTO: KeyboardShortcut = key(Modifiers::NONE, Key::F7);
+const STEP_OUT: KeyboardShortcut = key(Modifiers::SHIFT, Key::F8);
+const RUN_TO_CURSOR: KeyboardShortcut = key(Modifiers::NONE, Key::F4);
+const BREAKPOINT: KeyboardShortcut = key(Modifiers::NONE, Key::F5);
 const COMPILE: KeyboardShortcut = key(Modifiers::COMMAND, Key::F9);
 const STOP: KeyboardShortcut = key(Modifiers::COMMAND, Key::F2);
 const TOGGLE_FORM: KeyboardShortcut = key(Modifiers::NONE, Key::F12);
@@ -44,6 +52,7 @@ pub struct PasCraftMainView {
     pub editor: PasCraftEditorView,
     designer: PasCraftDesignerView,
     inspector: PasCraftInspectorView,
+    debug: PasCraftDebugView,
     pub packages: PasCraftPackagesView,
     tool: Option<String>,
     palette_filter: String,
@@ -87,6 +96,7 @@ impl PasCraftMainView {
             editor: PasCraftEditorView::default(),
             designer: PasCraftDesignerView::default(),
             inspector: PasCraftInspectorView::default(),
+            debug: PasCraftDebugView::default(),
             packages: PasCraftPackagesView::default(),
             tool: None,
             palette_filter: String::new(),
@@ -164,11 +174,29 @@ impl PasCraftMainView {
             let busy = self.workspace.is_building();
             let running = self.workspace.is_running();
             let can_build = has_document && !busy && !running;
+            // O mais específico primeiro, como em Salvar
+            let run = can_build && pressed(ui, &RUN);
             if button(ui, Tool::Compile, "Compilar", can_build, &COMPILE) {
                 commands.push(Command::Compile);
             }
-            if button(ui, Tool::Run, "Executar", can_build, &RUN) {
+            let debugger = self.workspace.debugger.as_ref();
+            let can_debug = can_build || debugger.is_some_and(|d| d.is_paused());
+            let text = if debugger.is_some() { "Continuar" } else { "Depurar" };
+            if button(ui, Tool::Debug, text, can_debug, &DEBUG) {
+                commands.push(Command::Debug);
+            }
+            if button(ui, Tool::Run, "Executar", can_build, &RUN) || run {
                 commands.push(Command::Run);
+            }
+            for (shortcut, command) in [
+                (&STEP_OUT, Command::Step(Step::Out)),
+                (&STEP_OVER, Command::Step(Step::Over)),
+                (&STEP_INTO, Command::Step(Step::Into)),
+                (&RUN_TO_CURSOR, Command::RunToCursor),
+            ] {
+                if debugger.is_some() && pressed(ui, shortcut) {
+                    commands.push(command);
+                }
             }
             if button(ui, Tool::Stop, "Parar", busy || running, &STOP) {
                 commands.push(Command::Stop);
@@ -464,8 +492,16 @@ impl PasCraftMainView {
             self.welcome(ui, commands);
             return;
         };
-        let PasCraftWorkspace { documents, designer, completion, reveal_cursor, .. } =
-            &mut self.workspace;
+        let PasCraftWorkspace {
+            documents,
+            designer,
+            completion,
+            reveal_cursor,
+            breakpoints,
+            execution,
+            debugger,
+            ..
+        } = &mut self.workspace;
         let document = &mut documents[active];
         if document.show_form {
             let mut actions = Vec::new();
@@ -478,6 +514,7 @@ impl PasCraftMainView {
                 (COUNTERPART_DOWN, Command::Ask(Question::Counterpart)),
                 (DECLARATION, Command::Ask(Question::Declaration)),
                 (BACK, Command::Back),
+                (BREAKPOINT, Command::ToggleBreakpoint(None)),
             ] {
                 if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
                     commands.push(command);
@@ -485,8 +522,16 @@ impl PasCraftMainView {
             }
             let completion = completion.take().filter(|(id, _)| *id == document.id);
             let answer = completion.map(|(_, completion)| completion);
-            let question = self.editor.show(ui, document, answer, reveal_cursor);
-            commands.extend(question.map(Command::Ask));
+            let own = breakpoints.iter().filter(|b| b.file == document.path);
+            let marks = EditorMarks {
+                breakpoints: own.map(|b| (b.line - 1, b.valid)).collect(),
+                execution: execution.as_ref().filter(|e| e.0 == document.path).map(|e| e.1),
+                values: debugger.as_ref().filter(|d| d.is_paused()).map(|d| &d.values),
+            };
+            let requests = self.editor.show(ui, document, answer, reveal_cursor, &marks);
+            commands.extend(requests.question.map(Command::Ask));
+            commands.extend(requests.breakpoint.map(|l| Command::ToggleBreakpoint(Some(l))));
+            commands.extend(requests.evaluate.map(Command::Evaluate));
         }
     }
 
@@ -510,7 +555,7 @@ impl PasCraftMainView {
             );
             if ask(&question) {
                 // Compilar salva sem perguntar de novo, então grava antes
-                if matches!(retry, Command::Compile | Command::Run) {
+                if matches!(retry, Command::Compile | Command::Run | Command::Debug) {
                     self.workspace.run(Command::SaveAll { overwrite: true });
                 }
                 self.workspace.run(retry);
@@ -537,7 +582,15 @@ impl PasCraftMainView {
                 }
             });
         });
-        if form {
+        if std::mem::take(&mut self.workspace.wants_attention) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if let Some(debugger) = &self.workspace.debugger {
+            egui::Panel::right("debug").default_size(340.0).resizable(true).show(ui, |ui| {
+                let (watches, stop) = (&self.workspace.watches, self.workspace.stop_on_exceptions);
+                self.debug.show(ui, debugger, watches, stop, &mut commands);
+            });
+        } else if form {
             egui::Panel::right("inspector").default_size(300.0).resizable(true).show(ui, |ui| {
                 let mut actions = Vec::new();
                 self.inspector.show(ui, &self.workspace.designer, &mut actions);

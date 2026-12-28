@@ -83,7 +83,7 @@ impl Project {
             units: vec![main.to_owned()],
             executable: main.with_extension("exe"),
             unit_output: folder.join("lib").join("x86_64-win64"),
-            options: ["-MObjFPC", "-Scghi", "-O1", "-gw", "-gl"].map(str::to_owned).to_vec(),
+            options: ["-MObjFPC", "-Scghi", "-O1", "-gw3", "-gl"].map(str::to_owned).to_vec(),
             ..Default::default()
         }
     }
@@ -170,7 +170,7 @@ impl Project {
         }
         let debug = value(&["Linking", "Debugging", "GenerateDebugInfo"]);
         if !debug.is_some_and(|v| v.eq_ignore_ascii_case("false")) {
-            flags.extend(["-gw".into(), "-gl".into()]);
+            flags.extend(["-gw3".into(), "-gl".into()]);
         }
         if flag(&["CodeGeneration", "SmartLinkUnit"]) {
             flags.push("-CX".into());
@@ -414,7 +414,7 @@ mod tests {
         assert_eq!(p.unit_output, Path::new(r"C:\x\lib/x86_64-win64"));
         assert!(p.graphical && p.manifest);
         assert_eq!(p.packages, [("LCL".to_owned(), None)]);
-        assert_eq!(p.options, ["-MObjFPC", "-Scghi", "-O1", "-gw", "-gl"]);
+        assert_eq!(p.options, ["-MObjFPC", "-Scghi", "-O1", "-gw3", "-gl"]);
     }
 
     #[test]

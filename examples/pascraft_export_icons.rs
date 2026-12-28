@@ -109,6 +109,7 @@ fn main() {
         ("salvar-tudo", Tool::SaveAll),
         ("compilar", Tool::Compile),
         ("executar", Tool::Run),
+        ("depurar", Tool::Debug),
         ("parar", Tool::Stop),
         ("pacotes", Tool::Packages),
     ];

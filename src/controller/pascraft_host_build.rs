@@ -71,6 +71,33 @@ pub fn path_with(bin: &Path) -> Result<std::ffi::OsString, String> {
     std::env::join_paths(path).map_err(|e| e.to_string())
 }
 
+/// Compila com as opções comuns aos programas da IDE. `what`: o nome dele nas mensagens.
+pub fn run_fpc(
+    bin: &Path,
+    folder: &Path,
+    what: &str,
+    options: impl FnOnce(&mut Command),
+) -> Result<(), String> {
+    let mut command = Command::new(bin.join("fpc.exe"));
+    command
+        .current_dir(folder)
+        .env("PATH", path_with(bin)?)
+        .args(["-MObjFPC", "-Scghi", "-O1", "-Xs", "-FcUTF8", "-vew"]);
+    options(&mut command);
+    let output = command
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Não foi possível executar o FPC: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let errors: Vec<&str> =
+        text.lines().filter(|l| l.contains("Error:") || l.contains("Fatal:")).take(5).collect();
+    Err(format!("O FPC não compilou {what}:\n{}", errors.join("\n")))
+}
+
 /// Devolve o executável, compilando só quando algo mudou.
 pub fn build_host(lazarus: &Path, packages: &[PackageRef]) -> Result<PathBuf, String> {
     let bin = find_fpc(lazarus)?;
@@ -203,31 +230,20 @@ fn compile(
     let units = |path: PathBuf| format!("-Fu{}", path.display());
     let component = |name: &str| lazarus.join("components").join(name).join("lib").join(TARGET);
 
-    let output = Command::new(bin.join("fpc.exe"))
-        .current_dir(work)
-        .env("PATH", path_with(bin)?)
-        .args(["-MObjFPC", "-Scghi", "-O1", "-Xs", "-FcUTF8", "-vew", "-dLCL", "-dLCLwin32"])
-        // Sem isto o FPC gravaria as units compiladas ao lado do código dos pacotes
-        .args(["-FU.", "-FE."])
-        .args(&packages.options)
-        .arg(units(lcl.join("win32")))
-        .arg(units(lcl.to_path_buf()))
-        .arg(units(component("lazutils")))
-        .arg(units(component("freetype")))
-        .arg(units(lazarus.join("packager").join("units").join(TARGET)))
-        .args(packages.unit_paths.iter().cloned().map(units))
-        .args(packages.include_paths.iter().map(|p| format!("-Fi{}", p.display())))
-        .arg("PasCraftHost.lpr")
-        .stdin(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Não foi possível executar o FPC: {e}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let errors: Vec<&str> =
-        text.lines().filter(|l| l.contains("Error:") || l.contains("Fatal:")).take(5).collect();
-    let warnings = packages.warnings.join("\n");
-    Err(format!("{warnings}\nO FPC não compilou o designer:\n{}", errors.join("\n")))
+    run_fpc(bin, work, "o designer", |command| {
+        command
+            .args(["-dLCL", "-dLCLwin32"])
+            // Sem isto o FPC gravaria as units compiladas ao lado do código dos pacotes
+            .args(["-FU.", "-FE."])
+            .args(&packages.options)
+            .arg(units(lcl.join("win32")))
+            .arg(units(lcl.to_path_buf()))
+            .arg(units(component("lazutils")))
+            .arg(units(component("freetype")))
+            .arg(units(lazarus.join("packager").join("units").join(TARGET)))
+            .args(packages.unit_paths.iter().cloned().map(units))
+            .args(packages.include_paths.iter().map(|p| format!("-Fi{}", p.display())))
+            .arg("PasCraftHost.lpr");
+    })
+    .map_err(|error| format!("{}\n{error}", packages.warnings.join("\n")))
 }

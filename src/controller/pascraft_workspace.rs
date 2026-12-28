@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::pascraft_assistant::{Answer, PasCraftAssistant, Question, Request};
 use super::pascraft_build::{Build, BuildEvent, Program};
 use super::pascraft_check::{OpenFile, PasCraftCheck};
+use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
 use super::pascraft_host_build::lazarus_dir;
 use super::pascraft_package_manager::PasCraftPackageManager;
@@ -34,7 +35,20 @@ pub enum Command {
     SaveAll { overwrite: bool },
     Compile,
     Run,
+    /// Executa com o depurador ou, se o programa está parado, continua.
+    Debug,
     Stop,
+    Step(Step),
+    /// Continua até a linha do cursor.
+    RunToCursor,
+    /// Liga ou desliga na linha do arquivo atual, a partir de 0. None: a do cursor.
+    ToggleBreakpoint(Option<usize>),
+    SelectFrame(usize),
+    AddWatch(String),
+    RemoveWatch(usize),
+    /// Avalia o que está sob o mouse.
+    Evaluate(String),
+    StopOnExceptions(bool),
     ShowForm(bool),
     GoTo { file: PathBuf, line: usize, column: usize },
     /// Pergunta sobre o código no cursor.
@@ -54,6 +68,14 @@ pub enum Command {
 
 /// Pausa na digitação antes de verificar o código.
 const CHECK_DELAY: Duration = Duration::from_millis(700);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum AfterBuild {
+    #[default]
+    Nothing,
+    Run,
+    Debug,
+}
 
 /// Um plugin não pode encher o painel de mensagens sem fim.
 const MAX_PLUGIN_MESSAGES: usize = 5000;
@@ -94,13 +116,16 @@ impl Document {
     }
 
     /// Linhas criadas ou apagadas movem os erros de baixo, até a próxima verificação.
-    fn shift_problems(&mut self) {
+    fn shift_problems(&mut self, breakpoints: &mut [Breakpoint]) {
         let lines = self.buffer.lines().len();
         let added = lines as isize - self.problem_lines as isize;
         self.problem_lines = lines;
         let first = self.buffer.cursor().line + 1 - added.max(0).unsigned_abs().min(self.buffer.cursor().line);
         for problem in self.problems.iter_mut().filter(|p| p.line > first) {
             problem.line = problem.line.saturating_add_signed(added);
+        }
+        for point in breakpoints.iter_mut().filter(|b| b.line > first && b.file == self.path) {
+            point.line = point.line.saturating_add_signed(added).clamp(1, lines);
         }
     }
 }
@@ -133,7 +158,15 @@ pub struct PasCraftWorkspace {
     /// O cursor mudou por comando da IDE, e a tela precisa ir até ele.
     pub reveal_cursor: bool,
     build: Option<(Build, Instant)>,
-    run_after_build: bool,
+    after_build: AfterBuild,
+    pub debugger: Option<PasCraftDebugger>,
+    pub breakpoints: Vec<Breakpoint>,
+    pub watches: Vec<String>,
+    pub stop_on_exceptions: bool,
+    /// Onde o programa está parado: o arquivo e a linha, a partir de 0.
+    pub execution: Option<(PathBuf, usize)>,
+    /// O programa parou, e a janela precisa vir para a frente.
+    pub wants_attention: bool,
     building: Option<Project>,
     program: Option<Program>,
     /// Comandos que esperam o designer terminar.
@@ -181,7 +214,13 @@ impl PasCraftWorkspace {
             conflict: None,
             reveal_cursor: false,
             build: None,
-            run_after_build: false,
+            after_build: AfterBuild::Nothing,
+            debugger: None,
+            breakpoints: Vec::new(),
+            watches: Vec::new(),
+            stop_on_exceptions: true,
+            execution: None,
+            wants_attention: false,
             building: None,
             program: None,
             queue: VecDeque::new(),
@@ -207,7 +246,7 @@ impl PasCraftWorkspace {
     }
 
     pub fn is_running(&self) -> bool {
-        self.program.is_some()
+        self.program.is_some() || self.debugger.is_some()
     }
 
     /// Ainda há algo que esta estrutura espera para terminar.
@@ -226,7 +265,10 @@ impl PasCraftWorkspace {
     }
 
     pub fn run(&mut self, command: Command) {
-        self.status.clear();
+        // Passar o mouse sobre o código não pode apagar um aviso
+        if !matches!(command, Command::Evaluate(_)) {
+            self.status.clear();
+        }
         // Salvar no meio de uma mudança do designer perderia essa mudança
         let needs_form = matches!(
             command,
@@ -234,6 +276,7 @@ impl PasCraftWorkspace {
                 | Command::SaveAll { .. }
                 | Command::Compile
                 | Command::Run
+                | Command::Debug
                 | Command::Close(_)
                 | Command::UninstallPackage(_)
         );
@@ -266,9 +309,54 @@ impl PasCraftWorkspace {
                 let all = 0..self.documents.len();
                 self.save(all, overwrite, Command::SaveAll { overwrite: true });
             }
-            Command::Compile => self.compile(false),
-            Command::Run => self.compile(true),
+            Command::Compile => self.compile(AfterBuild::Nothing),
+            Command::Run => self.compile(AfterBuild::Run),
+            Command::Debug => match &self.debugger {
+                Some(_) => self.step(Step::Continue),
+                None => self.compile(AfterBuild::Debug),
+            },
+            Command::Step(step) => self.step(step),
+            Command::RunToCursor => {
+                let place = self.document().map(|d| (d.path.clone(), d.buffer.cursor().line + 1));
+                if let (Some(debugger), Some((file, line))) = (&mut self.debugger, place) {
+                    debugger.run_to(&file, line);
+                    self.execution = None;
+                }
+            }
+            Command::ToggleBreakpoint(line) => self.toggle_breakpoint(line),
+            Command::SelectFrame(index) => {
+                if let Some(debugger) = &mut self.debugger {
+                    debugger.select_frame(index);
+                }
+                self.show_frame();
+            }
+            Command::AddWatch(text) => {
+                if !self.watches.contains(&text) {
+                    self.watches.push(text);
+                }
+                self.evaluate_watches();
+            }
+            Command::RemoveWatch(index) => {
+                if index < self.watches.len() {
+                    self.watches.remove(index);
+                }
+            }
+            Command::Evaluate(text) => {
+                if let Some(debugger) = &mut self.debugger {
+                    debugger.evaluate(&text);
+                }
+            }
+            Command::StopOnExceptions(on) => {
+                self.stop_on_exceptions = on;
+                if let Some(debugger) = &self.debugger {
+                    debugger.set_exceptions(on);
+                }
+            }
             Command::Stop => {
+                if self.debugger.take().is_some() {
+                    self.execution = None;
+                    self.status = "Programa encerrado.".into();
+                }
                 if let Some(mut program) = self.program.take() {
                     program.stop();
                     self.status = "Programa encerrado.".into();
@@ -320,6 +408,120 @@ impl PasCraftWorkspace {
             }
             Command::PluginMenu { plugin, id } => self.plugin_menu(plugin, &id),
             Command::Design(action) => self.designer.run(action),
+        }
+    }
+
+    // ---- depuração ----
+
+    fn step(&mut self, step: Step) {
+        if let Some(debugger) = &mut self.debugger {
+            debugger.step(step);
+            if step != Step::Pause {
+                self.execution = None;
+            }
+        }
+    }
+
+    fn toggle_breakpoint(&mut self, line: Option<usize>) {
+        let Some(document) = self.document().filter(|d| d.language == Language::Pascal) else {
+            return;
+        };
+        let line = line.unwrap_or(document.buffer.cursor().line) + 1;
+        let file = document.path.clone();
+        match self.breakpoints.iter().position(|b| b.file == file && b.line == line) {
+            Some(index) => {
+                self.breakpoints.remove(index);
+            }
+            None => self.breakpoints.push(Breakpoint { file, line, valid: true }),
+        }
+        if let Some(debugger) = &self.debugger {
+            debugger.set_breaks(&self.breakpoints);
+        }
+    }
+
+    fn evaluate_watches(&mut self) {
+        if let Some(debugger) = &mut self.debugger {
+            for watch in &self.watches {
+                debugger.evaluate(watch);
+            }
+        }
+    }
+
+    /// O arquivo de uma rotina. O FPC às vezes grava só o nome dele.
+    fn find_source(&self, file: &str) -> Option<PathBuf> {
+        let path = PathBuf::from(file.replace('/', "\\"));
+        if path.is_absolute() {
+            return path.is_file().then_some(path);
+        }
+        let name = path.file_name()?;
+        let open = self.documents.iter().map(|d| &d.path);
+        let units = self.project.iter().flat_map(|p| &p.units);
+        if let Some(path) = open.chain(units).find(|p| {
+            p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name))
+        }) {
+            return Some(path.clone());
+        }
+        let project = self.project.as_ref()?;
+        let folders = std::iter::once(project.folder())
+            .chain(project.unit_paths.iter().map(PathBuf::as_path))
+            .chain(project.include_paths.iter().map(PathBuf::as_path));
+        folders.map(|f| f.join(&path)).find(|p| p.is_file())
+    }
+
+    /// Mostra a linha da rotina selecionada e avalia as expressões nela.
+    fn show_frame(&mut self) {
+        self.execution = None;
+        let Some(debugger) = &self.debugger else { return };
+        let place = debugger.stack.get(debugger.frame).filter(|f| f.line > 0).cloned();
+        self.evaluate_watches();
+        let Some(place) = place else { return };
+        let Some(file) = self.find_source(&place.file) else { return };
+        let line = place.line - 1;
+        self.go_to(&file, Pos::new(line, 0));
+        if let Some(document) = self.document().filter(|d| same_file(&d.path, &file)) {
+            self.execution = Some((document.path.clone(), line));
+        }
+    }
+
+    fn poll_debugger(&mut self) {
+        let Some(debugger) = &mut self.debugger else { return };
+        for event in debugger.poll() {
+            match event {
+                DebugEvent::Paused => {
+                    self.show_frame();
+                    self.wants_attention = true;
+                    let text = self.debugger.as_ref().map(|d| d.text.clone()).unwrap_or_default();
+                    self.status = text;
+                }
+                DebugEvent::Placed(list) => {
+                    for (file, line, valid) in list {
+                        let mut points = self.breakpoints.iter_mut();
+                        if let Some(point) = points.find(|b| b.file == file && b.line == line) {
+                            point.valid = valid;
+                        }
+                    }
+                }
+                DebugEvent::NoDebugInfo => {
+                    let text = "O programa foi compilado sem informação de depuração: os pontos de \
+                                parada não funcionam. Ligue-a nas opções do projeto, no Lazarus.";
+                    self.messages.push(Message::new(Severity::Warning, text));
+                }
+                DebugEvent::Exited(code) => {
+                    self.execution = None;
+                    let text = format!("O programa terminou com o código {code}.");
+                    self.messages.push(Message::new(Severity::Info, text));
+                }
+                DebugEvent::Failed(error) => {
+                    self.messages.push(Message::new(Severity::Error, error));
+                }
+                DebugEvent::Closed => {
+                    self.debugger = None;
+                    self.execution = None;
+                    for point in &mut self.breakpoints {
+                        point.valid = true;
+                    }
+                }
+            }
         }
     }
 
@@ -482,7 +684,7 @@ impl PasCraftWorkspace {
         let revision = document.buffer.revision;
         if document.seen.0 != revision {
             document.seen = (revision, Instant::now());
-            document.shift_problems();
+            document.shift_problems(&mut self.breakpoints);
         }
         let pascal = document.language == Language::Pascal
             && !has_extension(&document.path, &["inc"])
@@ -538,6 +740,7 @@ impl PasCraftWorkspace {
         }
         self.active = None;
         self.history.clear();
+        self.breakpoints.clear();
         self.new_packages.clear();
         self.check.cancel();
         self.messages.clear();
@@ -779,7 +982,7 @@ impl PasCraftWorkspace {
 
     // ---- compilar e executar ----
 
-    fn compile(&mut self, run: bool) {
+    fn compile(&mut self, after: AfterBuild) {
         if self.is_building() {
             return;
         }
@@ -787,7 +990,11 @@ impl PasCraftWorkspace {
             self.status = "O programa ainda está aberto. Pare-o antes de compilar.".into();
             return;
         }
-        let retry = if run { Command::Run } else { Command::Compile };
+        let retry = match after {
+            AfterBuild::Nothing => Command::Compile,
+            AfterBuild::Run => Command::Run,
+            AfterBuild::Debug => Command::Debug,
+        };
         if !self.save(0..self.documents.len(), false, retry) {
             return;
         }
@@ -813,7 +1020,7 @@ impl PasCraftWorkspace {
             format!("Compilando {}...", project.name()),
         )];
         self.status.clear();
-        self.run_after_build = run;
+        self.after_build = after;
         self.building = Some(project.clone());
         let wake = self.wake.clone();
         let build = Build::start(project, lazarus_dir(), move || wake());
@@ -839,8 +1046,8 @@ impl PasCraftWorkspace {
             let removed = self.remove_broken_links(project);
             if !removed.is_empty() {
                 // O formulário vai dentro do executável: compila outra vez
-                let run = std::mem::take(&mut self.run_after_build);
-                self.compile(run);
+                let after = std::mem::take(&mut self.after_build);
+                self.compile(after);
                 for name in removed {
                     let text = format!(
                         "O método {name} não existe mais no código. O evento que o chamava foi desligado."
@@ -858,7 +1065,14 @@ impl PasCraftWorkspace {
         };
         let severity = if success { Severity::Info } else { Severity::Error };
         self.messages.push(Message::new(severity, text));
-        if success && self.run_after_build {
+        if success && self.after_build == AfterBuild::Debug {
+            if let Some(project) = &project {
+                let (breaks, wake) = (&self.breakpoints, self.wake.clone());
+                let debugger =
+                    PasCraftDebugger::start(project, breaks, self.stop_on_exceptions, wake);
+                self.debugger = Some(debugger);
+            }
+        } else if success && self.after_build == AfterBuild::Run {
             match project.as_ref().map(Program::start) {
                 Some(Ok(program)) => self.program = Some(program),
                 Some(Err(error)) => self.messages.push(Message::new(Severity::Error, error)),
@@ -922,6 +1136,7 @@ impl PasCraftWorkspace {
             }
         }
 
+        self.poll_debugger();
         self.poll_plugins();
         self.poll_assistant();
         self.poll_check();

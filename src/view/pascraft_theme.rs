@@ -22,6 +22,8 @@ pub const ERROR: Color32 = Color32::from_rgb(0xF4, 0x70, 0x67);
 pub const LINE_NUMBER: Color32 = Color32::from_rgb(0x85, 0x85, 0x85);
 pub const CURRENT_LINE_NUMBER: Color32 = Color32::from_rgb(0x66, 0xCD, 0xFF);
 pub const CURRENT_LINE: Color32 = Color32::from_rgb(0x35, 0x38, 0x3C);
+/// A linha em que o programa está parado.
+pub const EXECUTION: Color32 = Color32::from_rgb(0x5A, 0x4E, 0x22);
 pub const SELECTION: Color32 = Color32::from_rgb(0x26, 0x4F, 0x78);
 pub const CARET: Color32 = Color32::from_rgb(0xFA, 0xFE, 0xFF);
 
