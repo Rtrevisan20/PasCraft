@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="5">
+    <Name Value="PasCraftUI"/>
+    <Type Value="RunAndDesignTime"/>
+    <Author Value="PasCraft"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <SearchPaths>
+        <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
+      </SearchPaths>
+    </CompilerOptions>
+    <Description Value="Componentes visuais personalizáveis: cantos, degradê, borda, sombra e estados com animação"/>
+    <License Value="MIT"/>
+    <Version Minor="1"/>
+    <Files>
+      <Item>
+        <Filename Value="PasCraftUIStyle.pas"/>
+        <UnitName Value="PasCraftUIStyle"/>
+      </Item>
+      <Item>
+        <Filename Value="PasCraftUIPaint.pas"/>
+        <UnitName Value="PasCraftUIPaint"/>
+      </Item>
+      <Item>
+        <Filename Value="PasCraftUIControls.pas"/>
+        <UnitName Value="PasCraftUIControls"/>
+      </Item>
+      <Item>
+        <Filename Value="PasCraftUIReg.pas"/>
+        <HasRegisterProc Value="True"/>
+        <UnitName Value="PasCraftUIReg"/>
+      </Item>
+    </Files>
+    <RequiredPkgs>
+      <Item>
+        <PackageName Value="LCL"/>
+      </Item>
+    </RequiredPkgs>
+  </Package>
+</CONFIG>

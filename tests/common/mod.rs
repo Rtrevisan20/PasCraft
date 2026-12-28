@@ -14,7 +14,7 @@ use pascraft::view::pascraft_main_view::PasCraftMainView;
 pub struct Window {
     pub ctx: egui::Context,
     pub view: PasCraftMainView,
-    time: f64,
+    pub time: f64,
 }
 
 impl Window {
@@ -63,7 +63,11 @@ impl Window {
         self.designer().form(self.document().id).unwrap().lfm.clone()
     }
 
-    pub fn frame(&mut self, mut events: Vec<Event>) {
+    pub fn frame(&mut self, events: Vec<Event>) {
+        self.frame_output(events);
+    }
+
+    pub fn frame_output(&mut self, mut events: Vec<Event>) -> egui::FullOutput {
         self.time += 0.05;
         let modifiers = events.iter().rev().find_map(|e| match e {
             Event::Key { modifiers, .. } => Some(*modifiers),
@@ -78,6 +82,7 @@ impl Window {
         };
         let mut output = self.ctx.run_ui(input, |ui| self.view.show(ui));
         output.textures_delta.clear();
+        output
     }
 
     /// Gira a roda do mouse. O egui suaviza o giro em vários quadros.

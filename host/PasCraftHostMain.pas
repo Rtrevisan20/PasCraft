@@ -31,6 +31,8 @@ type
     FOutput: THandleStream;
     FLastError: String;
     FPaletteSent: Boolean;
+    procedure Place(AItems: TJSONArray);
+    function Existing(const ANames: String): String;
     function Execute(ACommand: TJSONObject; AReply: TJSONObject): Boolean;
     procedure Send(AReply: TJSONObject; const AImage: TBytes);
     procedure AppException(Sender: TObject; E: Exception);
@@ -82,6 +84,35 @@ begin
   FLastError := E.Message;
 end;
 
+{ Vários componentes de uma vez: um passo só de desfazer }
+procedure TPasCraftHost.Place(AItems: TJSONArray);
+var
+  I: Integer;
+  Item: TJSONObject;
+begin
+  for I := 0 to AItems.Count - 1 do
+  begin
+    Item := AItems.Objects[I];
+    FModel.Move(Item.Get('name', ''), Item.Get('left', 0), Item.Get('top', 0),
+      Item.Get('width', -1), Item.Get('height', -1));
+  end;
+end;
+
+{ De uma lista separada por vírgulas, os componentes que ainda existem }
+function TPasCraftHost.Existing(const ANames: String): String;
+var
+  Name: String;
+begin
+  Result := '';
+  for Name in ANames.Split([',']) do
+    if (Name <> '') and (FModel.Form.FindComponent(Name) <> nil) then
+    begin
+      if Result <> '' then
+        Result := Result + ',';
+      Result := Result + Name;
+    end;
+end;
+
 { Devolve True se o formulário deve ser enviado na resposta }
 function TPasCraftHost.Execute(ACommand: TJSONObject; AReply: TJSONObject): Boolean;
 var
@@ -97,6 +128,10 @@ begin
     'delete': FModel.Delete(Name);
     'move': FModel.Move(Name, ACommand.Get('left', 0), ACommand.Get('top', 0),
               ACommand.Get('width', -1), ACommand.Get('height', -1));
+    'place': Place(ACommand.Arrays['items']);
+    'order': FModel.Reorder(Name, ACommand.Get('step', ''));
+    'item': FModel.EditItem(Name, ACommand.Get('prop', ''), ACommand.Get('step', ''),
+              ACommand.Get('index', 0));
     'page': FModel.ShowPage(Name, ACommand.Get('x', 0), ACommand.Get('y', 0));
     'event': AReply.Add('method', FModel.LinkEvent(Name, ACommand.Get('prop', ''),
                ACommand.Get('value', '')));
@@ -106,7 +141,7 @@ begin
         if SameText(ACommand.Get('prop', ''), 'Name') then
           AReply.Add('added', ACommand.Get('value', '')); // continua selecionado
       end;
-    'select': FModel.Find(Name);
+    'select': ;
     'save': Result := False;
   else
     raise EPasCraftHost.CreateFmt('Comando desconhecido: %s', [ACommand.Get('cmd', '')]);
@@ -152,18 +187,21 @@ begin
       begin
         Application.ProcessMessages; // termina de posicionar e desenhar
         Selected := Reply.Get('added', TJSONObject(Data).Get('selected', ''));
-        if (Selected <> '') and (FModel.Form.FindComponent(Selected) = nil) then
-          Selected := '';
+        Selected := Existing(Selected);
         Image := CaptureClient(FModel.Form.Handle, W, H);
         Reply.Add('form', FModel.Form.Name);
         Reply.Add('formClass', FModel.FormClass);
         Reply.Add('caption', FModel.Form.Caption);
+        if FModel.Form.Menu <> nil then
+          Reply.Add('menu', FModel.Form.Menu.Name);
         Reply.Add('width', W);
         Reply.Add('height', H);
         Reply.Add('components', FModel.ComponentsToJSON);
         Reply.Add('selected', Selected);
         Reply.Add('props', FModel.PropsToJSON(Selected));
       end;
+      if FLastError = '' then
+        FLastError := FModel.TakeWarning;
       if FLastError <> '' then
         Reply.Add('warning', FLastError);
     except

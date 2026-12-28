@@ -206,3 +206,18 @@ fn changes_the_shortcuts() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Um símbolo que a fonte não tem aparece como um quadrado.
+#[test]
+fn fonts_have_every_symbol() {
+    let dir = temp_dir("símbolos");
+    let window = open(&dir);
+    let sizes = [eframe::egui::FontId::proportional(13.0), eframe::egui::FontId::monospace(13.0)];
+    for font in sizes {
+        for symbol in "▼×↑↓←→ção".chars() {
+            assert!(window.ctx.fonts_mut(|f| f.has_glyph(&font, symbol)), "{symbol} {font:?}");
+        }
+    }
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

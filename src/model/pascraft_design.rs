@@ -33,6 +33,11 @@ pub struct Component {
     pub client_y: i32,
     /// Não aparece no programa: no designer é um ícone.
     pub icon: bool,
+    /// A ordem entre os irmãos. Entre controles, o último fica na frente.
+    pub index: i32,
+    /// Só em itens de menu.
+    pub caption: String,
+    pub shortcut: String,
     /// Falso se está em uma aba fechada ou não tem lugar no formulário.
     pub shown: bool,
 }
@@ -63,12 +68,177 @@ pub struct Design {
     pub width: usize,
     pub height: usize,
     pub components: Vec<Component>,
-    /// Vazio quando a seleção é o próprio formulário.
+    /// O TMainMenu do formulário, ou vazio.
+    pub menu: String,
+    /// O primeiro selecionado. Vazio quando a seleção é o próprio formulário.
     pub selected: String,
+    /// Todos os selecionados, na ordem em que foram escolhidos.
+    pub selection: Vec<String>,
     pub props: Vec<Property>,
 }
 
+/// Como arrumar vários componentes. O primeiro selecionado é a referência.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Arrange {
+    Left,
+    Center,
+    Right,
+    Top,
+    Middle,
+    Bottom,
+    SameWidth,
+    SameHeight,
+    SpaceAcross,
+    SpaceDown,
+}
+
+/// Um componente e o lugar para onde ele vai: left, top, width e height.
+pub type Placement = (String, [i32; 4]);
+
 impl Design {
+    /// Os selecionados, como o processo de design os recebe.
+    pub fn selected_names(&self) -> String {
+        self.selection.join(",")
+    }
+
+    pub fn is_selected(&self, name: &str) -> bool {
+        self.selection.iter().any(|n| n == name)
+    }
+
+    /// A seleção com este componente a mais, ou a menos.
+    pub fn toggled(&self, name: &str) -> String {
+        let mut names = self.selection.clone();
+        match names.iter().position(|n| n == name) {
+            Some(index) => drop(names.remove(index)),
+            None => names.push(name.to_owned()),
+        }
+        names.join(",")
+    }
+
+    fn has_selected_parent(&self, component: &Component) -> bool {
+        let mut parent = self.find(&component.parent);
+        for _ in 0..self.components.len() {
+            let Some(p) = parent else { return false };
+            if self.is_selected(&p.name) {
+                return true;
+            }
+            parent = self.find(&p.parent);
+        }
+        false
+    }
+
+    /// Os selecionados que se movem. O que está dentro de outro selecionado vai com ele.
+    pub fn movable(&self) -> Vec<&Component> {
+        let selected = self.selection.iter().filter_map(|name| self.find(name));
+        selected.filter(|c| c.shown && !self.has_selected_parent(c)).collect()
+    }
+
+    /// Os componentes direto no formulário que este retângulo da imagem toca.
+    pub fn inside(&self, left: i32, top: i32, right: i32, bottom: i32) -> Vec<String> {
+        let hit = |c: &&Component| {
+            c.shown
+                && self.find(&c.parent).is_none()
+                && c.x < right
+                && c.x + c.width > left
+                && c.y < bottom
+                && c.y + c.height > top
+        };
+        self.components.iter().filter(hit).map(|c| c.name.clone()).collect()
+    }
+
+    /// Os itens de um menu, na ordem em que aparecem.
+    pub fn menu_items(&self, parent: &str) -> Vec<&Component> {
+        let own = |c: &&Component| c.parent == parent && c.class == "TMenuItem";
+        let mut items: Vec<_> = self.components.iter().filter(own).collect();
+        items.sort_by_key(|c| c.index);
+        items
+    }
+
+    /// Do menu até o item selecionado. Vazio se a seleção não é de um menu.
+    pub fn menu_path(&self) -> Vec<&Component> {
+        let mut path = Vec::new();
+        let mut next = self.find(&self.selected);
+        while let Some(component) = next.filter(|_| path.len() < self.components.len()) {
+            path.insert(0, component);
+            if matches!(component.class.as_str(), "TMainMenu" | "TPopupMenu") {
+                return path;
+            }
+            if component.class != "TMenuItem" {
+                break;
+            }
+            next = self.find(&component.parent);
+        }
+        Vec::new()
+    }
+
+    /// Quem recebe componentes colados: o selecionado ou o pai dele. None: a classe só entra
+    /// em outro lugar, como um item fora de um menu.
+    pub fn paste_parent(&self, class: &str, names: &[&str]) -> Option<String> {
+        let accepts = |c: &Component| match class {
+            "TMenuItem" => matches!(c.class.as_str(), "TMainMenu" | "TPopupMenu" | "TMenuItem"),
+            "TTabSheet" => c.class == "TPageControl",
+            "TToolButton" => c.class == "TToolBar",
+            "TAction" => c.class == "TActionList",
+            _ => c.container,
+        };
+        let mut next = self.find(&self.selected);
+        // Colar logo depois de copiar cria um irmão, e não um filho
+        if let Some(selected) = next.filter(|c| names.contains(&c.name.as_str())) {
+            next = self.find(&selected.parent);
+        }
+        for _ in 0..=self.components.len() {
+            match next {
+                Some(c) if accepts(c) => return Some(c.name.clone()),
+                Some(c) => next = self.find(&c.parent),
+                None => break,
+            }
+        }
+        let loose = !matches!(class, "TMenuItem" | "TTabSheet" | "TToolButton" | "TAction");
+        loose.then(String::new)
+    }
+
+    pub fn arrange(&self, how: Arrange) -> Vec<Placement> {
+        let mut items: Vec<&Component> =
+            self.movable().into_iter().filter(|c| !c.icon).collect();
+        let Some(first) = items.first().copied() else { return Vec::new() };
+        let place = |c: &Component, x: i32, y: i32, width: i32, height: i32| {
+            (c.name.clone(), [c.left + x - c.x, c.top + y - c.y, width, height])
+        };
+        if matches!(how, Arrange::SpaceAcross | Arrange::SpaceDown) {
+            let across = how == Arrange::SpaceAcross;
+            let at = |c: &Component| if across { (c.x, c.width) } else { (c.y, c.height) };
+            items.sort_by_key(|c| at(c).0);
+            let last = at(items[items.len() - 1]);
+            let start = at(items[0]).0;
+            let free = last.0 + last.1 - start - items.iter().map(|c| at(c).1).sum::<i32>();
+            let gaps = (items.len() as i32 - 1).max(1);
+            let mut used = 0;
+            let spaced = items.iter().enumerate().map(|(n, c)| {
+                let position = start + used + free * n as i32 / gaps;
+                used += at(c).1;
+                let (x, y) = if across { (position, c.y) } else { (c.x, position) };
+                place(c, x, y, c.width, c.height)
+            });
+            return spaced.collect();
+        }
+        let arranged = items.iter().map(|c| {
+            let (mut x, mut y, mut width, mut height) = (c.x, c.y, c.width, c.height);
+            match how {
+                Arrange::Left => x = first.x,
+                Arrange::Center => x = first.x + (first.width - c.width) / 2,
+                Arrange::Right => x = first.x + first.width - c.width,
+                Arrange::Top => y = first.y,
+                Arrange::Middle => y = first.y + (first.height - c.height) / 2,
+                Arrange::Bottom => y = first.y + first.height - c.height,
+                Arrange::SameWidth => width = first.width,
+                Arrange::SameHeight => height = first.height,
+                Arrange::SpaceAcross | Arrange::SpaceDown => {}
+            }
+            place(c, x, y, width, height)
+        });
+        arranged.collect()
+    }
+
     pub fn find(&self, name: &str) -> Option<&Component> {
         self.components.iter().find(|c| c.name == name)
     }
@@ -84,12 +254,12 @@ impl Design {
         depth
     }
 
-    /// O componente mais interno neste ponto da imagem. Entre irmãos, vale o último criado.
+    /// O componente mais interno neste ponto da imagem. Entre irmãos, vale o da frente.
     pub fn component_at(&self, x: i32, y: i32) -> Option<&Component> {
         self.components
             .iter()
             .filter(|c| c.contains(x, y))
-            .max_by_key(|c| (c.icon, self.depth(c)))
+            .max_by_key(|c| (c.icon, self.depth(c), c.index))
     }
 
     /// Todos os componentes, cada um depois do pai, com a profundidade.
@@ -111,7 +281,7 @@ impl Design {
         self.components
             .iter()
             .filter(|c| c.container && c.contains(x, y))
-            .max_by_key(|c| self.depth(c))
+            .max_by_key(|c| (self.depth(c), c.index))
             .map_or((String::new(), x, y), |c| {
                 (c.name.clone(), (x - c.client_x).max(0), (y - c.client_y).max(0))
             })
@@ -172,6 +342,51 @@ mod tests {
         let design = design();
         assert_eq!(design.drop_target(115, 115), ("Panel1".into(), 13, 13));
         assert_eq!(design.drop_target(5, 6), (String::new(), 5, 6));
+    }
+
+    #[test]
+    fn arranges_by_the_first_selected() {
+        let mut design = Design {
+            components: vec![
+                component("A", "Form1", 10, 10, 20),
+                component("B", "Form1", 50, 90, 40),
+                component("C", "Form1", 170, 30, 10),
+                component("D", "B", 55, 95, 5),
+            ],
+            selection: ["A", "B", "C", "D"].map(String::from).to_vec(),
+            ..Default::default()
+        };
+        for (c, left) in design.components.iter_mut().zip([10, 50, 170, 5]) {
+            c.left = left;
+            c.top = c.y;
+        }
+        let across = |d: &Design, how| d.arrange(how).iter().map(|p| p.1[0]).collect::<Vec<_>>();
+        assert_eq!(across(&design, Arrange::Left), [10, 10, 10], "o filho vai com o pai");
+        assert_eq!(across(&design, Arrange::Right), [10, -10, 20]);
+        assert_eq!(across(&design, Arrange::SpaceAcross), [10, 80, 170]);
+        assert_eq!(design.arrange(Arrange::SameHeight)[1].1, [50, 90, 40, 20]);
+        assert_eq!(design.toggled("B"), "A,C,D");
+        assert_eq!(design.toggled("X"), "A,B,C,D,X");
+        assert_eq!(design.inside(0, 0, 60, 60), ["A"]);
+        design.selection.clear();
+        assert!(design.arrange(Arrange::Left).is_empty());
+    }
+
+    #[test]
+    fn finds_where_to_paste() {
+        let mut design = design();
+        design.components.push(Component { class: "TPopupMenu".into(), ..component("P", "", 0, 0, 9) });
+        design.components.push(Component { class: "TMenuItem".into(), ..component("I", "P", 0, 0, 9) });
+        let mut parent = |selected: &str, class: &str, names: &[&str]| {
+            design.selected = selected.into();
+            design.paste_parent(class, names)
+        };
+        assert_eq!(parent("Panel1", "TButton", &["Button1"]).unwrap(), "Panel1");
+        assert_eq!(parent("Panel1", "TPanel", &["Panel1"]).unwrap(), "", "ao lado do original");
+        assert_eq!(parent("Button1", "TButton", &["Button1"]).unwrap(), "Panel1");
+        assert_eq!(parent("I", "TMenuItem", &["I"]).unwrap(), "P");
+        assert_eq!(parent("I", "TMenuItem", &["X"]).unwrap(), "I");
+        assert_eq!(parent("Button1", "TMenuItem", &["I"]), None);
     }
 
     #[test]

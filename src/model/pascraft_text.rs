@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use super::pascraft_search::Query;
+
 /// Posição no texto. `byte` sempre cai no começo de um caractere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Pos {
@@ -369,42 +371,77 @@ impl TextBuffer {
         self.undo.push(edit);
     }
 
-    /// Seleciona a próxima ocorrência, sem diferenciar maiúsculas, e volta ao começo no fim.
-    pub fn find_next(&mut self, needle: &str) -> bool {
-        let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
-        if needle.is_empty() {
-            return false;
-        }
-        let from = self.selection().map_or(self.cursor, |(_, end)| end);
+    /// Seleciona a ocorrência seguinte ou a anterior, e dá a volta no fim.
+    pub fn find(&mut self, query: &Query, back: bool) -> bool {
+        let matcher = query.matcher();
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
         let count = self.lines.len();
         for step in 0..=count {
-            let line = (from.line + step) % count;
-            let start = if step == 0 { from.byte } else { 0 };
-            if let Some(range) = find_in_line(&self.lines[line], start, &needle) {
+            let from = if back { start } else { end };
+            let line = if back { from.line + count * 2 - step } else { from.line + step } % count;
+            let found = matcher.matches(&self.lines[line]);
+            // Na primeira linha, só o que vem depois (ou antes) de onde está
+            let range = match (back, step == 0) {
+                (false, true) => found.into_iter().find(|r| r.start >= from.byte),
+                (false, false) => found.into_iter().next(),
+                (true, true) => found.into_iter().rfind(|r| r.end <= from.byte),
+                (true, false) => found.into_iter().next_back(),
+            };
+            if let Some(range) = range {
                 self.select(Pos::new(line, range.start), Pos::new(line, range.end));
                 return true;
             }
         }
         false
     }
-}
 
-fn find_in_line(line: &str, start: usize, needle: &[char]) -> Option<Range<usize>> {
-    line[start..].char_indices().find_map(|(offset, _)| {
-        let begin = start + offset;
-        let mut wanted = needle.iter();
-        for (at, c) in line[begin..].char_indices() {
-            for lower in c.to_lowercase() {
-                if wanted.next() != Some(&lower) {
-                    return None;
-                }
-            }
-            if wanted.len() == 0 {
-                return Some(begin..begin + at + c.len_utf8());
-            }
+    /// Troca a ocorrência selecionada. Falso se a seleção não é uma.
+    pub fn replace_found(&mut self, query: &Query, with: &str) -> bool {
+        let Some((start, end)) = self.selection().filter(|(a, b)| a.line == b.line) else {
+            return false;
+        };
+        let found = query.matches(&self.lines[start.line]).contains(&(start.byte..end.byte));
+        if found && !self.read_only {
+            self.insert(with);
         }
-        None
-    })
+        found
+    }
+
+    /// Troca tudo, em um passo só de desfazer. Devolve quantas trocou.
+    pub fn replace_all(&mut self, query: &Query, with: &str) -> usize {
+        if self.read_only {
+            return 0;
+        }
+        let matcher = query.matcher();
+        let mut count = 0;
+        let mut changed: Vec<(usize, String)> = Vec::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            let found = matcher.matches(line);
+            if found.is_empty() {
+                continue;
+            }
+            count += found.len();
+            let (mut text, mut at) = (String::new(), 0);
+            for range in found {
+                text.push_str(&line[at..range.start]);
+                text.push_str(with);
+                at = range.end;
+            }
+            text.push_str(&line[at..]);
+            changed.push((index, text));
+        }
+        let (Some(first), Some(last)) = (changed.first(), changed.last()) else { return 0 };
+        let (first, last) = (first.0, last.0);
+        let mut lines = self.lines[first..=last].to_vec();
+        for (index, text) in changed {
+            lines[index - first] = text;
+        }
+        let cursor = self.cursor;
+        let end = Pos::new(last, self.lines[last].len());
+        self.replace(Pos::new(first, 0), end, &lines.join("\n"));
+        self.move_to(self.clamp(cursor), false);
+        count
+    }
 }
 
 #[cfg(test)]
@@ -466,11 +503,41 @@ mod tests {
         assert_eq!(b.text(), "  a\n  AÇÃO b\n");
         b.indent(true, 2);
         assert_eq!(b.text(), "a\nAÇÃO b\n");
-        assert!(b.find_next("ação"));
+        assert!(b.find(&any("ação"), false));
         assert_eq!(b.selected_text(), "AÇÃO");
-        assert!(b.find_next("A"), "dá a volta");
+        assert!(b.find(&any("A"), false), "dá a volta");
         assert_eq!(b.cursor().line, 0);
-        assert!(!b.find_next("zz"));
+        assert!(!b.find(&any("zz"), false));
+    }
+
+    fn any(text: &str) -> Query {
+        Query { text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn finds_backwards_and_replaces() {
+        let mut b = TextBuffer::new("x = X;\ny\n  x;");
+        let at = |b: &mut TextBuffer, back| {
+            assert!(b.find(&any("x"), back));
+            let start = b.selection().unwrap().0;
+            (start.line, start.byte)
+        };
+        let forward: Vec<_> = (0..4).map(|_| at(&mut b, false)).collect();
+        assert_eq!(forward, [(0, 0), (0, 4), (2, 2), (0, 0)]);
+        let back: Vec<_> = (0..4).map(|_| at(&mut b, true)).collect();
+        assert_eq!(back, [(2, 2), (0, 4), (0, 0), (2, 2)]);
+
+        assert!(b.replace_found(&any("x"), "ação"));
+        assert!(!b.replace_found(&any("x"), "z"), "nada selecionado");
+        assert_eq!(b.text(), "x = X;\ny\n  ação;");
+        b.move_to(Pos::new(1, 1), false);
+        assert_eq!(b.replace_all(&any("x"), "xx"), 2);
+        assert_eq!((b.text().as_str(), b.cursor()), ("xx = xx;\ny\n  ação;", Pos::new(1, 1)));
+        b.undo();
+        assert_eq!(b.text(), "x = X;\ny\n  ação;", "um passo só");
+        assert_eq!(b.replace_all(&any("não há"), "a"), 0);
+        b.read_only = true;
+        assert_eq!(b.replace_all(&any("x"), "a"), 0);
     }
 
     #[test]

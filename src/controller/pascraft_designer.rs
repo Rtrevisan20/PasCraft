@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 
 use super::pascraft_host::{Host, HostEvent, Method, Reply};
 use super::pascraft_host_build::lazarus_dir;
-use crate::model::pascraft_design::{Component, Design, PaletteItem};
+use crate::model::pascraft_design::{Component, Design, PaletteItem, Placement};
+use crate::model::pascraft_lfm;
 use crate::model::pascraft_packages::PackageRef;
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -24,11 +25,20 @@ const SLOW_REPLY: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Restart,
+    /// Onde o nome é um só texto, vários vão separados por vírgulas.
     Select(String),
     Add { class: String, parent: String, left: i32, top: i32 },
     /// Move e, se houver tamanho, redimensiona. `gesture`: os passos de um mesmo arrasto
     /// viram um só no desfazer.
     Move { name: String, left: i32, top: i32, size: Option<(i32, i32)>, gesture: u64 },
+    /// Muda o lugar de vários de uma vez.
+    Place { items: Vec<Placement>, selected: String, gesture: u64 },
+    /// Entre os irmãos: "first", "last", "up" ou "down".
+    Reorder { name: String, step: &'static str },
+    /// Um item de uma coleção: "add", "delete", "up" ou "down".
+    EditItem { name: String, prop: String, step: &'static str, index: usize },
+    /// Componentes no texto do .lfm.
+    Paste(String),
     /// Liga um método a um evento e vai para o código. Vazio: o evento ou o nome usual.
     LinkEvent { name: String, prop: String, method: String },
     Undo,
@@ -193,7 +203,7 @@ impl PasCraftDesigner {
         form.gesture = 0;
         if self.current == Some(id) && self.loaded == Some(id) {
             let command =
-                json!({"cmd": "load", "lfm": form.lfm, "selected": self.design.selected});
+                json!({"cmd": "load", "lfm": form.lfm, "selected": self.design.selected_names()});
             self.send(command, Request::Load);
         }
         true
@@ -244,6 +254,29 @@ impl PasCraftDesigner {
         self.host.send(command.to_string());
     }
 
+    /// Os componentes selecionados, no texto do .lfm.
+    pub fn copy(&self) -> Option<String> {
+        let form = self.current.and_then(|id| self.forms.get(&id))?;
+        Some(pascraft_lfm::copy(&form.lfm, &self.design.selection)).filter(|text| !text.is_empty())
+    }
+
+    /// O formulário com os componentes colados, e os nomes deles.
+    fn paste(&self, text: &str) -> Result<(String, Vec<String>), String> {
+        let form = self.current.and_then(|id| self.forms.get(&id)).ok_or("Sem formulário.")?;
+        let blocks = pascraft_lfm::blocks(text)
+            .ok_or("A área de transferência não tem componentes.")?;
+        let is_icon = |class: &str| self.palette.iter().any(|p| p.class == class && !p.visual);
+        let names: Vec<&str> = blocks.iter().map(|(_, name)| *name).collect();
+        let class = blocks.iter().map(|(class, _)| *class).find(|class| !is_icon(class));
+        let parent = self.design.paste_parent(class.unwrap_or_default(), &names);
+        let parent = parent.ok_or("Selecione antes onde colar, como um menu ou um item dele.")?;
+        let inside = if parent.is_empty() { &self.design.form } else { &parent };
+        let siblings = self.design.components.iter().filter(|c| c.icon || c.parent == *inside);
+        let taken: Vec<_> = siblings.map(|c| (c.left, c.top)).collect();
+        pascraft_lfm::paste(&form.lfm, &parent, text, is_icon, &taken)
+            .ok_or_else(|| "Não foi possível colar aqui.".into())
+    }
+
     pub fn run(&mut self, action: Action) {
         self.message.clear();
         if action == Action::Restart {
@@ -259,7 +292,7 @@ impl PasCraftDesigner {
         if self.loaded.is_none() || self.loaded != self.current {
             return;
         }
-        let selected = self.design.selected.clone();
+        let selected = self.design.selected_names();
         let mut request = Request::Edit { gesture: 0 };
         let command = match action {
             Action::Restart => return,
@@ -272,6 +305,37 @@ impl PasCraftDesigner {
                 let (width, height) = size.unwrap_or((-1, -1));
                 json!({"cmd": "move", "name": name, "left": left, "top": top, "width": width,
                        "height": height, "selected": name})
+            }
+            Action::Place { items, selected, gesture } => {
+                request = Request::Edit { gesture };
+                let item = |(name, [left, top, width, height]): &Placement| {
+                    json!({"name": name, "left": left, "top": top, "width": width,
+                           "height": height})
+                };
+                let items: Vec<Value> = items.iter().map(item).collect();
+                json!({"cmd": "place", "items": items, "selected": selected})
+            }
+            Action::Reorder { name, step } => {
+                json!({"cmd": "order", "name": name, "step": step, "selected": selected})
+            }
+            Action::EditItem { name, prop, step, index } => {
+                json!({"cmd": "item", "name": name, "prop": prop, "step": step, "index": index,
+                       "selected": selected})
+            }
+            Action::Paste(text) => {
+                // O texto do formulário precisa estar em dia
+                if self.busy() {
+                    return;
+                }
+                match self.paste(&text) {
+                    Ok((lfm, names)) => {
+                        json!({"cmd": "load", "lfm": lfm, "selected": names.join(",")})
+                    }
+                    Err(error) => {
+                        self.message = error;
+                        return;
+                    }
+                }
             }
             Action::LinkEvent { name, prop, method } => {
                 json!({"cmd": "event", "name": name, "prop": prop, "value": method,
@@ -394,6 +458,8 @@ impl PasCraftDesigner {
             self.methods.push(MethodRequest { form: pending.form, class, method });
         }
         if let Some(form) = reply.form.filter(|_| on_screen) {
+            let names = reply.selected.split(',').filter(|n| !n.is_empty());
+            let selection: Vec<String> = names.map(str::to_owned).collect();
             self.design = Design {
                 form,
                 form_class: reply.form_class,
@@ -401,7 +467,9 @@ impl PasCraftDesigner {
                 width: reply.width,
                 height: reply.height,
                 components: reply.components,
-                selected: reply.selected,
+                menu: reply.menu,
+                selected: selection.first().cloned().unwrap_or_default(),
+                selection,
                 props: reply.props,
             };
             self.image = reply.image;

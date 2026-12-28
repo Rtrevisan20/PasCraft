@@ -8,4 +8,6 @@ pub mod pascraft_host_build;
 pub mod pascraft_options_manager;
 pub mod pascraft_package_manager;
 pub mod pascraft_plugin_manager;
+pub mod pascraft_project_search;
+pub mod pascraft_session_manager;
 pub mod pascraft_workspace;

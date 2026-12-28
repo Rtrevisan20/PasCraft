@@ -28,6 +28,7 @@ struct LinesEdit {
     component: String,
     prop: String,
     text: String,
+    hint: &'static str,
 }
 
 #[derive(Default)]
@@ -41,6 +42,10 @@ pub struct PasCraftInspectorView {
     gestures: u64,
     filter: String,
     events: bool,
+}
+
+fn is_ordered(class: &str) -> bool {
+    matches!(class, "TMenuItem" | "TTabSheet" | "TAction")
 }
 
 /// Botões que criam itens dentro ou ao lado do selecionado: texto, classe e pai.
@@ -59,6 +64,15 @@ fn new_items(component: &Component) -> Vec<(&'static str, &'static str, String)>
         "TActionList" => vec![("Nova ação", "TAction", inside)],
         "TAction" => vec![("Nova ação", "TAction", beside)],
         _ => Vec::new(),
+    }
+}
+
+/// Textos de várias linhas: o que cada linha é, e como preencher.
+fn lines_kind(kind: &str) -> (&'static str, &'static str) {
+    match kind {
+        "tree" => ("nó", "Um nó por linha. Um Tab no começo põe o nó dentro do anterior."),
+        "items" => ("item", "Um item por linha. Um Tab separa o texto das outras colunas."),
+        _ => ("linha", ""),
     }
 }
 
@@ -92,13 +106,22 @@ impl PasCraftInspectorView {
         ui.add_space(6.0);
         selector(ui, design, actions);
         let selected = design.find(&design.selected);
-        let items = selected.map(new_items).unwrap_or_default();
+        let alone = selected.filter(|_| design.selection.len() == 1);
+        let items = alone.map(new_items).unwrap_or_default();
         if !items.is_empty() {
             ui.horizontal(|ui| {
                 for (text, class, parent) in items {
                     if ui.button(text).clicked() {
                         let class = class.to_owned();
                         actions.push(Action::Add { class, parent, left: 0, top: 0 });
+                    }
+                }
+                // A ordem não aparece em nenhuma propriedade
+                for (text, step, hint) in [("↑", "up", "Antes"), ("↓", "down", "Depois")] {
+                    let ordered =
+                        matches!(design.find(&design.selected), Some(c) if is_ordered(&c.class));
+                    if ordered && ui.small_button(text).on_hover_text(hint).clicked() {
+                        actions.push(Action::Reorder { name: design.selected.clone(), step });
                     }
                 }
             });
@@ -138,9 +161,14 @@ impl PasCraftInspectorView {
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_min_width(name_width);
+                            let item_name;
                             let name = if filter.is_empty() {
                                 ui.add_space(depth as f32 * 12.0);
-                                prop.name.rsplit('.').next().unwrap_or_default()
+                                let last = prop.name.rsplit('.').next().unwrap_or_default();
+                                // Os itens de uma coleção, contados a partir de 1
+                                let number = last.parse().map(|n: usize| (n + 1).to_string());
+                                item_name = number.unwrap_or_else(|_| last.to_owned());
+                                &item_name
                             } else {
                                 &prop.name
                             };
@@ -157,7 +185,7 @@ impl PasCraftInspectorView {
 
     fn name(&mut self, ui: &mut Ui, prop: &Property, name: &str) {
         ui.spacing_mut().item_spacing.x = 2.0;
-        if prop.kind != "group" {
+        if !matches!(prop.kind.as_str(), "group" | "collection" | "item") {
             ui.add_space(14.0);
             ui.add(egui::Label::new(name).truncate()).on_hover_text(&prop.name);
             return;
@@ -178,7 +206,8 @@ impl PasCraftInspectorView {
         prop: &Property,
         actions: &mut Vec<Action>,
     ) {
-        let component = controller.design.selected.as_str();
+        let component = &controller.design.selected_names();
+        let component = component.as_str();
         let set = |value: String| Action::SetProperty {
             name: component.to_owned(),
             prop: prop.name.clone(),
@@ -221,14 +250,51 @@ impl PasCraftInspectorView {
                 self.color_button(ui, component, prop);
                 self.text(ui, component, prop, ui.available_width(), actions);
             }
-            "lines" => {
+            "collection" => {
+                if ui.button("Novo item").clicked() {
+                    // Já mostra o que acabou de criar
+                    self.open.insert(prop.name.clone());
+                    self.open.insert(format!("{}.{}", prop.name, prop.value));
+                    actions.push(Action::EditItem {
+                        name: component.to_owned(),
+                        prop: prop.name.clone(),
+                        step: "add",
+                        index: 0,
+                    });
+                }
+                ui.label(egui::RichText::new(&prop.value).color(theme::weak_text()));
+            }
+            "item" => {
+                let Some((list, index)) = prop.name.rsplit_once('.') else { return };
+                for (text, step, hint) in
+                    [("↑", "up", "Antes"), ("↓", "down", "Depois"), ("×", "delete", "Apagar")]
+                {
+                    if ui.small_button(text).on_hover_text(hint).clicked() {
+                        actions.push(Action::EditItem {
+                            name: component.to_owned(),
+                            prop: list.to_owned(),
+                            step,
+                            index: index.parse().unwrap_or_default(),
+                        });
+                    }
+                }
+                let text = egui::RichText::new(&prop.value).color(theme::weak_text());
+                ui.add(egui::Label::new(text).truncate());
+            }
+            "lines" | "tree" | "items" => {
+                let (one, hint) = lines_kind(&prop.kind);
                 let count = prop.value.lines().count();
-                let text = if count == 1 { "1 linha...".into() } else { format!("{count} linhas...") };
+                let plural = match one {
+                    "item" => "itens".into(),
+                    one => format!("{one}s"),
+                };
+                let text = format!("{count} {}...", if count == 1 { one } else { &plural });
                 if ui.button(text).clicked() {
                     self.lines = Some(LinesEdit {
                         component: component.to_owned(),
                         prop: prop.name.clone(),
                         text: prop.value.replace('\r', "").trim_end_matches('\n').to_owned(),
+                        hint,
                     });
                 }
             }
@@ -355,10 +421,14 @@ impl PasCraftInspectorView {
         let modal = egui::Modal::new(egui::Id::unique("lines")).show(ui.ctx(), |ui| {
             ui.set_width(420.0);
             ui.strong(format!("{}.{}", edit.component, edit.prop));
+            if !edit.hint.is_empty() {
+                ui.label(egui::RichText::new(edit.hint).color(theme::weak_text()));
+            }
             ui.add_space(6.0);
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 ui.add(
                     TextEdit::multiline(&mut edit.text)
+                        .lock_focus(true)
                         .desired_rows(14)
                         .desired_width(f32::INFINITY),
                 );
@@ -388,7 +458,10 @@ impl PasCraftInspectorView {
 fn selector(ui: &mut Ui, design: &Design, actions: &mut Vec<Action>) {
     let form = format!("{}: {}", design.form, design.form_class);
     let title = |c: &Component| format!("{}: {}", c.name, c.class);
-    let selected = design.find(&design.selected).map_or(form.clone(), title);
+    let selected = match design.selection.len() {
+        0 | 1 => design.find(&design.selected).map_or(form.clone(), title),
+        count => format!("{count} componentes"),
+    };
     egui::ComboBox::from_id_salt("components")
         .selected_text(egui::RichText::new(selected).strong().color(theme::text()))
         .width(ui.available_width())
@@ -401,7 +474,7 @@ fn selector(ui: &mut Ui, design: &Design, actions: &mut Vec<Action>) {
             for (depth, component) in design.tree() {
                 ui.horizontal(|ui| {
                     ui.add_space((depth + 1) as f32 * 14.0);
-                    let current = component.name == design.selected;
+                    let current = design.is_selected(&component.name);
                     if ui.selectable_label(current, title(component)).clicked() {
                         actions.push(Action::Select(component.name.clone()));
                         ui.close();

@@ -1,6 +1,6 @@
 //! Controller: o projeto, os arquivos abertos, a compilação e a execução.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,14 +15,20 @@ use super::pascraft_host_build::lazarus_dir;
 use super::pascraft_options_manager::PasCraftOptionsManager;
 use super::pascraft_package_manager::PasCraftPackageManager;
 use super::pascraft_plugin_manager::PasCraftPluginManager;
+use super::pascraft_project_search::PasCraftProjectSearch;
+use super::pascraft_session_manager::PasCraftSessionManager;
 use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_files;
 use crate::model::pascraft_highlight::{Language, LineStates};
 use crate::model::pascraft_library::Overlay;
+use crate::model::pascraft_changes::LineChanges;
+use crate::model::pascraft_lfm::keep_links;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::{PackageFinder, PackageRef};
 use crate::model::pascraft_plugin_api::{Event, PluginRequest};
 use crate::model::pascraft_project::{Project, add_packages, create_project};
+use crate::model::pascraft_search::{Query, counted};
+use crate::model::pascraft_session::{OpenedFile, ProjectState};
 use crate::model::pascraft_text::{Pos, TextBuffer};
 use crate::model::pascraft_unit_sync::{add_method, empty_methods, missing_methods, sync_fields};
 
@@ -52,6 +58,12 @@ pub enum Command {
     StopOnExceptions(bool),
     ShowForm(bool),
     GoTo { file: PathBuf, line: usize, column: usize },
+    /// Vai a um trecho e o seleciona.
+    Select { file: PathBuf, from: Pos, to: Pos },
+    SearchProject(Query),
+    /// Troca nos arquivos do projeto, sem salvar.
+    ReplaceInProject { query: Query, with: String },
+    ClearSearch,
     /// Pergunta sobre o código no cursor.
     Ask(Question),
     /// Volta para onde o cursor estava antes de ir a uma declaração.
@@ -93,6 +105,7 @@ pub struct Document {
     pub id: u64,
     pub path: PathBuf,
     pub buffer: TextBuffer,
+    pub changes: LineChanges,
     pub language: Language,
     pub states: LineStates,
     /// O .lfm desta unit, se ela tiver um.
@@ -109,6 +122,8 @@ pub struct Document {
     checked: u64,
     /// Última versão vista, e quando apareceu.
     seen: (u64, Instant),
+    /// O cursor veio da sessão anterior, e a tela ainda não foi até ele.
+    restored: bool,
 }
 
 impl Document {
@@ -139,6 +154,8 @@ enum SaveError {
 
 pub struct PasCraftWorkspace {
     pub options: PasCraftOptionsManager,
+    pub session: PasCraftSessionManager,
+    pub search: PasCraftProjectSearch,
     pub designer: PasCraftDesigner,
     pub packages: PasCraftPackageManager,
     pub plugins: PasCraftPluginManager,
@@ -201,6 +218,8 @@ impl PasCraftWorkspace {
         let (options, problem) = PasCraftOptionsManager::new(config);
         Self {
             options,
+            session: PasCraftSessionManager::new(config),
+            search: PasCraftProjectSearch::new(wake.clone()),
             designer: PasCraftDesigner::new(packages.refs(), wake.clone()),
             packages,
             plugins: PasCraftPluginManager::new(config, wake.clone()),
@@ -261,6 +280,7 @@ impl PasCraftWorkspace {
             || self.assistant.busy()
             || self.packages.working().is_some()
             || self.plugins.is_starting()
+            || self.search.is_running()
     }
 
     /// O código mudou e ainda não foi verificado.
@@ -380,6 +400,29 @@ impl PasCraftWorkspace {
             Command::GoTo { file, line, column } => {
                 self.go_to(&file, Pos::new(line.saturating_sub(1), column.saturating_sub(1)));
             }
+            Command::Select { file, from, to } => {
+                if let Some(document) = self.document() {
+                    self.history.push((document.path.clone(), document.buffer.cursor()));
+                }
+                self.go_to(&file, from);
+                if let Some(document) = self.active.and_then(|i| self.documents.get_mut(i))
+                    && same_file(&document.path, &file)
+                {
+                    let (from, to) = (document.buffer.clamp(from), document.buffer.clamp(to));
+                    document.buffer.select(from, to);
+                }
+            }
+            Command::SearchProject(query) => {
+                let sources = self.source_files().into_iter().map(|path| {
+                    let open = self.documents.iter().find(|d| same_file(&d.path, &path));
+                    let text = open.filter(|d| d.buffer.modified()).map(|d| d.buffer.text());
+                    (path, text)
+                });
+                let sources = sources.collect();
+                self.search.start(query, sources);
+            }
+            Command::ReplaceInProject { query, with } => self.replace_in_project(&query, &with),
+            Command::ClearSearch => self.search.clear(),
             Command::Ask(question) => self.ask(question),
             Command::Back => {
                 if let Some((file, pos)) = self.history.pop() {
@@ -411,6 +454,19 @@ impl PasCraftWorkspace {
                 self.plugins.restart(&file, project);
             }
             Command::PluginMenu { plugin, id } => self.plugin_menu(plugin, &id),
+            Command::Design(Action::Paste(text)) => {
+                // Um evento copiado de outro formulário chamaria um método que não existe
+                let code = self.document().map(|d| d.buffer.text().to_lowercase());
+                let class = self.designer.design.form_class.to_lowercase();
+                let exists = |method: &str| {
+                    let name = format!("{class}.{}", method.to_lowercase());
+                    let ends = |rest: &str| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+                    code.as_ref().is_some_and(|code| {
+                        code.match_indices(&name).any(|(at, _)| ends(&code[at + name.len()..]))
+                    })
+                };
+                self.designer.run(Action::Paste(keep_links(&text, exists)));
+            }
             Command::Design(action) => self.designer.run(action),
         }
     }
@@ -621,6 +677,155 @@ impl PasCraftWorkspace {
         }
     }
 
+    // ---- procurar no projeto ----
+
+    /// Os arquivos de código do projeto ou, sem um projeto, os abertos.
+    fn source_files(&self) -> Vec<PathBuf> {
+        const CODE: &[&str] = &["pas", "pp", "inc", "lpr", "dpr"];
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut known = HashSet::new();
+        let lazarus = lazarus_dir().canonicalize().ok();
+        let mut add = |path: PathBuf| {
+            // O mesmo arquivo pode vir por caminhos diferentes
+            let Ok(real) = path.canonicalize() else { return };
+            let outside = lazarus.as_ref().is_none_or(|l| !real.starts_with(l));
+            if outside && known.insert(real) {
+                files.push(path);
+            }
+        };
+        if let Some(project) = &self.project {
+            project.units.iter().cloned().for_each(&mut add);
+            let folders = std::iter::once(project.folder())
+                .chain(project.unit_paths.iter().map(PathBuf::as_path))
+                .chain(project.include_paths.iter().map(PathBuf::as_path));
+            for folder in folders {
+                let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+                let mut found: Vec<PathBuf> =
+                    entries.map(|e| e.path()).filter(|p| has_extension(p, CODE)).collect();
+                found.sort();
+                found.into_iter().for_each(&mut add);
+            }
+        }
+        let open = self.documents.iter().filter(|d| d.language == Language::Pascal);
+        open.map(|d| d.path.clone()).for_each(&mut add);
+        files
+    }
+
+    /// Muda os textos na tela, e não os arquivos: dá para conferir e desfazer.
+    fn replace_in_project(&mut self, query: &Query, with: &str) {
+        let before = self.active.and_then(|i| self.documents.get(i)).map(|d| d.id);
+        let matcher = query.matcher();
+        let (mut total, mut changed, mut failed) = (0, 0, 0);
+        for path in self.source_files() {
+            let mut index = self.documents.iter().position(|d| same_file(&d.path, &path));
+            if index.is_none() {
+                let Ok(text) = pascraft_files::read_text(&path) else {
+                    failed += 1;
+                    continue;
+                };
+                if !text.lines().any(|line| !matcher.matches(line).is_empty()) {
+                    continue;
+                }
+                self.open_file(&path);
+                index = self.documents.iter().position(|d| same_file(&d.path, &path));
+            }
+            let Some(index) = index else {
+                failed += 1;
+                continue;
+            };
+            let count = self.documents[index].buffer.replace_all(query, with);
+            total += count;
+            changed += usize::from(count > 0);
+        }
+        if let Some(index) = before.and_then(|id| self.documents.iter().position(|d| d.id == id)) {
+            self.activate(index);
+        }
+        self.search.clear();
+        self.status = match total {
+            0 => format!("\"{}\" não foi encontrado no projeto.", query.text),
+            _ => format!(
+                "{} em {}, ainda sem salvar.",
+                counted(total, "troca"),
+                counted(changed, "arquivo")
+            ),
+        };
+        if failed > 0 {
+            self.status += &format!(" Sem conseguir ler: {}.", counted(failed, "arquivo"));
+        }
+    }
+
+    // ---- sessão ----
+
+    /// Passa a guardar o que está aberto, e abre um arquivo ou o que estava aberto antes.
+    pub fn start_session(&mut self, file: Option<PathBuf>) {
+        self.session.start();
+        if let Some(file) = file {
+            self.run(Command::Open(file));
+            return;
+        }
+        let Some(state) = self.session.last().filter(|_| self.options.options.reopen) else {
+            return;
+        };
+        match &state.project {
+            Some(project) if project.is_file() => self.open_project(&project.clone()),
+            Some(project) => {
+                self.status = format!("O projeto {} não existe mais.", project.display());
+            }
+            None => {
+                self.restore(&state);
+            }
+        }
+    }
+
+    fn state(&self) -> ProjectState {
+        let files = self.documents.iter().map(|d| OpenedFile {
+            path: d.path.clone(),
+            line: d.buffer.cursor().line,
+            byte: d.buffer.cursor().byte,
+            form: d.show_form,
+        });
+        ProjectState {
+            project: self.project.as_ref().map(|p| p.file.clone()),
+            files: files.collect(),
+            active: self.active,
+            breakpoints: self.breakpoints.iter().map(|b| (b.file.clone(), b.line)).collect(),
+            watches: self.watches.clone(),
+        }
+    }
+
+    pub fn save_session(&mut self) {
+        let state = self.state();
+        if let Err(error) = self.session.save(state) {
+            self.messages.push(Message::new(Severity::Warning, error));
+        }
+    }
+
+    /// Abre os arquivos de uma sessão. Falso se nenhum existe mais.
+    fn restore(&mut self, state: &ProjectState) -> bool {
+        let mut active = None;
+        for (index, file) in state.files.iter().enumerate().filter(|(_, f)| f.path.is_file()) {
+            self.open_file(&file.path);
+            let opened = self.documents.iter_mut().find(|d| same_file(&d.path, &file.path));
+            let Some(document) = opened else { continue };
+            document.show_form = file.form && document.form.is_some();
+            let pos = document.buffer.clamp(Pos::new(file.line, file.byte));
+            document.buffer.move_to(pos, false);
+            document.restored = true;
+            if state.active == Some(index) {
+                active = Some(document.id);
+            }
+        }
+        for (file, line) in state.breakpoints.iter().filter(|(file, _)| file.is_file()) {
+            self.breakpoints.push(Breakpoint { file: file.clone(), line: *line, valid: true });
+        }
+        self.watches = state.watches.clone();
+        let index = active.and_then(|id| self.documents.iter().position(|d| d.id == id));
+        if let Some(index) = index.or_else(|| self.documents.len().checked_sub(1)) {
+            self.activate(index);
+        }
+        !self.documents.is_empty()
+    }
+
     // ---- ajuda ao escrever ----
 
     fn ask(&mut self, question: Question) {
@@ -739,6 +944,7 @@ impl PasCraftWorkspace {
                 return;
             }
         };
+        self.save_session();
         for document in std::mem::take(&mut self.documents) {
             self.designer.close(document.id);
         }
@@ -753,6 +959,14 @@ impl PasCraftWorkspace {
         let has_form = form.is_some();
         self.plugins.send_all(&Event::Project { file });
         self.project = Some(project);
+        self.search.clear();
+        let state = self.session.state_of(file);
+        if self.session.started() {
+            self.watches.clear();
+        }
+        if state.is_some_and(|state| self.restore(&state)) {
+            return;
+        }
         self.open_file(&first);
         self.execute(Command::ShowForm(has_form));
     }
@@ -788,12 +1002,14 @@ impl PasCraftWorkspace {
         let mut buffer = TextBuffer::new(&text);
         buffer.read_only = read_only;
         self.documents.push(Document {
+            changes: LineChanges::new(buffer.lines()),
             id,
             path: path.to_owned(),
             problems: Vec::new(),
             problem_lines: buffer.lines().len(),
             checked: buffer.revision,
             seen: (buffer.revision, Instant::now()),
+            restored: false,
             buffer,
             language: Language::of(path),
             states: LineStates::default(),
@@ -807,10 +1023,12 @@ impl PasCraftWorkspace {
     }
 
     fn activate(&mut self, index: usize) {
-        if let Some(document) = self.documents.get(index) {
+        if let Some(document) = self.documents.get_mut(index) {
             self.active = Some(index);
             if document.show_form {
                 self.designer.show(document.id);
+            } else if std::mem::take(&mut document.restored) {
+                self.reveal_cursor = true;
             }
         }
     }
@@ -857,6 +1075,7 @@ impl PasCraftWorkspace {
                 .map_err(|e| failed(&document.path, e))?;
             document.disk = hash_file(&document.path);
             document.buffer.mark_saved();
+            document.changes.mark_saved(document.buffer.lines());
             self.plugins.send_all(&Event::Saved { file: &document.path });
         }
         if let Some((path, form)) = form {
@@ -1144,6 +1363,7 @@ impl PasCraftWorkspace {
         self.poll_plugins();
         self.poll_assistant();
         self.poll_check();
+        self.search.poll();
 
         let ready = !self.designer.busy()
             || self.designer.stuck()

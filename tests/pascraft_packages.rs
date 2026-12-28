@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
+use pascraft::controller::pascraft_designer::Action;
 use pascraft::controller::pascraft_host_build::lazarus_dir;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
@@ -158,6 +159,52 @@ fn uses_a_package_that_comes_with_lazarus() {
     let text = lpi(&window);
     assert!(text.contains(r#"<PackageName Value="DateTimeCtrls"/>"#), "{text}");
     assert!(!text.contains("DateTimeCtrlsDsgn") && !text.contains("DefaultFilename"), "{text}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Os componentes personalizáveis que vêm com a IDE.
+#[test]
+fn draws_our_own_components() {
+    let dir = temp_dir("pacote nosso");
+    let mut window = window(&dir);
+    let lpk = Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes/PasCraftUI.lpk");
+    install(&mut window, lpk).unwrap();
+    assert!(in_palette(&window, "TPcButton") && in_palette(&window, "TPcPanel"));
+    let pixel = |w: &Window, x: usize, y: usize| {
+        let at = (y * w.designer().design.width + x) * 4;
+        let bgra = &w.designer().image[at..at + 3];
+        [bgra[2], bgra[1], bgra[0]]
+    };
+    let empty = pixel(&window, 40, 40);
+    window.add("TPcPanel", 40.0, 40.0);
+    window.set("Radius", "20");
+    window.set("Look.Color", "clRed");
+    window.set("Look.ColorTo", "clBlue");
+    window.set("Look.BorderColor", "clLime");
+    window.set("Look.BorderWidth", "4");
+    window.set("Caption", "");
+    assert_eq!(pixel(&window, 41, 41), empty, "o canto mostra o formulário");
+    assert_eq!(pixel(&window, 140, 41), [0, 255, 0]);
+    let (top, bottom) = (pixel(&window, 140, 48), pixel(&window, 140, 152));
+    assert!(top[0] > 220 && top[2] < 40 && bottom[0] < 40 && bottom[2] > 220, "{top:?} {bottom:?}");
+
+    // O botão dentro do painel mostra o painel nos cantos, também depois de o painel mudar
+    window.add("TPcButton", 88.0, 80.0);
+    assert_eq!(window.designer().design.find("PcButton1").unwrap().parent, "PcPanel1");
+    window.set("Radius", "18");
+    let corner = pixel(&window, 89, 81);
+    assert!(corner[0] > 120 && corner[1] < 10, "{corner:?}");
+    window.run(Command::Design(Action::Select("PcPanel1".into())));
+    window.set("Look.Color", "clBlue");
+    assert_eq!(pixel(&window, 89, 81), [0, 0, 255]);
+    window.set("Shadow.Opacity", "120");
+    assert_ne!(pixel(&window, 140, 41), [0, 255, 0], "a borda recua para caber a sombra");
+
+    window.run(Command::Save { overwrite: false });
+    let lfm = window.lfm();
+    assert!(lfm.contains("Look.BorderWidth = 4") && lfm.contains("Shadow.Opacity = 120"), "{lfm}");
+    compile(&mut window);
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

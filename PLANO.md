@@ -24,6 +24,9 @@
 5. **Componentes e plugins. Feita.** Instalar um pacote recompila só o `host`. Plugins rodam em processo separado, por uma API que nossos painéis já usam desde a etapa 2.
 6. **Depurador. Feita.** Por último, por ser grande e independente do resto.
 7. **Personalização. Feita.** Temas, cores, fonte e ajustes do editor. Quebra de linha na margem e minimapa feitos. Atalhos feitos.
+8. **Edição do dia a dia. Feita.** Substituir, procurar no projeto, reabrir o que estava aberto, linhas modificadas.
+9. **Designer completo. Feito.** Vários de uma vez, copiar e colar, alinhar, menu no formulário, coleções, nós e itens.
+10. **Componentes personalizáveis, protótipo. Feito.** Um botão e um painel: 0,16 ms por botão e 20 ms por um painel de 1920x1080 com sombra.
 
 ## Como vamos trabalhar
 - Cada etapa termina com testes automáticos e com você testando antes do commit.

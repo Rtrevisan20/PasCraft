@@ -117,6 +117,7 @@ impl PasCraftOptionsView {
             }
             ui.end_row();
         });
+        ui.checkbox(&mut options.reopen, "Ao iniciar, abrir o que estava aberto");
         ui.add_space(8.0);
         self.theme_buttons(ui, options);
         ui.separator();
@@ -264,6 +265,7 @@ impl PasCraftOptionsView {
         ui.add_space(6.0);
         ui.checkbox(&mut editor.line_numbers, "Mostrar os números das linhas");
         ui.checkbox(&mut editor.current_line, "Destacar a linha do cursor");
+        ui.checkbox(&mut editor.line_changes, "Marcar as linhas modificadas");
         ui.add_space(8.0);
         let help = "Ctrl e a roda do mouse também mudam o tamanho da letra.";
         ui.label(RichText::new(help).color(theme::weak_text()));

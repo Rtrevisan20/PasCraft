@@ -16,6 +16,7 @@ use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_highlight::{State, tokens};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_options::EditorOptions;
+use crate::model::pascraft_search::Query;
 use crate::model::pascraft_text::{Pos, TextBuffer};
 use crate::model::pascraft_wrap::{Rows, Segment, segment_of, segments};
 
@@ -32,6 +33,9 @@ pub struct EditorMarks<'a> {
     pub execution: Option<usize>,
     /// Os valores do que já esteve sob o mouse, com o programa parado.
     pub values: Option<&'a HashMap<String, Option<Result<String, String>>>>,
+    pub line_changes: bool,
+    /// O texto procurado, para destacar.
+    pub search: Option<&'a Query>,
 }
 
 /// O que a pessoa pediu ao editor em um quadro.
@@ -495,6 +499,11 @@ impl PasCraftEditorView {
         let code = ui.painter().with_clip_rect(text_clip);
         let cursor = document.buffer.cursor();
         let selection = document.buffer.selection();
+        let search = marks.search.map(Query::matcher);
+        if marks.line_changes {
+            let Document { changes, buffer, .. } = document;
+            changes.update(buffer.lines(), buffer.revision);
+        }
 
         // As faixas ficam atrás da margem, e a margem atrás do texto
         let bands = painter.add(egui::Shape::Noop);
@@ -519,6 +528,7 @@ impl PasCraftEditorView {
 
             let galley = layout(ui, &self.font, line, state, document);
             let offset = (row - galley.size().y) / 2.0;
+            let found = search.as_ref().map(|s| s.matches(line)).unwrap_or_default();
             let cursor_part = segment_of(&parts, cursor.byte);
             let mut severity = None;
             for problem in document.problems.iter().filter(|p| p.line == index + 1) {
@@ -531,6 +541,13 @@ impl PasCraftEditorView {
                 let left = text.x + self.shift(&galley, line, part);
                 let x = |byte: usize| left + x_of(&galley, line, byte.clamp(part.from, part.to));
                 let last_part = number + 1 == parts.len();
+                for range in &found {
+                    let (from, to) = (x(range.start), x(range.end));
+                    if to > from {
+                        let rect = Rect::from_min_max(pos2(from, top), pos2(to, top + row));
+                        code.rect_filled(rect, 2.0, theme::warning().gamma_multiply(0.3));
+                    }
+                }
                 if let Some((from, to)) = selection
                     && (from.line..=to.line).contains(&index)
                 {
@@ -568,6 +585,12 @@ impl PasCraftEditorView {
                 shown.galley(pos2(left, top + offset), galley.clone(), theme::caret());
             }
 
+            if marks.line_changes
+                && let Some(color) = theme::line_change(document.changes.of(index))
+            {
+                let at = pos2(clip.left() + gutter - 6.0, top);
+                painter.rect_filled(Rect::from_min_size(at, vec2(3.0, height)), 0.0, color);
+            }
             if let Some((_, valid)) = marks.breakpoints.iter().find(|(line, _)| *line == index) {
                 let center = pos2(clip.left() + GUTTER_MARKS, top + row / 2.0);
                 if *valid {

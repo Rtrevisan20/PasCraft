@@ -141,6 +141,8 @@ pub struct EditorOptions {
     pub margin: usize,
     /// Continua na linha de baixo o que passa da margem direita.
     pub wrap: bool,
+    /// A barra ao lado das linhas que mudaram.
+    pub line_changes: bool,
     pub minimap: bool,
     pub minimap_width: f32,
     /// Espaços de um Tab.
@@ -158,6 +160,7 @@ impl Default for EditorOptions {
             show_margin: false,
             margin: 100,
             wrap: false,
+            line_changes: true,
             minimap: false,
             minimap_width: 110.0,
             indent: 2,
@@ -174,6 +177,8 @@ pub struct Options {
     pub themes: Vec<Theme>,
     /// Tamanho de toda a janela.
     pub zoom: f32,
+    /// Ao iniciar, abre o que estava aberto.
+    pub reopen: bool,
     pub editor: EditorOptions,
     pub shortcuts: Shortcuts,
 }
@@ -185,6 +190,7 @@ impl Default for Options {
             theme,
             themes: Vec::new(),
             zoom: 1.0,
+            reopen: true,
             editor: EditorOptions::default(),
             shortcuts: Shortcuts::default(),
         }

@@ -1,13 +1,14 @@
 //! View: a janela principal.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, RichText, Ui};
 
 use super::pascraft_debug_view::PasCraftDebugView;
 use super::pascraft_designer_view::PasCraftDesignerView;
 use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
+use super::pascraft_find_view::{PasCraftFindView, show_results};
 use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
 use super::pascraft_options_view::PasCraftOptionsView;
@@ -20,6 +21,7 @@ use crate::controller::pascraft_designer::{Action, HostStatus};
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_options::{EditorOptions, Options};
+use crate::model::pascraft_session::WindowState;
 use crate::model::pascraft_shortcuts::Shortcut;
 
 pub struct PasCraftMainView {
@@ -39,9 +41,10 @@ pub struct PasCraftMainView {
     tool: Option<String>,
     palette_filter: String,
     window_title: String,
-    /// Texto procurado, quando a busca está aberta.
-    find: Option<String>,
-    focus_find: bool,
+    pub find: PasCraftFindView,
+    /// O painel de baixo mostra a busca, e não as mensagens.
+    show_results: bool,
+    session_saved: Instant,
 }
 
 /// Um botão sem moldura com um ícone nosso antes do texto.
@@ -93,8 +96,9 @@ impl PasCraftMainView {
             tool: None,
             palette_filter: String::new(),
             window_title: String::new(),
-            find: None,
-            focus_find: false,
+            find: PasCraftFindView::default(),
+            show_results: false,
+            session_saved: Instant::now(),
         };
         view.apply_options(ctx);
         view
@@ -177,14 +181,19 @@ impl PasCraftMainView {
     fn toolbar(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
         let keys = self.keys.clone();
         let shortcuts = self.workspace.options.options.shortcuts.clone();
+        // Sem espaço para tudo, os botões de arquivo ficam só com o ícone
+        let menus = self.workspace.plugins.plugins.iter().any(|p| !p.menu.is_empty());
+        let narrow = ui.available_width() < if menus { 1200.0 } else { 1120.0 };
         ui.horizontal(|ui| {
             ui.add_space(4.0);
             let button = |ui: &mut Ui, icon: Tool, text: &str, enabled: bool, shortcut| {
-                let hint = shortcuts.label(shortcut);
+                let hint = format!("{text}  {}", shortcuts.label(shortcut));
+                let file = matches!(icon, Tool::New | Tool::Open | Tool::Save | Tool::SaveAll);
+                let text = if narrow && file { "" } else { text };
                 let response = ui.add_enabled_ui(enabled, |ui| {
                     icon_button(ui, false, text, |painter, rect| icons::tool(painter, rect, icon))
                 });
-                let clicked = with_hint(response.inner, &hint).clicked();
+                let clicked = response.inner.on_hover_text(hint.trim_end()).clicked();
                 clicked || (keys.contains(&shortcut) && enabled)
             };
             let has_document = self.workspace.document().is_some();
@@ -194,6 +203,9 @@ impl PasCraftMainView {
             if button(ui, Tool::Open, "Abrir...", true, Shortcut::Open) {
                 commands.extend(self.open().map(Command::Open));
             }
+            ui.menu_button("▼", |ui| self.recent(ui, commands))
+                .response
+                .on_hover_text("Projetos recentes");
             if button(ui, Tool::SaveAll, "Salvar tudo", has_document, Shortcut::SaveAll) {
                 commands.push(Command::SaveAll { overwrite: false });
             }
@@ -382,6 +394,26 @@ impl PasCraftMainView {
         ui.label(RichText::new(help).small().color(theme::weak_text()));
     }
 
+    /// As mensagens e, depois de procurar no projeto, os resultados.
+    fn bottom(&mut self, ui: &mut Ui, searched: bool, commands: &mut Vec<Command>) {
+        if searched {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.show_results, true, "Resultados");
+                ui.selectable_value(&mut self.show_results, false, "Mensagens");
+                if self.workspace.search.is_running() {
+                    ui.spinner();
+                }
+                if ui.small_button("×").on_hover_text("Fechar os resultados").clicked() {
+                    commands.push(Command::ClearSearch);
+                }
+            });
+        }
+        match &self.workspace.search.results {
+            Some(results) if self.show_results => show_results(ui, results, commands),
+            _ => self.messages(ui, commands),
+        }
+    }
+
     fn messages(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
         egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
             for message in &self.workspace.messages {
@@ -463,49 +495,40 @@ impl PasCraftMainView {
         });
     }
 
-    fn find_bar(&mut self, ui: &mut Ui) {
+    fn find_bar(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
         let code = self.workspace.document().is_some_and(|d| !d.show_form);
-        if code && self.keys.contains(&Shortcut::Find) {
+        let has = |shortcut| self.keys.contains(&shortcut);
+        let (find, replace, project) =
+            (has(Shortcut::Find), has(Shortcut::Replace), has(Shortcut::FindInProject));
+        if code && (find || replace) || project && self.workspace.document().is_some() {
             let selected = self.workspace.document().map(|d| d.buffer.selected_text());
-            let selected = selected.filter(|t| !t.is_empty() && !t.contains('\n'));
-            self.find = selected.or_else(|| self.find.take()).or(Some(String::new()));
-            self.focus_find = true;
+            let selected = selected.filter(|t| code && !t.is_empty() && !t.contains('\n'));
+            self.find.open(selected, replace, project);
         }
-        let next = self.keys.contains(&Shortcut::FindNext);
-        let hint = self.workspace.options.options.shortcuts.label(Shortcut::FindNext);
-        let Some(text) = &mut self.find else { return };
-        if !code {
-            return;
+        let PasCraftWorkspace { documents, active, options, .. } = &mut self.workspace;
+        let document = active.and_then(|i| documents.get_mut(i)).filter(|d| !d.show_form);
+        let shortcuts = &options.options.shortcuts;
+        let outcome = self.find.show(ui, document, &self.keys, shortcuts, commands, ask);
+        if outcome.moved {
+            self.workspace.status.clear();
+            self.editor.scroll_to_cursor();
         }
-        let mut search = next;
-        let mut close = false;
-        egui::Panel::top("find").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Procurar:");
-                let field = ui.add(egui::TextEdit::singleline(text).desired_width(260.0));
-                if std::mem::take(&mut self.focus_find) {
-                    field.request_focus();
-                }
-                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    search = true;
-                    field.request_focus();
-                }
-                close |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape));
-                search |= with_hint(ui.button("Próximo"), &hint).clicked();
-                close |= ui.small_button("×").clicked();
-            });
-        });
-        let document = self.workspace.active.and_then(|i| self.workspace.documents.get_mut(i));
-        if search && let Some(document) = document {
-            if document.buffer.find_next(text) {
-                self.workspace.status.clear();
-                self.editor.scroll_to_cursor();
-            } else {
-                self.workspace.status = format!("\"{text}\" não foi encontrado.");
+        if let Some(status) = outcome.status {
+            self.workspace.status = status;
+        }
+    }
+
+    fn recent(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        let recent = self.workspace.session.recent();
+        if recent.is_empty() {
+            ui.label(RichText::new("Nenhum projeto recente.").color(theme::weak_text()));
+        }
+        for project in recent {
+            let name = project.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let button = ui.button(name).on_hover_text(project.display().to_string());
+            if button.clicked() && self.can_discard() {
+                commands.push(Command::Open(project));
             }
-        }
-        if close {
-            self.find = None;
         }
     }
 
@@ -523,6 +546,11 @@ impl PasCraftMainView {
             }
             if ui.button("Abrir projeto ou arquivo...").clicked() {
                 commands.extend(self.open().map(Command::Open));
+            }
+            if !self.workspace.session.recent().is_empty() {
+                ui.add_space(16.0);
+                ui.label(RichText::new("Recentes").color(theme::accent()));
+                self.recent(ui, commands);
             }
         });
     }
@@ -566,6 +594,8 @@ impl PasCraftMainView {
             let marks = EditorMarks {
                 breakpoints: own.map(|b| (b.line - 1, b.valid)).collect(),
                 execution: execution.as_ref().filter(|e| e.0 == document.path).map(|e| e.1),
+                line_changes: options.options.editor.line_changes,
+                search: self.find.highlight(),
                 values: debugger.as_ref().filter(|d| d.is_paused()).map(|d| &d.values),
             };
             let options = &mut options.options.editor;
@@ -654,16 +684,17 @@ impl PasCraftMainView {
                 commands.extend(actions.into_iter().map(Command::Design));
             });
         }
-        if !self.workspace.messages.is_empty() {
+        let searched = self.workspace.search.results.is_some() || self.workspace.search.is_running();
+        if searched || !self.workspace.messages.is_empty() {
             egui::Panel::bottom("messages")
-                .default_size(130.0)
+                .default_size(if searched { 200.0 } else { 130.0 })
                 .resizable(true)
-                .show(ui, |ui| self.messages(ui, &mut commands));
+                .show(ui, |ui| self.bottom(ui, searched, &mut commands));
         }
         if !self.workspace.documents.is_empty() {
             egui::Panel::top("tabs").show(ui, |ui| self.tabs(ui, &mut commands));
         }
-        self.find_bar(ui);
+        self.find_bar(ui, &mut commands);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::background()))
             .show(ui, |ui| self.center(ui, &mut commands));
@@ -676,6 +707,11 @@ impl PasCraftMainView {
 
         let acted = !commands.is_empty();
         for command in commands {
+            match command {
+                Command::SearchProject(_) => self.show_results = true,
+                Command::Compile | Command::Run | Command::Debug => self.show_results = false,
+                _ => {}
+            }
             self.workspace.run(command);
         }
         self.update_title(ui.ctx());
@@ -690,8 +726,39 @@ impl PasCraftMainView {
     }
 }
 
+impl PasCraftMainView {
+    /// Guarda o que está aberto de tempos em tempos: um desligamento não pode perder tudo.
+    fn keep_session(&mut self, ctx: &egui::Context) {
+        let window = ctx.input(|i| {
+            let viewport = i.viewport();
+            let size = viewport.inner_rect.map(|r| r.size());
+            size.map(|size| (size, viewport.maximized == Some(true), viewport.minimized == Some(true)))
+        });
+        let session = &mut self.workspace.session;
+        if let Some((size, maximized, minimized)) = window
+            && !minimized
+            && size.min_elem() > 0.0
+        {
+            let size = size * ctx.zoom_factor();
+            // Maximizada, guarda o tamanho para onde ela volta
+            let old = session.window.filter(|_| maximized);
+            let (width, height) = old.map_or((size.x, size.y), |w| (w.width, w.height));
+            session.window = Some(WindowState { width, height, maximized });
+        }
+        if self.session_saved.elapsed() > Duration::from_secs(3) {
+            self.session_saved = Instant::now();
+            self.workspace.save_session();
+        }
+    }
+}
+
 impl eframe::App for PasCraftMainView {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
+        self.keep_session(ui.ctx());
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.workspace.save_session();
     }
 }

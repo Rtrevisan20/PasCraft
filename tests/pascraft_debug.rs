@@ -58,8 +58,11 @@ fn wait(window: &mut Window, what: &str, done: impl Fn(&Window) -> bool) {
     let start = Instant::now();
     window.frame(vec![]);
     while !done(window) {
-        let messages = &window.view.workspace.messages;
-        assert!(start.elapsed() < Duration::from_secs(20), "{what}: não aconteceu {messages:?}");
+        if start.elapsed() > Duration::from_secs(20) {
+            let messages = &window.view.workspace.messages;
+            let values = window.view.workspace.debugger.as_ref().map(|d| &d.values);
+            panic!("{what}: não aconteceu {messages:?} {values:?}");
+        }
         std::thread::sleep(Duration::from_millis(5));
         window.frame(vec![]);
     }

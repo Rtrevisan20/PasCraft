@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Stroke};
 
+use crate::model::pascraft_changes::LineChange;
 use crate::model::pascraft_fonts::font_info;
 use crate::model::pascraft_highlight::Kind;
 use crate::model::pascraft_messages::Severity;
@@ -59,11 +60,24 @@ pub fn severity_color(severity: Severity) -> Color32 {
     }
 }
 
+/// A barra ao lado de uma linha que mudou.
+pub fn line_change(change: LineChange) -> Option<Color32> {
+    match change {
+        LineChange::None => None,
+        LineChange::Unsaved => Some(warning()),
+        LineChange::Saved if is_dark() => Some(Color32::from_rgb(92, 166, 92)),
+        LineChange::Saved => Some(Color32::from_rgb(64, 145, 64)),
+    }
+}
+
 /// Devolve o que houve de errado com a fonte escolhida.
 pub fn apply_font(ctx: &egui::Context, file: Option<&Path>) -> Result<(), String> {
     let mut fonts = FontDefinitions::default();
     let mono = include_bytes!("../../assets/JetBrainsMono-Regular.ttf");
     fonts.font_data.insert("JetBrains Mono".into(), Arc::new(FontData::from_static(mono)));
+    // A fonte dos menus não tem setas
+    let menus = fonts.families.entry(FontFamily::Proportional).or_default();
+    menus.push("JetBrains Mono".into());
     let family = fonts.families.entry(FontFamily::Monospace).or_default();
     family.insert(0, "JetBrains Mono".into());
     // O egui encerra o programa ao receber uma fonte inválida

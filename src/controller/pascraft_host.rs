@@ -44,7 +44,10 @@ pub struct Reply {
     pub width: usize,
     pub height: usize,
     pub components: Vec<Component>,
+    /// Um ou vários nomes, separados por vírgulas.
     pub selected: String,
+    /// O menu do formulário.
+    pub menu: String,
     pub props: Vec<Property>,
     pub method: Option<Method>,
     /// Os componentes instalados. Vem só na primeira resposta.

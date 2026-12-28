@@ -102,6 +102,13 @@ pub fn show(
         let color = theme::severity_color(problem.severity);
         mark(&mut mesh, problem.line.saturating_sub(1), area.right() - 4.0, color);
     }
+    if marks.line_changes {
+        for index in begin..end {
+            if let Some(color) = theme::line_change(document.changes.of(index)) {
+                bar(&mut mesh, pos2(area.left() + 1.0, top(index)), vec2(3.0, LINE), color);
+            }
+        }
+    }
     for (line, _) in &marks.breakpoints {
         mark(&mut mesh, *line, area.left() + 1.0, theme::error());
     }

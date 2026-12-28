@@ -30,6 +30,7 @@ type
     FForm: TPasCraftDesignForm;
     FFormClass: String;
     FEvents: TStringList;
+    FWarning: String;
     function EventKey(AInstance: TPersistent; const AProp: String): String;
     procedure ReadMethod(Reader: TReader; Instance: TPersistent; PropInfo: PPropInfo;
       const TheMethodName: string; var Handled: Boolean);
@@ -42,12 +43,15 @@ type
     function UniqueName(const AClass: String): String;
     procedure Resolve(const AName, AProp: String; out AInstance: TPersistent;
       out AInfo: PPropInfo);
+    procedure SetOne(const AName, AProp, AValue: String);
     procedure SetObject(AInstance: TPersistent; AInfo: PPropInfo; const AValue: String);
     function ObjectKind(AInstance: TPersistent; AInfo: PPropInfo; out AValue: String;
       out AOptions: TJSONArray): String;
     function PropToJSON(AInstance: TPersistent; AInfo: PPropInfo;
       const APath: String): TJSONObject;
-    procedure AddProps(AInstance: TPersistent; const APath: String; AList: TJSONArray);
+    procedure AddProps(AInstance: TPersistent; const APath: String; ADepth: Integer;
+      AList: TJSONArray);
+    function CommonProps(const ANames: array of String): TJSONArray;
   public
     constructor Create;
     destructor Destroy; override;
@@ -58,6 +62,9 @@ type
     function Add(const AClass, AParent: String; ALeft, ATop: Integer): String;
     procedure Delete(const AName: String);
     procedure Move(const AName: String; ALeft, ATop, AWidth, AHeight: Integer);
+    procedure Reorder(const AName, AStep: String);
+    procedure EditItem(const AName, AProp, AStep: String; AIndex: Integer);
+    function TakeWarning: String;
     procedure ShowPage(const AName: String; X, Y: Integer);
     function EventMethods: TJSONArray;
     function LinkEvent(const AName, AProp, AMethod: String): TJSONObject;
@@ -353,14 +360,107 @@ begin
   Result := Component.Name;
 end;
 
+{ AName: um ou vários, separados por vírgulas }
 procedure TPasCraftFormModel.Delete(const AName: String);
 var
   Component: TComponent;
+  Name: String;
+begin
+  if Find(AName.Split([','])[0]) = FForm then
+    raise EPasCraftHost.Create('O formulário não pode ser apagado.');
+  for Name in AName.Split([',']) do
+  begin
+    // Pode ter saído junto com o pai
+    Component := FForm.FindComponent(Name);
+    if Component <> nil then
+      DeleteComponent(Component);
+  end;
+end;
+
+function TPasCraftFormModel.TakeWarning: String;
+begin
+  Result := FWarning;
+  FWarning := '';
+end;
+
+{ Muda a ordem entre irmãos: "first", "last", "up" ou "down". Entre controles, o último
+  fica na frente }
+procedure TPasCraftFormModel.Reorder(const AName, AStep: String);
+var
+  Component: TComponent;
+  Control: TControl;
+
+  function Target(AIndex, ACount: Integer): Integer;
+  begin
+    case AStep of
+      'first': Result := 0;
+      'last': Result := ACount - 1;
+      'up': Result := AIndex - 1;
+    else
+      Result := AIndex + 1;
+    end;
+    if Result < 0 then
+      Result := 0;
+    if Result >= ACount then
+      Result := ACount - 1;
+  end;
+
 begin
   Component := Find(AName);
-  if Component = FForm then
-    raise EPasCraftHost.Create('O formulário não pode ser apagado.');
-  DeleteComponent(Component);
+  if (Component is TMenuItem) and (TMenuItem(Component).Parent <> nil) then
+    TMenuItem(Component).MenuIndex :=
+      Target(TMenuItem(Component).MenuIndex, TMenuItem(Component).Parent.Count)
+  else if (Component is TContainedAction) and (TContainedAction(Component).ActionList <> nil) then
+    TContainedAction(Component).Index := Target(TContainedAction(Component).Index,
+      TContainedAction(Component).ActionList.ActionCount)
+  else if (Component is TTabSheet) and (TTabSheet(Component).PageControl <> nil) then
+    TTabSheet(Component).PageIndex := Target(TTabSheet(Component).PageIndex,
+      TTabSheet(Component).PageControl.PageCount)
+  else if (Component is TControl) and (Component <> FForm) then
+  begin
+    Control := TControl(Component);
+    Control.Parent.SetControlIndex(Control,
+      Target(Control.Parent.GetControlIndex(Control), Control.Parent.ControlCount));
+  end
+  else
+    raise EPasCraftHost.CreateFmt('%s não tem uma ordem para mudar.', [Component.Name]);
+end;
+
+{ Itens de uma coleção, como as colunas de uma lista: "add", "delete", "up" ou "down" }
+procedure TPasCraftFormModel.EditItem(const AName, AProp, AStep: String; AIndex: Integer);
+var
+  Instance: TPersistent;
+  Info: PPropInfo;
+  Value: TObject;
+  Items: TCollection;
+begin
+  Resolve(AName, AProp, Instance, Info);
+  Value := nil;
+  if Info^.PropType^.Kind = tkClass then
+    Value := GetObjectProp(Instance, Info);
+  if not (Value is TCollection) then
+    raise EPasCraftHost.CreateFmt('%s não é uma lista de itens.', [AProp]);
+  Items := TCollection(Value);
+  if AStep = 'add' then
+  begin
+    Items.Add;
+    Exit;
+  end;
+  if (AIndex < 0) or (AIndex >= Items.Count) then
+    raise EPasCraftHost.CreateFmt('%s não tem o item %d.', [AProp, AIndex]);
+  case AStep of
+    'delete':
+      begin
+        ForgetEvents(Items.Items[AIndex]);
+        Items.Delete(AIndex);
+      end;
+    'up':
+      if AIndex > 0 then
+        Items.Items[AIndex].Index := AIndex - 1;
+    'down':
+      if AIndex < Items.Count - 1 then
+        Items.Items[AIndex].Index := AIndex + 1;
+  end;
 end;
 
 { A LCL solta os filhos em vez de apagá-los, e eles iriam para o .lfm sem pai }
@@ -538,7 +638,8 @@ var
   Info: PPropInfo;
   Prop, Method, Params, ResultType: String;
 begin
-  Component := Find(AName);
+  // Com vários selecionados, todos chamam o método do primeiro
+  Component := Find(AName.Split([','])[0]);
   Prop := AProp;
   if Prop = '' then
     Prop := DefaultEvent(Component);
@@ -565,13 +666,14 @@ begin
   Result := TJSONObject.Create(['name', Method, 'params', Params, 'result', ResultType]);
 end;
 
-{ "Font.Color": o objeto Font do componente e a propriedade Color dele }
+{ "Font.Color": o objeto Font do componente e a propriedade Color dele.
+  "Columns.0.Caption": o primeiro item de uma coleção }
 procedure TPasCraftFormModel.Resolve(const AName, AProp: String; out AInstance: TPersistent;
   out AInfo: PPropInfo);
 var
   Rest, Part: String;
   Next: TObject;
-  P: Integer;
+  P, Index: Integer;
 begin
   AInstance := Find(AName);
   Rest := AProp;
@@ -581,6 +683,15 @@ begin
       Part := Rest
     else
       Part := Copy(Rest, 1, P - 1);
+    if AInstance is TCollection then
+    begin
+      Index := StrToIntDef(Part, -1);
+      if (P = 0) or (Index < 0) or (Index >= TCollection(AInstance).Count) then
+        raise EPasCraftHost.CreateFmt('%s não tem a propriedade %s.', [AName, AProp]);
+      AInstance := TCollection(AInstance).Items[Index];
+      Rest := Copy(Rest, P + 1, MaxInt);
+      Continue;
+    end;
     AInfo := GetPropInfo(AInstance, Part);
     if AInfo = nil then
       raise EPasCraftHost.CreateFmt('%s não tem a propriedade %s.', [AName, AProp]);
@@ -624,6 +735,163 @@ begin
   end;
 end;
 
+type
+  // O que o texto de um nó ou de um item não guarda
+  TOldItem = record
+    Text: String;
+    Image, Selected, State: Integer;
+    Expanded, Used: Boolean;
+  end;
+  TOldItems = array of TOldItem;
+
+{ O item antigo com o mesmo texto. -1: não havia }
+function FindOld(var AItems: TOldItems; const AText: String): Integer;
+begin
+  for Result := 0 to High(AItems) do
+    if not AItems[Result].Used and (AItems[Result].Text = AText) then
+    begin
+      AItems[Result].Used := True;
+      Exit;
+    end;
+  Result := -1;
+end;
+
+{ Um nó por linha, com uma tabulação por nível }
+function TreeText(ANodes: TTreeNodes): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to ANodes.Count - 1 do
+    Result := Result + StringOfChar(#9, ANodes[I].Level) + ANodes[I].Text + #10;
+end;
+
+procedure SetTreeText(ANodes: TTreeNodes; const AText: String);
+var
+  Old: TOldItems;
+  Lines: TStringList;
+  Parents, Opened: TFPList;
+  Node: TTreeNode;
+  I, Level, Found: Integer;
+  Line: String;
+begin
+  Old := nil;
+  SetLength(Old, ANodes.Count);
+  for I := 0 to ANodes.Count - 1 do
+  begin
+    Old[I].Text := ANodes[I].Text;
+    Old[I].Image := ANodes[I].ImageIndex;
+    Old[I].Selected := ANodes[I].SelectedIndex;
+    Old[I].State := ANodes[I].StateIndex;
+    Old[I].Expanded := ANodes[I].Expanded;
+    Old[I].Used := False;
+  end;
+  Lines := TStringList.Create;
+  Parents := TFPList.Create;
+  Opened := TFPList.Create;
+  ANodes.BeginUpdate;
+  try
+    Lines.Text := AText;
+    ANodes.Clear;
+    for Line in Lines do
+    begin
+      if Trim(Line) = '' then
+        Continue;
+      Level := 0;
+      while (Level < Length(Line)) and (Line[Level + 1] = #9) do
+        Inc(Level);
+      I := Level;
+      // Um nível só pode começar logo abaixo do anterior
+      if Level > Parents.Count then
+        Level := Parents.Count;
+      Node := nil;
+      if Level > 0 then
+        Node := TTreeNode(Parents[Level - 1]);
+      Node := ANodes.AddChild(Node, Copy(Line, I + 1, MaxInt));
+      Parents.Count := Level;
+      Parents.Add(Node);
+      Found := FindOld(Old, Node.Text);
+      if Found >= 0 then
+      begin
+        Node.ImageIndex := Old[Found].Image;
+        Node.SelectedIndex := Old[Found].Selected;
+        Node.StateIndex := Old[Found].State;
+        if not Old[Found].Expanded then
+          Continue;
+      end;
+      Opened.Add(Node);
+    end;
+    // Só depois que os filhos existem. Os nós novos aparecem abertos
+    for I := 0 to Opened.Count - 1 do
+      TTreeNode(Opened[I]).Expanded := TTreeNode(Opened[I]).HasChildren;
+  finally
+    ANodes.EndUpdate;
+    Opened.Free;
+    Parents.Free;
+    Lines.Free;
+  end;
+end;
+
+{ Um item por linha, com as outras colunas separadas por tabulações }
+function ListText(AItems: TListItems): String;
+var
+  I, J: Integer;
+begin
+  Result := '';
+  for I := 0 to AItems.Count - 1 do
+  begin
+    Result := Result + AItems[I].Caption;
+    for J := 0 to AItems[I].SubItems.Count - 1 do
+      Result := Result + #9 + AItems[I].SubItems[J];
+    Result := Result + #10;
+  end;
+end;
+
+procedure SetListText(AItems: TListItems; const AText: String);
+var
+  Old: TOldItems;
+  Lines: TStringList;
+  Item: TListItem;
+  Parts: TStringArray;
+  I, Found: Integer;
+  Line: String;
+begin
+  Old := nil;
+  SetLength(Old, AItems.Count);
+  for I := 0 to AItems.Count - 1 do
+  begin
+    Old[I].Text := AItems[I].Caption;
+    Old[I].Image := AItems[I].ImageIndex;
+    Old[I].State := AItems[I].StateIndex;
+    Old[I].Used := False;
+  end;
+  Lines := TStringList.Create;
+  AItems.BeginUpdate;
+  try
+    Lines.Text := AText;
+    AItems.Clear;
+    for Line in Lines do
+    begin
+      if Trim(Line) = '' then
+        Continue;
+      Parts := Line.Split([#9]);
+      Item := AItems.Add;
+      Item.Caption := Parts[0];
+      for I := 1 to High(Parts) do
+        Item.SubItems.Add(Parts[I]);
+      Found := FindOld(Old, Parts[0]);
+      if Found >= 0 then
+      begin
+        Item.ImageIndex := Old[Found].Image;
+        Item.StateIndex := Old[Found].State;
+      end;
+    end;
+  finally
+    AItems.EndUpdate;
+    Lines.Free;
+  end;
+end;
+
 procedure TPasCraftFormModel.SetObject(AInstance: TPersistent; AInfo: PPropInfo;
   const AValue: String);
 var
@@ -644,13 +912,46 @@ begin
   Value := GetObjectProp(AInstance, AInfo);
   if Value is TStrings then
     TStrings(Value).Text := AValue
+  else if Value is TTreeNodes then
+    SetTreeText(TTreeNodes(Value), AValue)
+  else if Value is TListItems then
+    SetListText(TListItems(Value), AValue)
   else if (Value is TPicture) or (Value is TGraphic) then
     LoadGraphic(Value, AValue)
   else
     raise EPasCraftHost.CreateFmt('%s ainda não pode ser editada.', [AInfo^.Name]);
 end;
 
+{ AName: um ou vários, separados por vírgulas. Com vários, um que não aceita o valor não
+  impede os outros }
 procedure TPasCraftFormModel.SetProp(const AName, AProp, AValue: String);
+var
+  Names: TStringArray;
+  Name: String;
+  Done: Integer;
+begin
+  Names := AName.Split([',']);
+  if Length(Names) <= 1 then
+  begin
+    SetOne(AName, AProp, AValue);
+    Exit;
+  end;
+  if SameText(AProp, 'Name') then
+    raise EPasCraftHost.Create('Cada componente precisa de um nome diferente.');
+  Done := 0;
+  for Name in Names do
+    try
+      SetOne(Name, AProp, AValue);
+      Inc(Done);
+    except
+      on E: Exception do
+        FWarning := E.Message;
+    end;
+  if Done = 0 then
+    raise EPasCraftHost.Create(TakeWarning);
+end;
+
+procedure TPasCraftFormModel.SetOne(const AName, AProp, AValue: String);
 var
   Instance: TPersistent;
   Info: PPropInfo;
@@ -744,7 +1045,16 @@ begin
     if not (Component is TControl) then
     begin
       if Component.GetParentComponent <> nil then
-        Item.Add('parent', Component.GetParentComponent.Name)
+      begin
+        Item.Add('parent', Component.GetParentComponent.Name);
+        if Component is TMenuItem then
+        begin
+          Item.Add('caption', TMenuItem(Component).Caption);
+          Item.Add('index', TMenuItem(Component).MenuIndex);
+          if TMenuItem(Component).ShortCut <> 0 then
+            Item.Add('shortcut', ShortCutToText(TMenuItem(Component).ShortCut));
+        end;
+      end
       else if not Component.HasParent then
       begin
         // Aparece só no designer, como um ícone
@@ -768,6 +1078,7 @@ begin
     Origin := FForm.ScreenToClient(
       Control.Parent.ClientToScreen(Point(Control.Left, Control.Top)));
     Item.Add('parent', Control.Parent.Name);
+    Item.Add('index', Control.Parent.GetControlIndex(Control));
     Item.Add('left', Control.Left);
     Item.Add('top', Control.Top);
     Item.Add('x', Origin.X);
@@ -819,6 +1130,21 @@ begin
     AValue := TStrings(Value).Text;
     Exit('lines');
   end;
+  if Value is TTreeNodes then
+  begin
+    AValue := TreeText(TTreeNodes(Value));
+    Exit('tree');
+  end;
+  if Value is TListItems then
+  begin
+    AValue := ListText(TListItems(Value));
+    Exit('items');
+  end;
+  if Value is TCollection then
+  begin
+    AValue := IntToStr(TCollection(Value).Count);
+    Exit('collection');
+  end;
   if (Value is TPicture) or (Value is TGraphic) then
   begin
     if Value is TPicture then
@@ -830,10 +1156,21 @@ begin
       AValue := Format('%d x %d', [Graphic.Width, Graphic.Height]);
     Exit('picture');
   end;
-  if (Value is TPersistent) and not (Value is TCollection) and
+  if (Value is TPersistent) and
      (GetTypeData(PTypeInfo(Value.ClassInfo))^.PropCount > 0) then
     Exit('group');
   Result := 'readonly';
+end;
+
+{ "Columns.0.Width" }
+function InCollection(const APath: String): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(APath) - 1 do
+    if (APath[I] = '.') and (APath[I + 1] in ['0'..'9']) then
+      Exit(True);
+  Result := False;
 end;
 
 type
@@ -889,7 +1226,11 @@ begin
         Number := GetOrdProp(AInstance, AInfo);
         ToIdent := FindIntToIdent(AInfo^.PropType);
         if AInfo^.PropType = TypeInfo(TShortCut) then
-          Value := ShortCutToTextRaw(TShortCut(Number))
+        begin
+          Value := '';
+          if Number <> 0 then
+            Value := ShortCutToTextRaw(TShortCut(Number));
+        end
         else if (ToIdent = nil) or not ToIdent(LongInt(Number), Value) then
           Value := IntToStr(Number);
         if AInfo^.PropType = TypeInfo(TCursor) then
@@ -953,23 +1294,20 @@ end;
 
 { As propriedades de um objeto e, logo depois de cada grupo, as que estão dentro dele }
 procedure TPasCraftFormModel.AddProps(AInstance: TPersistent; const APath: String;
-  AList: TJSONArray);
+  ADepth: Integer; AList: TJSONArray);
 const
   MaxDepth = 3;
 var
   List: PPropList;
   Info: PPropInfo;
-  I, J, Count, Depth: Integer;
+  I, J, Count: Integer;
   Item: TJSONObject;
+  Items: TCollection;
   Path: String;
 begin
   Count := GetPropList(AInstance, List);
   if Count = 0 then
     Exit;
-  Depth := 1;
-  for I := 1 to Length(APath) do
-    if APath[I] = '.' then
-      Inc(Depth);
   try
     // Em ordem alfabética, como no Lazarus
     for I := 1 to Count - 1 do
@@ -997,18 +1335,75 @@ begin
           Item := TJSONObject.Create(['name', Path, 'kind', 'readonly', 'value', E.Message]);
       end;
       AList.Add(Item);
-      if (Item.Get('kind', '') = 'group') and (Depth < MaxDepth) then
-        AddProps(TPersistent(GetObjectProp(AInstance, Info)), Path + '.', AList);
+      if (Item.Get('kind', '') = 'group') and (ADepth < MaxDepth) then
+        AddProps(TPersistent(GetObjectProp(AInstance, Info)), Path + '.', ADepth + 1, AList);
+      if Item.Get('kind', '') = 'collection' then
+      begin
+        Items := TCollection(GetObjectProp(AInstance, Info));
+        for J := 0 to Items.Count - 1 do
+        begin
+          AList.Add(TJSONObject.Create(['name', Path + '.' + IntToStr(J), 'kind', 'item',
+            'value', Items.Items[J].DisplayName]));
+          AddProps(Items.Items[J], Path + '.' + IntToStr(J) + '.', ADepth, AList);
+        end;
+      end;
     end;
   finally
     FreeMem(List);
   end;
 end;
 
-function TPasCraftFormModel.PropsToJSON(const AName: String): TJSONArray;
+{ O que todos têm. Um valor que não é o mesmo em todos vem vazio }
+function TPasCraftFormModel.CommonProps(const ANames: array of String): TJSONArray;
+var
+  Others: TJSONArray;
+  Item, Other: TJSONObject;
+  I, J, K: Integer;
+  Kind: String;
 begin
   Result := TJSONArray.Create;
-  AddProps(Find(AName), '', Result);
+  AddProps(Find(ANames[0]), '', 1, Result);
+  for K := 1 to High(ANames) do
+  begin
+    Others := TJSONArray.Create;
+    try
+      AddProps(Find(ANames[K]), '', 1, Others);
+      for I := Result.Count - 1 downto 0 do
+      begin
+        Item := Result.Objects[I];
+        Kind := Item.Get('kind', '');
+        Other := nil;
+        // Os itens de uma coleção são de cada componente
+        if (Item.Get('name', '') <> 'Name') and (Kind <> 'collection') and
+           not InCollection(Item.Get('name', '')) then
+          for J := 0 to Others.Count - 1 do
+            if (Others.Objects[J].Get('name', '') = Item.Get('name', '')) and
+               (Others.Objects[J].Get('kind', '') = Kind) then
+            begin
+              Other := Others.Objects[J];
+              Break;
+            end;
+        if Other = nil then
+          Result.Delete(I)
+        else if Other.Get('value', '') <> Item.Get('value', '') then
+        begin
+          Item.Strings['value'] := '';
+          Item.Strings['color'] := '';
+        end;
+      end;
+    finally
+      Others.Free;
+    end;
+  end;
+end;
+
+{ AName: um ou vários, separados por vírgulas. Vazio: o formulário }
+function TPasCraftFormModel.PropsToJSON(const AName: String): TJSONArray;
+begin
+  if Pos(',', AName) > 0 then
+    Exit(CommonProps(AName.Split([','])));
+  Result := TJSONArray.Create;
+  AddProps(Find(AName), '', 1, Result);
 end;
 
 end.

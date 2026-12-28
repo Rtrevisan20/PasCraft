@@ -6,7 +6,7 @@ use std::process::Command as Process;
 use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
-use eframe::egui::{Event, Key, Modifiers};
+use eframe::egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2};
 use pascraft::controller::pascraft_designer::{Action, HostStatus};
 use pascraft::controller::pascraft_workspace::Command;
 
@@ -281,5 +281,279 @@ fn handles_icons_menus_and_pages() {
     assert!(window.designer().design.components.is_empty());
     let code = window.code();
     assert!(!code.contains("TabSheet") && !code.contains("MenuItem"), "{code}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn select(window: &mut Window, names: &str) {
+    window.run(Command::Design(Action::Select(names.into())));
+    assert_eq!(window.designer().design.selected_names(), names);
+}
+
+/// Um clique com Ctrl.
+fn ctrl_click(window: &mut Window, pos: Pos2) {
+    window.frame(vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        window.frame(vec![
+            Event::Key {
+                key: Key::F24,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            },
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::COMMAND,
+            },
+        ]);
+    }
+    window.settle();
+}
+
+fn drag(window: &mut Window, from: Pos2, to: Pos2) {
+    window.time += 5.0;
+    window.button(from, true);
+    window.frame(vec![Event::PointerMoved(from + (to - from) / 2.0)]);
+    window.settle();
+    window.frame(vec![Event::PointerMoved(to)]);
+    window.button(to, false);
+    window.settle();
+}
+
+#[test]
+fn selects_and_changes_many() {
+    let dir = temp_dir("many");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 40.0);
+    window.add("TButton", 160.0, 80.0);
+    window.add("TEdit", 40.0, 200.0);
+    let names = |w: &Window| w.designer().design.selected_names();
+
+    // O retângulo pega os dois botões
+    let (from, to) = (window.at(20.0, 20.0), window.at(250.0, 130.0));
+    drag(&mut window, from, to);
+    assert_eq!(names(&window), "Button1,Button2");
+    // Arrastar um leva os dois, em um passo só
+    let before = window.lfm();
+    let (from, to) = (window.at(170.0, 90.0), window.at(186.0, 122.0));
+    drag(&mut window, from, to);
+    assert_eq!((window.position("Button1"), window.position("Button2")), ((56, 72), (176, 112)));
+    assert_eq!(names(&window), "Button1,Button2");
+    window.run(Command::Design(Action::Undo));
+    assert_eq!((window.lfm(), names(&window)), (before, "Button1,Button2".into()));
+    window.key(Key::ArrowRight);
+    assert_eq!((window.position("Button1"), window.position("Button2")), ((41, 40), (161, 80)));
+
+    // Uma propriedade em todos; o que é diferente vem vazio
+    assert_eq!((value(&window, "Caption"), value(&window, "Width")), (String::new(), "75".into()));
+    assert!(window.designer().design.props.iter().all(|p| p.name != "Name"));
+    window.run(Command::Design(Action::SetProperty {
+        name: names(&window),
+        prop: "Caption".into(),
+        value: "Igual".into(),
+        gesture: 0,
+    }));
+    assert_eq!(window.lfm().matches("Caption = 'Igual'").count(), 2);
+    let edit = window.at(50.0, 210.0);
+    window.time += 5.0;
+    ctrl_click(&mut window, edit);
+    assert_eq!(names(&window), "Button1,Button2,Edit1");
+    assert!(window.designer().design.props.iter().any(|p| p.name == "Font.Color"));
+    // Os três chamam o mesmo método
+    window.run(Command::Design(Action::LinkEvent {
+        name: names(&window),
+        prop: "OnClick".into(),
+        method: String::new(),
+    }));
+    assert_eq!(window.lfm().matches("OnClick = Button1Click").count(), 3);
+    window.run(Command::ShowForm(true));
+
+    // Soltar sem mover escolhe só aquele
+    window.time += 5.0;
+    let button = window.at(170.0, 90.0);
+    window.click(button);
+    assert_eq!(names(&window), "Button2");
+    window.key_with(Key::A, Modifiers::COMMAND);
+    assert_eq!(names(&window).split(',').count(), 3);
+    window.key(Key::Delete);
+    assert!(window.designer().design.components.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// O texto que foi para a área de transferência.
+fn copied(window: &mut Window, event: Event) -> String {
+    let output = window.frame_output(vec![event]);
+    let copied = output.platform_output.commands.iter().find_map(|c| match c {
+        OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    });
+    window.settle();
+    copied.expect("nada foi copiado")
+}
+
+#[test]
+fn copies_cuts_and_pastes() {
+    let dir = temp_dir("paste");
+    let mut window = Window::new_project(&dir);
+    window.add("TPopupMenu", 300.0, 200.0);
+    add_item(&mut window, "TMenuItem", "PopupMenu1");
+    window.add("TPanel", 40.0, 40.0);
+    window.set("PopupMenu", "PopupMenu1");
+    window.add("TButton", 56.0, 56.0);
+    window.run(Command::Design(Action::LinkEvent {
+        name: "Button1".into(),
+        prop: String::new(),
+        method: String::new(),
+    }));
+    window.run(Command::ShowForm(true));
+    window.time += 5.0;
+    let panel = window.at(200.0, 50.0);
+    window.click(panel);
+    assert_eq!(window.designer().design.selected, "Panel1");
+    let text = copied(&mut window, Event::Copy);
+    window.frame(vec![Event::Paste(text.clone())]);
+    window.settle();
+    assert_eq!(window.designer().message, "");
+    assert_eq!(window.designer().design.selected, "Panel2");
+    assert_eq!(window.position("Panel2"), (48, 48));
+    assert_eq!(window.designer().design.find("Button2").unwrap().parent, "Panel2");
+    assert!(window.code().contains("Panel2: TPanel;") && window.code().contains("Button2: TButton;"));
+    let lfm = window.lfm();
+    assert_eq!(lfm.matches("OnClick = Button1Click").count(), 2, "{lfm}");
+    assert_eq!(lfm.matches("PopupMenu = PopupMenu1").count(), 2);
+
+    // Recortar o menu e colar de volta mantém o nome e os itens
+    select(&mut window, "PopupMenu1");
+    let menu = copied(&mut window, Event::Cut);
+    assert!(window.designer().design.find("MenuItem1").is_none());
+    window.run(Command::Design(Action::Paste(menu)));
+    assert_eq!(window.designer().design.find("MenuItem1").unwrap().parent, "PopupMenu1");
+
+    window.run(Command::Design(Action::Paste("um texto qualquer".into())));
+    assert!(window.designer().message.contains("não tem componentes"));
+
+    // Em outro formulário, o método e o menu não existem
+    for name in ["pas", "lfm"] {
+        let text = if name == "pas" {
+            "unit unit2;\ninterface\nuses Forms;\ntype\n  TForm2 = class(TForm)\n  private\n  end;\nimplementation\n{$R *.lfm}\nend.\n"
+        } else {
+            "object Form2: TForm2\n  Left = 0\n  Height = 240\n  Top = 0\n  Width = 320\nend\n"
+        };
+        std::fs::write(dir.join(format!("unit2.{name}")), text).unwrap();
+    }
+    window.run(Command::Open(dir.join("unit2.lfm")));
+    window.run(Command::Design(Action::Paste(text)));
+    assert_eq!(window.designer().message, "");
+    assert_eq!(window.designer().design.selected, "Panel1");
+    let lfm = window.lfm();
+    assert!(!lfm.contains("OnClick") && !lfm.contains("PopupMenu"), "{lfm}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn edits_the_menu_on_the_form() {
+    let dir = temp_dir("menu");
+    let mut window = Window::new_project(&dir);
+    window.add("TMainMenu", 300.0, 200.0);
+    assert_eq!(window.designer().design.menu, "MainMenu1");
+    let new_item = |window: &mut Window, x: f32, y: f32| {
+        window.time += 5.0;
+        let pos = window.at(x, y);
+        window.click(pos);
+    };
+    // "Novo item", na barra e no menu aberto
+    new_item(&mut window, 20.0, -10.0);
+    assert_eq!(window.designer().design.selected, "MenuItem1");
+    window.set("Caption", "&Arquivo");
+    new_item(&mut window, 20.0, 10.0);
+    assert_eq!(window.designer().design.find("MenuItem2").unwrap().parent, "MenuItem1");
+    window.set("Caption", "Sair");
+    assert_eq!(value(&window, "ShortCut"), "");
+    window.set("ShortCut", "Ctrl+Q");
+    new_item(&mut window, 20.0, 32.0);
+    let order = |w: &Window| -> Vec<String> {
+        w.designer().design.menu_items("MenuItem1").iter().map(|i| i.name.clone()).collect()
+    };
+    assert_eq!(order(&window), ["MenuItem2", "MenuItem3"]);
+    window.run(Command::Design(Action::Reorder { name: "MenuItem3".into(), step: "up" }));
+    assert_eq!(order(&window), ["MenuItem3", "MenuItem2"]);
+    let lfm = window.lfm();
+    assert!(lfm.find("MenuItem3").unwrap() < lfm.find("MenuItem2").unwrap(), "{lfm}");
+    // As setas não movem um item, e dois cliques criam o evento
+    window.key(Key::ArrowDown);
+    assert_eq!(window.designer().message, "");
+    let exit = window.at(20.0, 32.0);
+    window.double_click(exit);
+    let selected = &window.designer().design.selected;
+    let code = window.code();
+    let created = code.contains("procedure TForm1.MenuItem2Click(Sender: TObject);");
+    assert!(created, "{selected} {:?} {} {code}", window.designer().message, window.lfm());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn edit_item(window: &mut Window, prop: &str, step: &'static str, index: usize) {
+    let name = window.designer().design.selected.clone();
+    window.run(Command::Design(Action::EditItem { name, prop: prop.into(), step, index }));
+    assert_eq!(window.designer().message, "");
+}
+
+#[test]
+fn edits_lists_columns_and_trees() {
+    let dir = temp_dir("lists");
+    let mut window = Window::new_project(&dir);
+    window.add("TListView", 16.0, 16.0);
+    window.set("ViewStyle", "vsReport");
+    edit_item(&mut window, "Columns", "add", 0);
+    edit_item(&mut window, "Columns", "add", 0);
+    window.set("Columns.0.Caption", "Nome");
+    window.set("Columns.1.Caption", "Preço");
+    window.set("Columns.1.Width", "120");
+    assert_eq!((value(&window, "Columns"), value(&window, "Columns.0")), ("2".into(), "Nome".into()));
+    edit_item(&mut window, "Columns", "up", 1);
+    assert_eq!(value(&window, "Columns.0.Caption"), "Preço");
+    edit_item(&mut window, "Columns", "delete", 1);
+    assert_eq!(value(&window, "Columns"), "1");
+    window.set("Items", "Café\t10\nPão\t2");
+    assert_eq!(value(&window, "Items"), "Café\t10\nPão\t2\n");
+    window.set("Columns.9.Caption", "x");
+    assert!(window.designer().message.contains("Columns.9"));
+
+    window.add("TTreeView", 300.0, 16.0);
+    window.set("Items", "Raiz\n\tFilho ação\n\t\tNeto\nOutra\n\t\t\tMuito fundo");
+    let tree = "Raiz\n\tFilho ação\n\t\tNeto\nOutra\n\tMuito fundo\n";
+    assert_eq!(value(&window, "Items"), tree);
+
+    // O que foi gravado volta igual
+    window.run(Command::Save { overwrite: false });
+    window.run(Command::Close(0));
+    window.run(Command::Open(dir.join("unit1.lfm")));
+    select(&mut window, "TreeView1");
+    assert_eq!(value(&window, "Items"), tree);
+    select(&mut window, "ListView1");
+    assert_eq!(value(&window, "Items"), "Café\t10\nPão\t2\n");
+    assert_eq!(value(&window, "Columns.0.Width"), "120");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn changes_what_is_in_front() {
+    let dir = temp_dir("front");
+    let mut window = Window::new_project(&dir);
+    window.add("TPanel", 40.0, 40.0);
+    select(&mut window, "");
+    window.run(Command::Design(Action::Add {
+        class: "TPanel".into(),
+        parent: String::new(),
+        left: 60,
+        top: 50,
+    }));
+    let at = |w: &Window| w.designer().design.component_at(100, 70).unwrap().name.clone();
+    assert_eq!(at(&window), "Panel2");
+    window.run(Command::Design(Action::Reorder { name: "Panel1".into(), step: "last" }));
+    assert_eq!(at(&window), "Panel1");
+    window.run(Command::Design(Action::Undo));
+    assert_eq!(at(&window), "Panel2");
     std::fs::remove_dir_all(dir).unwrap();
 }
