@@ -235,6 +235,8 @@ impl PasCraftMainView {
         }
         if self.dock.dragging.is_some() {
             self.dock.dragging = None;
+        } else if self.dock.over.is_some() && !self.inspector.is_editing() {
+            self.dock.over = None;
         } else if self.new_project.draft.is_some() {
             self.new_project.draft = None;
         } else if self.packages.open {
@@ -358,7 +360,7 @@ impl PasCraftMainView {
                         let mut open = !layout.is_closed(panel);
                         let item = ui.checkbox(&mut open, panel.title());
                         if item.changed() {
-                            if open { layout.open(panel) } else { layout.close(panel) }
+                            if open { self.dock.bring(layout, panel) } else { layout.close(panel) }
                         }
                         with_hint(item, panel.when());
                     }
@@ -824,7 +826,7 @@ impl PasCraftMainView {
         let messages = &self.workspace.messages;
         let new = messages.get(self.last_messages..).unwrap_or(messages);
         if new.iter().any(|m| m.severity == Severity::Error) {
-            layout.open(Panel::Messages);
+            self.dock.bring(layout, Panel::Messages);
         }
         self.last_messages = messages.len();
     }
@@ -1314,12 +1316,22 @@ impl PasCraftMainView {
         // Saem daqui enquanto os painéis usam o resto da janela
         let mut dock = std::mem::take(&mut self.dock);
         let mut layout = std::mem::take(&mut self.workspace.options.options.layout);
+        let mut inspected = false;
         let closed = dock.show(ui, &mut layout, &ready, &mut |ui, part| match part {
             Part::Center => self.middle(ui, &mut commands),
-            Part::Panel(panel) => self.panel(ui, panel, &mut commands),
+            Part::Panel(panel) => {
+                inspected |= panel == Panel::Inspector;
+                self.panel(ui, panel, &mut commands);
+            }
             Part::Header(panel) => self.panel_header(ui, panel, &mut commands),
         });
         self.dock = dock;
+        // O Inspetor saiu da tela com um valor digitado: vale como sair do campo
+        if form && !inspected {
+            let mut actions = Vec::new();
+            self.inspector.confirm(&self.workspace.designer, &mut actions);
+            commands.extend(actions.into_iter().map(Command::Design));
+        }
         if closed == Some(Panel::Search) {
             // Os resultados acabam aqui; a próxima busca abre o painel de novo
             layout.open(Panel::Search);
@@ -1360,7 +1372,9 @@ impl PasCraftMainView {
         let acted = !commands.is_empty();
         for command in commands {
             match command {
-                Command::SearchProject(_) => self.workspace.options.options.layout.open(Panel::Search),
+                Command::SearchProject(_) => {
+                    self.dock.bring(&mut self.workspace.options.options.layout, Panel::Search);
+                }
                 Command::Compile | Command::Run | Command::Debug => {
                     self.workspace.options.options.layout.open(Panel::Messages);
                 }

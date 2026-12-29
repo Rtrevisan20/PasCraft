@@ -96,7 +96,32 @@ fn toggle_item(prop: &Property, item: &str) -> String {
     format!("[{}]", list.join(","))
 }
 
+/// O que fazer com o texto digitado em uma propriedade.
+fn typed(component: &str, prop: &Property, text: String) -> Action {
+    let (name, prop_name) = (component.to_owned(), prop.name.clone());
+    // Sem nome, o evento só é desligado; o método fica no código
+    if prop.kind == "event" && !text.trim().is_empty() {
+        Action::LinkEvent { name, prop: prop_name, method: text }
+    } else {
+        Action::SetProperty { name, prop: prop_name, value: text, gesture: 0 }
+    }
+}
+
 impl PasCraftInspectorView {
+    pub fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    /// Confirma o texto digitado quando o painel deixa de aparecer.
+    pub fn confirm(&mut self, controller: &PasCraftDesigner, actions: &mut Vec<Action>) {
+        let Some((component, name, text)) = self.editing.take() else { return };
+        let design = &controller.design;
+        let prop = design.props.iter().find(|p| p.name == name && p.value != text);
+        if let Some(prop) = prop.filter(|_| design.selected == component) {
+            actions.push(typed(&component, prop, text));
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -368,14 +393,7 @@ impl PasCraftInspectorView {
             if is_editing {
                 self.editing = None;
                 if text != prop.value && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                    let (name, prop_name) = (component.to_owned(), prop.name.clone());
-                    // Sem nome, o evento só é desligado; o método fica no código
-                    let link = prop.kind == "event" && !text.trim().is_empty();
-                    actions.push(if link {
-                        Action::LinkEvent { name, prop: prop_name, method: text }
-                    } else {
-                        Action::SetProperty { name, prop: prop_name, value: text, gesture: 0 }
-                    });
+                    actions.push(typed(component, prop, text));
                 }
             }
         } else if response.changed() {

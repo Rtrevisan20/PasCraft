@@ -83,6 +83,9 @@ pub struct Group {
     pub active: Panel,
     /// A parte da região que fica com ele, comparada com a dos outros.
     pub weight: f32,
+    /// Na borda da janela só ficam as abas dele; o clique abre o painel por cima do editor.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -108,6 +111,7 @@ impl Default for Layout {
             panels: panels.to_vec(),
             active: panels[0],
             weight,
+            hidden: false,
         };
         let states = Panel::ALL.map(|panel| {
             let (width, height) = panel.usual_size();
@@ -177,6 +181,8 @@ pub struct Arranged {
     pub groups: Vec<(usize, Place)>,
     /// O lugar é a linha da divisão, sem espessura.
     pub splits: Vec<(Split, Place)>,
+    /// As faixas nas bordas, com os grupos ocultos de cada uma.
+    pub strips: Vec<(Region, Place, Vec<usize>)>,
 }
 
 /// Onde soltar um painel.
@@ -196,6 +202,8 @@ const SMALLEST: (f32, f32) = (120.0, 60.0);
 const EDGE: f32 = 28.0;
 /// O título do painel, com a margem do cartão.
 const TITLE: f32 = 34.0;
+/// A espessura da faixa de abas na borda.
+const STRIP: f32 = 28.0;
 
 impl Layout {
     /// Um arquivo de outra versão, ou mexido à mão, não pode sumir com um painel.
@@ -254,6 +262,23 @@ impl Layout {
         }
     }
 
+    fn group_of(&self, panel: Panel) -> Option<usize> {
+        self.groups.iter().position(|g| g.panels.contains(&panel))
+    }
+
+    /// Só a aba dele aparece, em uma borda.
+    pub fn is_hidden(&self, panel: Panel) -> bool {
+        self.group_of(panel).is_some_and(|g| self.groups[g].hidden)
+    }
+
+    /// Esconde na borda, ou volta a fixar, o painel e os que dividem as abas com ele.
+    pub fn hide(&mut self, panel: Panel, hidden: bool) {
+        if let Some(group) = self.group_of(panel) {
+            self.groups[group].hidden = hidden;
+            self.groups[group].active = panel;
+        }
+    }
+
     /// Os que aparecem neste grupo. `ready`: os que têm o que mostrar agora.
     pub fn shown(&self, group: usize, ready: &[Panel]) -> Vec<Panel> {
         let panels = self.groups[group].panels.iter().copied();
@@ -268,7 +293,7 @@ impl Layout {
     }
 
     fn visible(&self, region: Region, ready: &[Panel]) -> Vec<usize> {
-        let all = self.groups.iter().enumerate().filter(|(_, g)| g.region == region);
+        let all = self.groups.iter().enumerate().filter(|(_, g)| g.region == region && !g.hidden);
         all.map(|(index, _)| index).filter(|i| !self.shown(*i, ready).is_empty()).collect()
     }
 
@@ -283,8 +308,72 @@ impl Layout {
         groups.flat_map(|g| self.shown(g, ready)).map(|p| self.size_of(p, region.is_side())).fold(0.0, f32::max)
     }
 
-    pub fn arrange(&self, area: Place, ready: &[Panel]) -> Arranged {
-        let mut result = Arranged { area, center: area, ..Arranged::default() };
+    /// Tira da janela as faixas das bordas que têm algum grupo oculto.
+    fn strips(&self, area: &mut Place, ready: &[Panel]) -> Vec<(Region, Place, Vec<usize>)> {
+        let mut strips = Vec::new();
+        for region in [Region::Top, Region::Bottom, Region::Left, Region::Right] {
+            // Os dois de baixo dividem a mesma borda
+            let here = |g: &Group| g.region == region || region == Region::Bottom && g.region == Region::Below;
+            let groups = self.groups.iter().enumerate().filter(|(_, g)| g.hidden && here(g));
+            let groups: Vec<_> = groups.map(|(i, _)| i).filter(|i| !self.shown(*i, ready).is_empty()).collect();
+            if groups.is_empty() {
+                continue;
+            }
+            let mut place = *area;
+            match region {
+                Region::Left => (area.left, place.right) = (area.left + STRIP, area.left + STRIP),
+                Region::Right => (area.right, place.left) = (area.right - STRIP, area.right - STRIP),
+                Region::Top => (area.top, place.bottom) = (area.top + STRIP, area.top + STRIP),
+                _ => (area.bottom, place.top) = (area.bottom - STRIP, area.bottom - STRIP),
+            }
+            strips.push((region, place, groups));
+        }
+        strips
+    }
+
+    /// Onde um painel oculto abre, e a divisão que muda o tamanho dele.
+    pub fn over(&self, panel: Panel, now: &Arranged) -> Option<(Place, Place)> {
+        let region = self.groups[self.group_of(panel)?].region;
+        let size = self.size_of(panel, region.is_side());
+        let mut place = now.area;
+        let (width, height) = (size.min(place.width() * 0.9), size.min(place.height() * 0.9));
+        match region {
+            Region::Left => place.right = place.left + width,
+            Region::Right => place.left = place.right - width,
+            Region::Top => place.bottom = place.top + height,
+            Region::Below | Region::Bottom => place.top = place.bottom - height,
+        }
+        let mut line = place;
+        match region {
+            Region::Left => line.left = place.right,
+            Region::Right => line.right = place.left,
+            Region::Top => line.top = place.bottom,
+            Region::Below | Region::Bottom => line.bottom = place.top,
+        }
+        Some((place, line))
+    }
+
+    /// Leva até o mouse a divisão de um painel aberto por cima do editor.
+    pub fn resize_over(&mut self, panel: Panel, x: f32, y: f32, now: &Arranged) {
+        let Some(group) = self.group_of(panel) else { return };
+        let (area, region) = (now.area, self.groups[group].region);
+        let size = match region {
+            Region::Left => x - area.left,
+            Region::Right => area.right - x,
+            Region::Top => y - area.top,
+            Region::Below | Region::Bottom => area.bottom - y,
+        };
+        let Some(state) = self.states.iter_mut().find(|s| s.panel == panel) else { return };
+        if region.is_side() {
+            state.width = size.clamp(SMALLEST.0, (area.width() * 0.9).max(SMALLEST.0));
+        } else {
+            state.height = size.clamp(SMALLEST.1, (area.height() * 0.9).max(SMALLEST.1));
+        }
+    }
+
+    pub fn arrange(&self, mut area: Place, ready: &[Panel]) -> Arranged {
+        let strips = self.strips(&mut area, ready);
+        let mut result = Arranged { area, center: area, strips, ..Arranged::default() };
         let [left, right, top, below, bottom] = Region::ALL.map(|r| self.region_size(r, ready));
         // Em uma janela pequena todos encolhem, e o editor não some
         let fit = |total: f32, room: f32| if total > room { (room / total).max(0.0) } else { 1.0 };
@@ -462,7 +551,7 @@ impl Layout {
             let weights: Vec<f32> = groups.iter().filter(|g| g.region == region).map(|g| g.weight).collect();
             if weights.is_empty() { 1.0 } else { weights.iter().sum::<f32>() / weights.len() as f32 }
         };
-        let new = |region, weight| Group { region, panels: vec![panel], active: panel, weight };
+        let new = |region, weight| Group { region, panels: vec![panel], active: panel, weight, hidden: false };
         match target {
             Target::Tabs(group) => self.groups[group].panels.push(panel),
             Target::Beside(group, before) => {
@@ -553,6 +642,36 @@ mod tests {
         assert_eq!(place(&layout, Search, &ready), before);
         layout.close(Project);
         assert_eq!(layout.arrange(AREA, &ready).center.left, 0.0);
+    }
+
+    #[test]
+    fn hides_on_the_edge_and_opens_over_the_editor() {
+        let ready = [Project, Inspector, Palette, Messages, Search];
+        let mut layout = Layout::default();
+        layout.hide(Palette, true);
+        layout.hide(Search, true);
+        let now = layout.arrange(AREA, &ready);
+        assert_eq!(now.area, Place { right: 1200.0 - STRIP, bottom: 800.0 - STRIP, ..AREA });
+        assert_eq!(now.center, Place { left: 300.0, ..now.area }, "só a faixa ocupa lugar");
+        let strips: Vec<_> = now.strips.iter().map(|(region, _, groups)| (*region, groups.clone())).collect();
+        assert_eq!(strips, [(Region::Bottom, vec![3]), (Region::Right, vec![2])]);
+        let (place, _) = layout.over(Palette, &now).unwrap();
+        assert_eq!((place.left, place.right), (now.area.right - 200.0, now.area.right));
+        layout.resize_over(Palette, 700.0, 0.0, &now);
+        assert_eq!(layout.over(Palette, &now).unwrap().0.left, 700.0);
+        // Sem nada para mostrar, a faixa também some
+        assert_eq!(layout.arrange(AREA, &[Project]).strips, []);
+        // Solto em outro lugar, volta a ser fixo
+        assert_eq!(drop_at(&mut layout, Palette, 100.0, 550.0, &ready), Some(Target::Tabs(1)));
+        assert!(!layout.is_hidden(Palette) && layout.is_hidden(Messages));
+        layout.hide(Messages, false);
+        assert_eq!(layout.arrange(AREA, &ready).strips, []);
+        assert_eq!(layout.front(2, &ready), None);
+        assert!(place_of_messages(&layout, &ready));
+    }
+
+    fn place_of_messages(layout: &Layout, ready: &[Panel]) -> bool {
+        place(layout, Messages, ready).is_some_and(|p| p.height() == 200.0)
     }
 
     #[test]

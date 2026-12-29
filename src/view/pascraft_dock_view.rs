@@ -7,7 +7,7 @@ use eframe::egui::{
 
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::{bold, card};
-use crate::model::pascraft_layout::{Arranged, Layout, Panel, Place, Split};
+use crate::model::pascraft_layout::{Arranged, Layout, Panel, Place, Region, Split};
 
 /// O que desenhar neste pedaço da janela.
 #[derive(Clone, Copy, PartialEq)]
@@ -24,12 +24,55 @@ pub struct PasCraftDockView {
     pub dragging: Option<Panel>,
     /// Onde tudo ficou no último quadro.
     pub arranged: Arranged,
+    /// O painel oculto que está aberto por cima do editor.
+    pub over: Option<Panel>,
+    /// Quadros até ele se esconder: um campo com texto digitado ainda precisa confirmar.
+    leaving: Option<u8>,
+}
+
+/// O que a pessoa pediu nos botões de um painel.
+#[derive(Default)]
+struct Asked {
+    close: Option<Panel>,
+    /// O alfinete.
+    pin: Option<Panel>,
+    front: Option<Panel>,
 }
 
 const HEADER: f32 = 24.0;
 
 fn rect(place: Place) -> Rect {
     Rect::from_min_max(pos2(place.left, place.top), pos2(place.right, place.bottom))
+}
+
+/// Em pé, o painel está fixo; deitado, ele se esconde sozinho.
+fn pin_button(ui: &mut Ui, panel: Panel, hidden: bool) -> bool {
+    let (place, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+    let (name, hint) = if hidden {
+        ("Fixar", "Fixar o painel ao lado do editor")
+    } else {
+        ("Esconder", "Esconder na borda. Um clique na aba abre por cima do editor")
+    };
+    let response = response.on_hover_text(hint);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} {}", panel.title()))
+    });
+    if response.hovered() {
+        ui.painter().rect_filled(place, 3.0, theme::border());
+    }
+    let color = if response.hovered() { theme::text() } else { theme::weak_text() };
+    let at = |x: f32, y: f32| place.center() + if hidden { vec2(y, x) } else { vec2(x, -y) };
+    let stroke = Stroke::new(1.2, color);
+    for (a, b) in [
+        ((-2.0, 5.0), (2.0, 5.0)),
+        ((-2.0, 5.0), (-2.0, 0.0)),
+        ((2.0, 5.0), (2.0, 0.0)),
+        ((-4.0, 0.0), (4.0, 0.0)),
+        ((0.0, 0.0), (0.0, -5.0)),
+    ] {
+        ui.painter().line_segment([at(a.0, a.1), at(b.0, b.1)], stroke);
+    }
+    response.clicked()
 }
 
 fn close_button(ui: &mut Ui, panel: Panel) -> bool {
@@ -49,6 +92,14 @@ fn close_button(ui: &mut Ui, panel: Panel) -> bool {
 }
 
 impl PasCraftDockView {
+    /// Traz o painel para a frente, mesmo que ele esteja oculto em uma borda.
+    pub fn bring(&mut self, layout: &mut Layout, panel: Panel) {
+        layout.open(panel);
+        if layout.is_hidden(panel) {
+            (self.over, self.leaving) = (Some(panel), None);
+        }
+    }
+
     /// Devolve o painel que a pessoa mandou fechar.
     pub fn show(
         &mut self,
@@ -60,24 +111,14 @@ impl PasCraftDockView {
         let area = ui.available_rect_before_wrap();
         let area = Place { left: area.left(), top: area.top(), right: area.right(), bottom: area.bottom() };
         let now = layout.arrange(area, ready);
-        let mut closed = None;
+        let mut asked = Asked::default();
         for (group, place) in &now.groups {
             let Some(front) = layout.front(*group, ready) else { continue };
-            // O estado das listas segue o painel, e não o lugar
-            let builder = UiBuilder::new().max_rect(rect(*place)).id_salt(("panel", front));
-            ui.scope_builder(builder, |ui| {
-                ui.set_clip_rect(rect(*place).intersect(ui.clip_rect()));
-                card().show(ui, |ui| {
-                    let size = ui.available_size();
-                    ui.set_min_size(size);
-                    let shown = layout.shown(*group, ready);
-                    if let Some(panel) = self.header(ui, &shown, front, content, &mut closed) {
-                        layout.groups[*group].active = panel;
-                    }
-                    ui.add_space(2.0);
-                    content(ui, Part::Panel(front));
-                });
-            });
+            let shown = layout.shown(*group, ready);
+            self.card(ui, *place, &shown, front, false, content, &mut asked);
+            if let Some(panel) = asked.front.take() {
+                layout.groups[*group].active = panel;
+            }
         }
         let builder = UiBuilder::new().max_rect(rect(now.center)).id_salt("center");
         ui.scope_builder(builder, |ui| {
@@ -85,28 +126,167 @@ impl PasCraftDockView {
             content(ui, Part::Center);
         });
         self.splits(ui, layout, ready, &now);
+        self.strips(ui, layout, ready, &now);
+        self.show_over(ui, layout, ready, &now, content, &mut asked);
         self.drag(ui, layout, ready, &now);
-        if let Some(panel) = closed {
+        if let Some(panel) = asked.pin {
+            layout.hide(panel, !layout.is_hidden(panel));
+            (self.over, self.leaving) = (None, None);
+        }
+        if let Some(panel) = asked.close {
             layout.close(panel);
+            ui.ctx().request_repaint();
         }
         self.arranged = now;
-        closed
+        asked.close
     }
 
-    /// O título, ou as abas, por onde o painel é arrastado. Devolve a aba escolhida.
+    #[allow(clippy::too_many_arguments)]
+    fn card(
+        &mut self,
+        ui: &mut Ui,
+        place: Place,
+        shown: &[Panel],
+        front: Panel,
+        hidden: bool,
+        content: &mut dyn FnMut(&mut Ui, Part),
+        asked: &mut Asked,
+    ) {
+        // O estado das listas segue o painel, e não o lugar
+        let builder = UiBuilder::new().max_rect(rect(place)).id_salt(("panel", front));
+        ui.scope_builder(builder, |ui| {
+            ui.set_clip_rect(rect(place).intersect(ui.clip_rect()));
+            card().show(ui, |ui| {
+                let size = ui.available_size();
+                ui.set_min_size(size);
+                self.header(ui, shown, front, hidden, content, asked);
+                ui.add_space(2.0);
+                content(ui, Part::Panel(front));
+            });
+        });
+    }
+
+    /// As abas dos ocultos, nas bordas da janela.
+    fn strips(&mut self, ui: &mut Ui, layout: &mut Layout, ready: &[Panel], now: &Arranged) {
+        for (region, strip, groups) in &now.strips {
+            let side = region.is_side();
+            let mut at = 4.0;
+            for group in groups {
+                for panel in layout.shown(*group, ready) {
+                    let open = self.over == Some(panel);
+                    let color = if open { theme::text() } else { theme::weak_text() };
+                    let text = ui.painter().layout_no_wrap(panel.title().to_owned(), bold(12.0), color);
+                    let length = text.size().x + 18.0;
+                    let corner = pos2(strip.left, strip.top);
+                    let place = if side {
+                        Rect::from_min_size(corner + vec2(0.0, at), vec2(strip.width(), length))
+                    } else {
+                        Rect::from_min_size(corner + vec2(at, 0.0), vec2(length, strip.height()))
+                    };
+                    let place = place.shrink(2.0);
+                    let tab = ui.interact(place, Id::unique(("panel edge", panel)), Sense::click());
+                    tab.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, open, panel.title()));
+                    if open || tab.hovered() {
+                        ui.painter().rect_filled(place, 4.0, theme::raised());
+                    }
+                    let (width, height) = (text.size().x, text.size().y);
+                    // Nas laterais o texto fica deitado: de baixo para cima na esquerda
+                    let (offset, angle) = match region {
+                        Region::Left => (vec2(-height, width) / 2.0, -std::f32::consts::FRAC_PI_2),
+                        Region::Right => (vec2(height, -width) / 2.0, std::f32::consts::FRAC_PI_2),
+                        _ => (vec2(-width, -height) / 2.0, 0.0),
+                    };
+                    let shape = egui::epaint::TextShape::new(place.center() + offset, text, color);
+                    ui.painter().add(shape.with_angle(angle));
+                    if tab.clicked() {
+                        self.leaving = None;
+                        self.over = if open { None } else { Some(panel) };
+                        layout.groups[*group].active = panel;
+                        ui.ctx().request_repaint();
+                    }
+                    at += length;
+                }
+                at += 10.0;
+            }
+        }
+    }
+
+    /// O painel oculto que a pessoa abriu, por cima do editor.
+    fn show_over(
+        &mut self,
+        ui: &mut Ui,
+        layout: &mut Layout,
+        ready: &[Panel],
+        now: &Arranged,
+        content: &mut dyn FnMut(&mut Ui, Part),
+        asked: &mut Asked,
+    ) {
+        let can = |p: &Panel| ready.contains(p) && layout.is_hidden(*p) && !layout.is_closed(*p);
+        self.over = self.over.filter(can).filter(|_| self.dragging.is_none());
+        let Some((panel, (place, line))) = self.over.and_then(|p| Some((p, layout.over(p, now)?))) else {
+            self.leaving = None;
+            return;
+        };
+        let area = egui::Area::new(Id::unique("panel over"))
+            .fixed_pos(pos2(place.left, place.top))
+            .constrain(false)
+            .fade_in(false);
+        area.show(ui.ctx(), |ui| {
+            let whole = rect(place);
+            ui.set_clip_rect(whole);
+            ui.painter().rect_filled(whole, 8.0, theme::chrome());
+            self.card(ui, place, &[panel], panel, true, content, asked);
+            let upright = line.width() < line.height();
+            let handle = rect(line).expand2(if upright { vec2(4.0, -4.0) } else { vec2(-4.0, 4.0) });
+            let handle = ui.interact(handle.intersect(whole), Id::unique("panel over split"), Sense::drag());
+            if handle.hovered() || handle.dragged() {
+                ui.ctx().set_cursor_icon(if upright { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
+                ui.painter().rect_filled(handle.rect, 1.0, theme::accent().gamma_multiply(0.7));
+            }
+            if handle.dragged()
+                && let Some(mouse) = handle.interact_pointer_pos()
+            {
+                layout.resize_over(panel, mouse.x, mouse.y, now);
+                ui.ctx().request_repaint();
+            }
+        });
+        // Um clique fora esconde. Uma lista ou janela aberta a partir dele não conta como fora
+        let press = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+        if let Some(mouse) = press.filter(|m| !rect(place).contains(*m))
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.ctx().layer_id_at(mouse).is_none_or(|layer| layer.order == Order::Background)
+            && !now.strips.iter().any(|(_, strip, _)| rect(*strip).contains(mouse))
+        {
+            self.leaving = Some(3);
+        }
+        if let Some(left) = self.leaving
+            && !ui.input(|i| i.pointer.any_down())
+        {
+            self.leaving = left.checked_sub(1);
+            if self.leaving.is_none() {
+                self.over = None;
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// O título, ou as abas, por onde o painel é arrastado.
     fn header(
         &mut self,
         ui: &mut Ui,
         shown: &[Panel],
         front: Panel,
+        hidden: bool,
         content: &mut dyn FnMut(&mut Ui, Part),
-        closed: &mut Option<Panel>,
-    ) -> Option<Panel> {
-        let mut chosen = None;
+        asked: &mut Asked,
+    ) {
         let size = vec2(ui.available_width(), HEADER);
         ui.allocate_ui_with_layout(size, Direction::right_to_left(Align::Center), |ui| {
             if close_button(ui, front) {
-                *closed = Some(front);
+                asked.close = Some(front);
+            }
+            if pin_button(ui, front, hidden) {
+                asked.pin = Some(front);
             }
             content(ui, Part::Header(front));
             ui.with_layout(Direction::left_to_right(Align::Center), |ui| {
@@ -129,7 +309,7 @@ impl PasCraftDockView {
                     let left = place.left() + if alone { 0.0 } else { 7.0 };
                     ui.painter().galley(pos2(left, place.center().y - text.size().y / 2.0), text, color);
                     if title.clicked() {
-                        chosen = Some(*panel);
+                        asked.front = Some(*panel);
                     }
                     if title.drag_started_by(egui::PointerButton::Primary) {
                         self.dragging = Some(*panel);
@@ -137,7 +317,6 @@ impl PasCraftDockView {
                 }
             });
         });
-        chosen
     }
 
     fn splits(&self, ui: &mut Ui, layout: &mut Layout, ready: &[Panel], now: &Arranged) {
