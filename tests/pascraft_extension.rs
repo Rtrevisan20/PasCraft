@@ -130,7 +130,7 @@ fn old_compiled_units_do_not_hide_the_code() {
     compiles(&mut window);
     let lib = root.join("lib").join("x86_64-win64");
     fs::create_dir_all(&lib).unwrap();
-    let built = root.join("teste").join("lib").join("x86_64-win64");
+    let built = root.join("teste").join(r"win64\Debug\units");
     for unit in ["MeuControls", "MeuReg"] {
         for extension in ["ppu", "o"] {
             fs::copy(built.join(unit).with_extension(extension), lib.join(unit).with_extension(extension)).unwrap();

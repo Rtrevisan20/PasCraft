@@ -34,6 +34,8 @@ pub struct ProjectState {
     pub watches: Vec<String>,
     /// As units tiradas do projeto e que podem ter ficado na pasta.
     pub removed: Vec<PathBuf>,
+    /// O modo escolhido, como Release. None: o principal.
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

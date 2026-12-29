@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::pascraft_project::{attribute, expand_macros, items, parse_xml, split_paths};
+use super::pascraft_build_modes::Platform;
+use super::pascraft_project::{Macros, attribute, expand_macros, items, parse_xml, split_paths};
 
 pub const TARGET: &str = "x86_64-win64";
 
@@ -42,6 +43,7 @@ pub struct PackageUse {
 
 pub struct PackageFinder {
     lazarus: PathBuf,
+    platform: Platform,
     /// Nome em minúsculas e caminho do .lpk.
     links: HashMap<String, PathBuf>,
 }
@@ -51,6 +53,11 @@ impl PackageFinder {
     pub fn for_user(lazarus: &Path) -> Self {
         let config = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("lazarus"));
         Self::new(lazarus, config.as_deref())
+    }
+
+    /// Com as units prontas deste Windows. Sem isto, as do de 64 bits, que é o da IDE.
+    pub fn for_platform(self, platform: Platform) -> Self {
+        Self { platform, ..self }
     }
 
     pub fn knows(&self, name: &str) -> bool {
@@ -103,7 +110,7 @@ impl PackageFinder {
                 }
             }
         }
-        Self { lazarus: lazarus.to_owned(), links }
+        Self { lazarus: lazarus.to_owned(), platform: Platform::Win64, links }
     }
 
     /// Junta os caminhos dos pacotes e do que eles usam.
@@ -143,6 +150,7 @@ impl PackageFinder {
     ) -> Result<(), String> {
         let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
         let xml = parse_xml(&text)?;
+        let macros = Macros { lazarus: &self.lazarus, platform: self.platform, mode: "Default" };
         let folder = file.parent().unwrap_or(Path::new(""));
         let value = |tag: &str| {
             xml.descendants()
@@ -151,7 +159,7 @@ impl PackageFinder {
                 .map(str::to_owned)
         };
         let output = value("UnitOutputDirectory").unwrap_or_default();
-        let output = folder.join(expand_macros(&output, &self.lazarus, "").unwrap_or_default());
+        let output = folder.join(expand_macros(&output, &macros, "").unwrap_or_default());
 
         let usage = xml.descendants().find(|n| n.has_tag_name("UsageOptions"));
         let usage = |tag: &str| {
@@ -162,7 +170,7 @@ impl PackageFinder {
                 .replace("$(PkgOutDir)", &output.to_string_lossy())
                 .replace("$(PkgDir)", &folder.to_string_lossy())
         };
-        let mut paths = split_paths(&usage("UnitPath"), folder, &self.lazarus, "");
+        let mut paths = split_paths(&usage("UnitPath"), folder, &macros, "");
         if !paths.contains(&output) {
             paths.push(output.clone());
         }
@@ -184,7 +192,7 @@ impl PackageFinder {
         }
         let mut sources = vec![folder.to_owned()];
         for tag in ["OtherUnitFiles", "IncludeFiles"] {
-            sources.extend(split_paths(&value(tag).unwrap_or_default(), folder, &self.lazarus, ""));
+            sources.extend(split_paths(&value(tag).unwrap_or_default(), folder, &macros, ""));
         }
         let mut units = Vec::new();
         for item in files {
@@ -224,7 +232,7 @@ impl PackageFinder {
         for item in items(&xml, &["Package", "RequiredPkgs"]) {
             if let Some(name) = attribute(item, "PackageName") {
                 let file = attribute(item, "DefaultFilename");
-                let file = file.and_then(|f| expand_macros(&f, &self.lazarus, ""));
+                let file = file.and_then(|f| expand_macros(&f, &macros, ""));
                 queue.push((name, file.map(|f| folder.join(f))));
             }
         }
@@ -239,7 +247,7 @@ impl PackageFinder {
             let mut start = [0; 8];
             std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut start)).ok().map(|()| start)
         };
-        let forms = self.lazarus.join("lcl").join("units").join(TARGET).join("forms.ppu");
+        let forms = self.lazarus.join("lcl").join("units").join(self.platform.target()).join("forms.ppu");
         let current = version(&forms);
         units.iter().any(|unit| {
             let source = folder.join(unit);

@@ -11,13 +11,15 @@ use super::pascraft_build::{Build, BuildEvent, Program};
 use super::pascraft_check::{OpenFile, PasCraftCheck, remove_compiled};
 use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
-use super::pascraft_lazarus::{bundled, check_lazarus, lazarus_dir, use_lazarus};
+use super::pascraft_lazarus::{bundled, can_build, check_lazarus, lazarus_dir, use_lazarus};
 use super::pascraft_options_manager::PasCraftOptionsManager;
 use super::pascraft_package_manager::PasCraftPackageManager;
 use super::pascraft_plugin_manager::PasCraftPluginManager;
 use super::pascraft_project_search::PasCraftProjectSearch;
 use super::pascraft_session_manager::PasCraftSessionManager;
 use super::pascraft_versions::{PasCraftVersions, Version};
+use crate::model::pascraft_build_modes::{Platform, change_all};
+use crate::model::pascraft_outputs::{set_platform, split_modes};
 use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_files;
 use crate::model::pascraft_highlight::{Language, LineStates};
@@ -84,6 +86,12 @@ pub enum Command {
     RestoreVersion(Version),
     /// Leva uma aba do editor para outro lugar.
     MoveTab { from: usize, to: usize },
+    /// Troca o Windows para o qual o projeto é compilado.
+    SetPlatform(Platform),
+    /// Troca o modo, como Debug ou Release.
+    SetMode(String),
+    /// Cria os modos Debug e Release em um projeto que só tem um.
+    CreateModes,
     /// As opções do projeto, com um ícone novo ou não.
     SetProject(Box<Settings>, IconChange),
     CloseProject,
@@ -260,6 +268,8 @@ pub struct PasCraftWorkspace {
     pub breakpoints: Vec<Breakpoint>,
     pub watches: Vec<String>,
     pub stop_on_exceptions: bool,
+    /// O modo escolhido, como Release. None: o principal do projeto.
+    mode: Option<String>,
     /// As units que saíram do projeto. O FPC ainda as acharia na pasta.
     removed: Vec<PathBuf>,
     /// Como apagar arquivos: para a Lixeira.
@@ -343,6 +353,7 @@ impl PasCraftWorkspace {
             breakpoints: Vec::new(),
             watches: Vec::new(),
             stop_on_exceptions: true,
+            mode: None,
             removed: Vec::new(),
             recycle: pascraft_files::recycle,
             execution: None,
@@ -497,6 +508,25 @@ impl PasCraftWorkspace {
                     Ok(()) => "Opções do projeto salvas.".into(),
                     Err(error) => error,
                 };
+            }
+            Command::SetPlatform(platform) => {
+                if let Err(error) = self.set_platform(platform) {
+                    self.status = error;
+                }
+            }
+            Command::CreateModes => {
+                if let Err(error) = self.edit_lpi(split_modes) {
+                    self.status = error;
+                }
+            }
+            Command::SetMode(mode) => {
+                if self.is_building() {
+                    self.status = "Espere a compilação terminar.".into();
+                    return;
+                }
+                self.mode = Some(mode);
+                self.reload_project();
+                self.save_session();
             }
             Command::CloseProject => self.close_project(),
             Command::Open(path) => self.open(&path),
@@ -976,6 +1006,7 @@ impl PasCraftWorkspace {
             breakpoints: self.breakpoints.iter().map(|b| (b.file.clone(), b.line)).collect(),
             watches: self.watches.clone(),
             removed: self.removed.clone(),
+            mode: self.mode.clone(),
         }
     }
 
@@ -1179,7 +1210,7 @@ impl PasCraftWorkspace {
     }
 
     fn load_project(&self, file: &Path) -> Result<Project, String> {
-        Ok(Project::load(file, &lazarus_dir())?.with_library(&self.options.options.library))
+        Ok(Project::load_mode(file, &lazarus_dir(), self.mode.as_deref())?.with_library(&self.options.options.library))
     }
 
     /// O Lazarus e o Boss também escrevem no .lpi: traz o que mudou nele.
@@ -1221,7 +1252,7 @@ impl PasCraftWorkspace {
     pub fn settings(&self) -> Option<Settings> {
         let file = &self.project.as_ref()?.file;
         let text = has_extension(file, &["lpi"]).then(|| pascraft_files::read_text(file).ok())??;
-        Some(Settings::read(&text))
+        Some(Settings::read_mode(&text, &self.project.as_ref()?.mode))
     }
 
     /// Como escrever uma pasta no .lpi: a partir da pasta dele, se der.
@@ -1236,6 +1267,9 @@ impl PasCraftWorkspace {
             return Err("Espere a compilação terminar.".into());
         }
         let before = self.settings().ok_or("Este programa não tem um .lpi.")?;
+        if settings.platform != before.platform {
+            can_build(&lazarus_dir(), settings.platform)?;
+        }
         // Lê a imagem antes de mudar qualquer coisa
         let icon = match icon {
             IconChange::Keep => None,
@@ -1245,7 +1279,8 @@ impl PasCraftWorkspace {
                 Some(pascraft_icon::to_ico(&std::fs::read(file).map_err(failed)?)?)
             }
         };
-        let list = self.change_list(|text| settings.write(text))?;
+        let mode = self.project.as_ref().map(|p| p.mode.clone()).unwrap_or_default();
+        let list = self.change_list(|text| settings.write_mode(text, &mode))?;
         let old = self.program_text()?;
         let mut program = old.clone();
         if settings.title != before.title {
@@ -1264,13 +1299,32 @@ impl PasCraftWorkspace {
         Ok(())
     }
 
+    fn set_platform(&mut self, platform: Platform) -> Result<(), String> {
+        can_build(&lazarus_dir(), platform)?;
+        let mode = self.project.as_ref().map(|p| p.mode.clone()).unwrap_or_default();
+        self.edit_lpi(|text| set_platform(text, &mode, platform))
+    }
+
+    fn edit_lpi(&mut self, change: impl Fn(&str) -> Option<String>) -> Result<(), String> {
+        if self.is_building() {
+            return Err("Espere a compilação terminar.".into());
+        }
+        self.settings().ok_or("Este programa não tem um .lpi.")?;
+        let list = self.change_list(change)?;
+        let old = self.program_text()?;
+        self.write_project(&old, &old, list)?;
+        self.reload_project();
+        Ok(())
+    }
+
     /// Soma 1 ao número da compilação, se o projeto pede isso.
     fn next_build_number(&mut self) -> Result<(), String> {
         let Some(mut settings) = self.settings().filter(|s| s.use_version && s.auto_build) else {
             return Ok(());
         };
         settings.version[3] = settings.version[3].saturating_add(1);
-        let list = self.change_list(|text| settings.write(text))?;
+        let mode = self.project.as_ref().map(|p| p.mode.clone()).unwrap_or_default();
+        let list = self.change_list(|text| settings.write_mode(text, &mode))?;
         let file = self.project.as_ref().map(|p| p.file.clone());
         let files: Vec<_> = file.zip(list).into_iter().collect();
         self.write_closed(&files)
@@ -1295,6 +1349,7 @@ impl PasCraftWorkspace {
         self.breakpoints.clear();
         self.watches.clear();
         self.removed.clear();
+        self.mode = None;
         self.new_packages.clear();
         self.messages.clear();
         self.search.clear();
@@ -1314,14 +1369,19 @@ impl PasCraftWorkspace {
     }
 
     fn open_project(&mut self, file: &Path) {
+        let mode = self.session.state_of(file).and_then(|s| s.mode.clone());
+        let old_mode = std::mem::replace(&mut self.mode, mode);
         let project = match self.load_project(file) {
             Ok(project) => project,
             Err(error) => {
+                self.mode = old_mode;
                 self.status = format!("Não foi possível abrir {}: {error}", file.display());
                 return;
             }
         };
+        let new_mode = std::mem::replace(&mut self.mode, old_mode);
         self.save_session();
+        self.mode = new_mode;
         for document in std::mem::take(&mut self.documents) {
             self.designer.close(document.id);
         }
@@ -1715,7 +1775,11 @@ impl PasCraftWorkspace {
                 unit: unit.clone(),
                 form: form.as_ref().map(|(name, base, _)| (name.clone(), *base)),
             })?;
-            if known { Some(text) } else { add_unit_path(&text, &relative(&text, project_folder, folder)) }
+            if known {
+                return Some(text);
+            }
+            let folder = relative(&text, project_folder, folder);
+            change_all(&text, |text| add_unit_path(text, &folder))
         })?;
         self.write_project(&old, &program, list)?;
 

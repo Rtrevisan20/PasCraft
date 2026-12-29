@@ -7,6 +7,8 @@ use std::thread;
 
 use super::pascraft_designer::Wake;
 use super::pascraft_host_build::find_fpc;
+use crate::model::pascraft_build_modes::Platform;
+use crate::model::pascraft_lexer::ONLY_32;
 use crate::model::pascraft_analysis::{Analysis, Completion, Target};
 use crate::model::pascraft_library::{Library, Overlay};
 use crate::model::pascraft_packages::PackageFinder;
@@ -96,16 +98,19 @@ struct Setup {
     files: Vec<PathBuf>,
     packages: Vec<(String, Option<PathBuf>)>,
     defines: Vec<String>,
+    platform: Platform,
 }
 
 impl Setup {
     fn new(request: &Request) -> Self {
         let mut folders = vec![request.path.parent().unwrap_or(Path::new("")).to_owned()];
         let (mut files, mut packages, mut defines) = (Vec::new(), Vec::new(), Vec::new());
+        let mut platform = Platform::default();
         if let Some(project) = &request.project {
             folders.insert(0, project.folder().to_owned());
             folders.extend(project.units.iter().filter_map(|u| Some(u.parent()?.to_owned())));
             folders.extend(project.unit_paths.iter().chain(&project.include_paths).cloned());
+            platform = project.platform;
             files.clone_from(&project.units);
             packages.clone_from(&project.packages);
             let options = project.options.iter();
@@ -117,14 +122,17 @@ impl Setup {
                 unique.push(folder);
             }
         }
-        Self { folders: unique, files, packages, defines }
+        Self { folders: unique, files, packages, defines, platform }
     }
 
     fn library(&self, lazarus: &Path) -> Library {
-        let packages = PackageFinder::for_user(lazarus).resolve(&self.packages);
+        let packages = PackageFinder::for_user(lazarus).for_platform(self.platform).resolve(&self.packages);
         let mut folders = self.folders.clone();
         folders.extend(packages.sources);
         let mut defines = self.defines.clone();
+        if self.platform == Platform::Win32 {
+            defines.extend(ONLY_32.iter().map(|d| (*d).to_owned()));
+        }
         if packages.uses_lcl {
             defines.push("LCL".into());
         }

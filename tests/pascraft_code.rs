@@ -59,7 +59,7 @@ fn builds_fixes_and_runs_a_project() {
     window.type_text("Halt(0);");
     window.run(Command::Compile);
     assert!(errors(&window).is_empty(), "{:?}", errors(&window));
-    assert!(dir.join("demo.exe").is_file());
+    assert!(dir.join(r"win64\Debug\demo.exe").is_file());
 
     // Agora o programa de verdade, com o formulário
     let main = dir.join("demo.lpr");
@@ -146,7 +146,7 @@ fn stops_a_running_program() {
     assert!(window.view.workspace.status.contains("Pare-o"));
     window.run(Command::Stop);
     assert!(!window.view.workspace.is_running());
-    std::fs::remove_file(dir.join("demo.exe")).expect("o programa foi mesmo encerrado");
+    std::fs::remove_file(dir.join(r"win64\Debug\demo.exe")).expect("o programa foi mesmo encerrado");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

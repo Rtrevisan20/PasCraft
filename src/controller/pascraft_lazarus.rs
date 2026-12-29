@@ -6,6 +6,7 @@ use std::process::Command;
 use std::sync::RwLock;
 
 use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc};
+use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_packages::TARGET;
 
 const USUAL: &str = r"C:\lazarus";
@@ -40,6 +41,22 @@ pub fn use_lazarus(chosen: Option<&Path>) -> PathBuf {
 pub fn bundled() -> Option<PathBuf> {
     let folder = std::env::current_exe().ok()?.with_file_name("pascal");
     check_lazarus(&folder).is_ok().then_some(folder)
+}
+
+/// Diz por que esta pasta não compila para este Windows.
+pub fn can_build(lazarus: &Path, platform: Platform) -> Result<(), String> {
+    if platform == Platform::Win64 {
+        return Ok(());
+    }
+    let compiler = find_fpc(lazarus).is_ok_and(|bin| bin.join("ppcross386.exe").is_file());
+    let lcl = lazarus.join("lcl").join("units").join(platform.target()).join("forms.ppu");
+    match compiler && lcl.is_file() {
+        true => Ok(()),
+        false => Err(format!(
+            "O Lazarus de {} não traz o compilador de 32 bits. O que vem com o PasCraft traz.",
+            lazarus.display()
+        )),
+    }
 }
 
 /// Diz o que falta para esta pasta servir.

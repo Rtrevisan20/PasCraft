@@ -1,4 +1,5 @@
 pub mod pascraft_analysis;
+pub mod pascraft_build_modes;
 pub mod pascraft_changes;
 pub mod pascraft_design;
 pub mod pascraft_extension;
@@ -11,6 +12,7 @@ pub mod pascraft_lfm;
 pub mod pascraft_library;
 pub mod pascraft_messages;
 pub mod pascraft_options;
+pub mod pascraft_outputs;
 pub mod pascraft_packages;
 pub mod pascraft_parser;
 pub mod pascraft_plugin_api;

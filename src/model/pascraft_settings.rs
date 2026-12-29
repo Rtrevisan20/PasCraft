@@ -1,5 +1,7 @@
 //! Model: as opções de um projeto que a pessoa pode mudar, como o Lazarus as guarda no .lpi.
 
+use super::pascraft_build_modes::{Platform, change, modes, view};
+use super::pascraft_outputs::{self, Output, split_target};
 use super::pascraft_lpi::{attribute, set_attribute, set_value, value};
 
 /// Os textos da versão que aparecem nas propriedades do arquivo, no Windows.
@@ -34,6 +36,11 @@ pub struct Settings {
     pub title: String,
     /// Onde sai o programa, a partir da pasta do projeto.
     pub target: String,
+    /// A pasta do .exe em cada plataforma e modo. Vazio se só um modo foi lido.
+    pub outputs: Vec<Output>,
+    /// Onde saem as units compiladas.
+    pub unit_output: String,
+    pub platform: Platform,
     pub graphical: bool,
     pub has_icon: bool,
     pub manifest: bool,
@@ -88,6 +95,9 @@ impl Settings {
         Self {
             title: string(&GENERAL, &["Title"]),
             target: string(&OPTIONS, &["Target", "Filename"]),
+            unit_output: string(&OPTIONS, &["SearchPaths", "UnitOutputDirectory"]),
+            platform: Platform::read(text),
+            outputs: Vec::new(),
             graphical: flag(&OPTIONS, &["Linking", "Options", "Win32", "GraphicApplication"], false),
             // O Lazarus escreve se está vazio: 0 é não
             has_icon: get(&GENERAL, &["Icon"]).is_some_and(|v| v == "0"),
@@ -110,6 +120,50 @@ impl Settings {
         }
     }
 
+    /// As opções deste modo, com as pastas de todos.
+    pub fn read_mode(text: &str, mode: &str) -> Self {
+        Self { outputs: pascraft_outputs::read(text), ..Self::read(&view(text, mode)) }
+    }
+
+    /// Escreve as opções deste modo. O que não costuma mudar entre os modos vai para todos.
+    pub fn write_mode(&self, text: &str, mode: &str) -> Option<String> {
+        let old = Self::read_mode(text, mode);
+        let (old_folder, old_name) = split_target(&old.target);
+        let (folder, name) = split_target(&self.target);
+        let mut result = pascraft_outputs::set_platform(text, mode, self.platform)?;
+        let others = modes(text).0.into_iter().filter(|m| !m.eq_ignore_ascii_case(mode));
+        for (index, mode) in std::iter::once(mode.to_owned()).chain(others).enumerate() {
+            let in_use = index == 0;
+            result = change(&result, &mode, |text| {
+                let now = Self::read(text);
+                let mut settings = if in_use { self.clone() } else { now.clone() };
+                // Uma pasta que já era diferente neste modo continua como está
+                let copy = |to: &mut String, old: &str, new: &str| {
+                    if old != new && (in_use || to == old) {
+                        new.clone_into(to);
+                    }
+                };
+                let (now_folder, now_name) = split_target(&now.target);
+                let (mut now_folder, mut now_name) = (now_folder.to_owned(), now_name.to_owned());
+                copy(&mut now_folder, old_folder, folder);
+                copy(&mut now_name, old_name, name);
+                settings.target = now_folder + &now_name;
+                settings.platform = now.platform;
+                copy(&mut settings.unit_output, &old.unit_output, &self.unit_output);
+                copy(&mut settings.unit_paths, &old.unit_paths, &self.unit_paths);
+                copy(&mut settings.include_paths, &old.include_paths, &self.include_paths);
+                if settings.graphical == old.graphical {
+                    settings.graphical = self.graphical;
+                }
+                settings.write(text)
+            })?;
+        }
+        if self.outputs.is_empty() || self.outputs == old.outputs {
+            return Some(result);
+        }
+        pascraft_outputs::write(&result, &self.outputs)
+    }
+
     /// Escreve no .lpi só o que mudou.
     pub fn write(&self, text: &str) -> Option<String> {
         let old = Self::read(text);
@@ -122,6 +176,8 @@ impl Settings {
         };
         set(self.title != old.title, &GENERAL, &["Title"], &self.title)?;
         set(self.target != old.target, &OPTIONS, &["Target", "Filename"], &self.target)?;
+        let output = ["SearchPaths", "UnitOutputDirectory"];
+        set(self.unit_output != old.unit_output, &OPTIONS, &output, &self.unit_output)?;
         let win = ["Linking", "Options", "Win32", "GraphicApplication"];
         set(self.graphical != old.graphical, &OPTIONS, &win, name(self.graphical))?;
         let icon = if self.has_icon { "0" } else { "-1" };
@@ -159,7 +215,7 @@ impl Settings {
                 result = set_attribute(&result, &table, key, &self.texts[index])?;
             }
         }
-        Some(result)
+        self.platform.write(&result)
     }
 
     /// "1.2.0.15"
@@ -184,6 +240,9 @@ mod tests {
         let new = Settings {
             title: "Meu \"App\"".into(),
             target: "bin\\app".into(),
+            unit_output: "bin/units".into(),
+            platform: Platform::Win32,
+            outputs: Vec::new(),
             graphical: true,
             has_icon: true,
             manifest: true,

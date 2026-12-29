@@ -2,21 +2,26 @@
   Monta em target\pascal o compilador e as bibliotecas que vão junto com o PasCraft, para a IDE
   não precisar do Lazarus instalado.
   -Lazarus: um Lazarus já compilado com o Free Pascal que vai junto, com o código-fonte dos dois.
+  -Fpc32: o Free Pascal de 32 bits, feito pelo montar-fpc32.ps1.
   -Compilador: a pasta `compiler` do código do Free Pascal. A licença dele pede que acompanhe.
 #>
 param(
     [string]$Lazarus = 'C:\Lazarus-fpc324',
     [string]$Versao = '3.2.4',
     [string]$Compilador = "C:\fpcbuild-$Versao\fpcsrc\compiler",
+    [string]$Fpc32 = (Join-Path (Split-Path $PSScriptRoot) 'target\fpc32'),
     [string]$Destino = (Join-Path (Split-Path $PSScriptRoot) 'target\pascal')
 )
 $ErrorActionPreference = 'Stop'
 $alvo = 'x86_64-win64'
+$alvo32 = 'i386-win32'
+if (-not (Test-Path "$Fpc32\bin\$alvo32\ppc386.exe")) { throw "Falta o Free Pascal de 32 bits em $Fpc32. Rode antes o montar-fpc32.ps1." }
 
 # Os que já começam instalados (DEFAULTS, em pascraft_package_manager.rs) e os que a IDE usa
 $pacotes = 'LCL', 'FpDebug', 'IDEIntf', 'LazControls', 'SynEditDsgn', 'LazControlDsgn', 'DateTimeCtrlsDsgn',
     'RunTimeTypeInfoControls', 'laz.virtualtreeview_package', 'TAChartLazarusPkg', 'SQLDBLaz', 'DBFLaz',
     'SDFLaz', 'MemDSLaz', 'Printer4Lazarus', 'TurboPowerIPro'
+$prontos = $pacotes # estes também vão compilados para 32 bits
 # Só o código, para compilar quando um projeto usar
 $pacotes += 'LazReport', 'LazOpenGLContext', 'LCLFPReport', 'WebLaz', 'LazDaemon'
 # Grandes ou de outros sistemas, e raros em programas para Windows
@@ -41,6 +46,8 @@ $fpc = "fpc\$Versao"
 $bin = "$fpc\bin\$alvo"
 New-Item -ItemType Directory -Force "$Destino\$bin" | Out-Null
 foreach ($file in 'fpc.exe', 'ppcx64.exe', 'fpcres.exe') { Copy-Item "$Lazarus\$bin\$file" "$Destino\$bin" }
+# O de 32 bits. O fpc.exe o procura com este nome
+Copy-Item "$Fpc32\bin\$alvo32\ppc386.exe" "$Destino\$bin\ppcross386.exe"
 # A IDE informa a pasta nesta variável, então ele funciona onde for instalado
 $cfg = [IO.File]::ReadAllText("$Lazarus\$bin\fpc.cfg")
 $fixed = [regex]::Escape("$Lazarus\fpc\") + '(\$FPCVERSION|' + [regex]::Escape($Versao) + ')'
@@ -56,6 +63,9 @@ Copy-Folder "$Lazarus\$fpc\msg" "$Destino\$fpc\msg"
 
 $units = Get-ChildItem "$Lazarus\$fpc\units\$alvo" -Directory | Where-Object Name -NotIn $fora
 foreach ($folder in $units) { Copy-Folder $folder.FullName "$Destino\$fpc\units\$alvo\$($folder.Name)" }
+foreach ($folder in Get-ChildItem "$Fpc32\units\$alvo32" -Directory | Where-Object Name -NotIn $fora) {
+    Copy-Folder $folder.FullName "$Destino\$fpc\units\$alvo32\$($folder.Name)"
+}
 # O código: o assistente completa por ele, e a licença pede
 Copy-Folder "$Lazarus\$fpc\source\rtl" "$Destino\$fpc\source\rtl" @('units')
 foreach ($folder in $units) {
@@ -106,6 +116,43 @@ Copy-Folder "$Lazarus\lcl\interfaces\win32" "$Destino\lcl\interfaces\win32"
 Copy-Folder "$Lazarus\packager\registration" "$Destino\packager\registration"
 Copy-Folder "$Lazarus\packager\units" "$Destino\packager\units"
 Copy-Item "$Lazarus\COPYING*" $Destino
+# O código de alguns pacotes usa os ícones daqui
+New-Item -ItemType Directory -Force "$Destino\images" | Out-Null
+Copy-Item "$Lazarus\images\*.res" "$Destino\images"
+
+# A LCL e os pacotes para 32 bits, compilados aqui mesmo com o que vai junto
+$conf = Join-Path ([IO.Path]::GetTempPath()) 'pascraft-lazbuild'
+if (Test-Path $conf) { Remove-Item $conf -Recurse -Force }
+New-Item -ItemType Directory -Force $conf | Out-Null
+# O lazbuild confere se acha os pacotes básicos do Lazarus, mesmo os que não vão junto
+$itens = foreach ($name in $links.Keys | Where-Object { -not $seen[$_] }) {
+    $version = ($links[$name].Link.BaseName -split '-')[-1] -split '\.'
+    '<Item><Name Value="{0}"/><Version Major="{1}" Minor="{2}"/><Filename Value="{3}"/></Item>' -f `
+        $name, $version[0], $version[1], [Security.SecurityElement]::Escape($links[$name].File)
+}
+$numero = 0
+$itens = $itens | ForEach-Object { $numero++; $_ -replace '(</?)Item>', "`${1}Item$numero>" }
+[IO.File]::WriteAllText("$conf\packagefiles.xml",
+    "<?xml version=`"1.0`" encoding=`"UTF-8`"?>`n<CONFIG><UserPkgLinks Version=`"3`" Count=`"$numero`">$($itens -join '')</UserPkgLinks></CONFIG>")
+$env:PASCRAFT_FPC = "$Destino\$fpc"
+# A impressão pede estas para compilar, e não para usar
+$soagora = 'cairo', 'gtk2' | ForEach-Object { "$Destino\$fpc\units\$alvo32\$_" }
+foreach ($folder in $soagora) { Copy-Folder "$Fpc32\units\$alvo32\$(Split-Path $folder -Leaf)" $folder }
+$antes = $env:Path
+$env:Path = "$Destino\$bin;$env:SystemRoot\System32"
+try {
+    foreach ($name in $prontos) {
+        $file = $links[$name.ToLower()].File.Replace($Lazarus, $Destino)
+        $log = & "$Lazarus\lazbuild.exe" "--lazarusdir=$Destino" "--pcp=$conf" "--compiler=$Destino\$bin\fpc.exe" `
+            '--cpu=i386' '--os=win32' '--ws=win32' '--quiet' $file 2>&1
+        if ($LASTEXITCODE) { throw "O pacote $name não compilou para 32 bits:`n$($log | Select-Object -Last 15 | Out-String)" }
+    }
+}
+finally {
+    $env:Path = $antes
+    Remove-Item $soagora -Recurse -Force
+    Remove-Item Env:PASCRAFT_FPC
+}
 
 $size = (Get-ChildItem $Destino -Recurse -File | Measure-Object Length -Sum)
 "{0}: {1:N0} MB em {2:N0} arquivos, {3} pacotes" -f $Destino, ($size.Sum / 1MB), $size.Count, (Get-ChildItem "$Destino\packager\globallinks").Count

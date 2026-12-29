@@ -9,7 +9,7 @@ procedure RunDebugger;
 implementation
 
 uses
-  Windows, Classes, SysUtils, SyncObjs, LazUTF8, fpjson, jsonparser,
+  Windows, Classes, SysUtils, Math, SyncObjs, LazUTF8, fpjson, jsonparser,
   DbgIntfBaseTypes, FpDbgController, FpDbgClasses, FpDbgCommon, FpDbgInfo, FpDbgUtil,
   FpdMemoryTools, FpPascalParser, FpPascalBuilder, FpErrorMessages,
   FpDbgDwarfDataClasses,
@@ -20,10 +20,10 @@ const
   MaxValue = 4000;
   // Uma linha sem código passa o ponto de parada para uma próxima, se estiver perto
   MaxBreakDistance = 10;
-  // Offsets do FPC em 64 bits: o nome na VMT e a mensagem na classe Exception
-  VmtClassName = 24;
-  VmtParent = 16;
-  ExceptionMessageField = 8;
+  // Em ponteiros, no FPC: o nome e a classe de cima na VMT, e a mensagem na classe Exception
+  VmtClassName = 3;
+  VmtParent = 2;
+  ExceptionMessageField = 1;
 
 type
   TMemReader = class(TDbgMemReader)
@@ -59,6 +59,8 @@ type
     FReason, FText: String;
     FExited: Boolean;
     FPauseWanted: Boolean;
+    FLoaded: Boolean; // o Windows já avisou que carregou um programa de 32 bits
+    function PointerSize: Integer;
     function FindClassName(AObject: TDBGPtr): String;
     function IsSilent(AObject: TDBGPtr): Boolean;
     function ReadText(AAddress: TDBGPtr): String;
@@ -235,6 +237,15 @@ begin
     Result := '';
 end;
 
+{ O tamanho de um ponteiro no programa depurado, que pode ser de 32 bits }
+function TDebugger.PointerSize: Integer;
+begin
+  if FController.CurrentProcess.Mode = dm32 then
+    Result := 4
+  else
+    Result := 8;
+end;
+
 function TDebugger.FindClassName(AObject: TDBGPtr): String;
 var
   Vmt, Address: TDBGPtr;
@@ -242,7 +253,7 @@ var
 begin
   Result := '';
   with FController.CurrentProcess do
-    if ReadAddress(AObject, Vmt) and ReadAddress(Vmt + VmtClassName, Address)
+    if ReadAddress(AObject, Vmt) and ReadAddress(Vmt + VmtClassName * PointerSize, Address)
       and ReadData(Address, 1, Text[0]) and ReadData(Address + 1, Length(Text), Text[1]) then
       Result := Text;
 end;
@@ -260,13 +271,13 @@ begin
   for Depth := 0 to 20 do
     with FController.CurrentProcess do
     begin
-      if (Vmt = 0) or not ReadAddress(Vmt + VmtClassName, Address)
+      if (Vmt = 0) or not ReadAddress(Vmt + VmtClassName * PointerSize, Address)
         or not ReadData(Address, 1, Text[0]) or not ReadData(Address + 1, Length(Text), Text[1]) then
         Exit;
       if SameText(Text, 'EAbort') then
         Exit(True);
       // vParentRef: o endereço de onde está o endereço da VMT de cima
-      if not ReadAddress(Vmt + VmtParent, Parent) or (Parent = 0)
+      if not ReadAddress(Vmt + VmtParent * PointerSize, Parent) or (Parent = 0)
         or not ReadAddress(Parent, Vmt) then
         Exit;
     end;
@@ -289,11 +300,16 @@ begin
   begin
     if ABreak = FRaise then
     begin
-      Instance := FController.CurrentThread.RegisterValueList.FindRegisterByDwarfIndex(2).NumValue;
+      // O objeto vem em RCX ou, em 32 bits, em EAX
+      if PointerSize = 4 then
+        I := 0
+      else
+        I := 2;
+      Instance := FController.CurrentThread.RegisterValueList.FindRegisterByDwarfIndex(I).NumValue;
       if FExceptions and not IsSilent(Instance) then
       begin
         FReason := 'exception';
-        FText := FindClassName(Instance) + ': ' + ReadText(Instance + ExceptionMessageField);
+        FText := FindClassName(Instance) + ': ' + ReadText(Instance + ExceptionMessageField * PointerSize);
       end;
     end
     else
@@ -310,8 +326,16 @@ begin
     if FReason = '' then
       FReason := 'step';
   end
-  else if (AEvent = deHardCodedBreakpoint) and (FReason = '') then
-    FReason := 'break';
+  else if AEvent = deHardCodedBreakpoint then
+  begin
+    // Em um programa de 32 bits, a primeira parada é do Windows, antes do código dele
+    if (PointerSize = 8) or FLoaded then
+    begin
+      if FReason = '' then
+        FReason := 'break';
+    end;
+    FLoaded := True;
+  end;
   // Sem motivo, foi uma pausa para atender a IDE: RunUntilPause decide
   AContinue := False;
 end;
@@ -584,7 +608,7 @@ begin
       begin
         if (Selected < 0) and (SourceFile <> '') and (Line > 0) then
           Selected := I;
-        Stack.Add(TJSONObject.Create(['name', FunctionName, 'file', AsUTF8(SourceFile), 'line', Line]));
+        Stack.Add(TJSONObject.Create(['name', FunctionName, 'file', AsUTF8(SourceFile), 'line', Max(0, Line)]));
       end;
     end;
   end;

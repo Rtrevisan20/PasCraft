@@ -31,6 +31,7 @@ use crate::controller::pascraft_debugger::Step;
 use crate::controller::pascraft_designer::{Action, HostStatus};
 use crate::controller::pascraft_lazarus::use_lazarus;
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
+use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_extension::Extension;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_options::{EditorOptions, Options};
@@ -472,6 +473,7 @@ impl PasCraftMainView {
             let busy = self.workspace.is_building();
             let running = self.workspace.is_running();
             let can_build = has_document && !busy && !running;
+            self.target(ui, !busy && !running, commands);
             if button(ui, Tool::Compile, "Compilar", can_build, Shortcut::Compile) {
                 commands.push(Command::Compile);
             }
@@ -503,6 +505,47 @@ impl PasCraftMainView {
             if busy {
                 ui.spinner();
             }
+        });
+    }
+
+    /// Para qual Windows compilar, e em que modo, como no Delphi.
+    fn target(&self, ui: &mut Ui, enabled: bool, commands: &mut Vec<Command>) {
+        let Some(project) = self.workspace.project.as_ref() else { return };
+        if project.file == project.main {
+            return; // um programa sem .lpi
+        }
+        ui.add_enabled_ui(enabled, |ui| {
+            let short = |p: Platform| if p == Platform::Win32 { "32 bits" } else { "64 bits" };
+            egui::ComboBox::from_id_salt("platform")
+                .width(70.0)
+                .selected_text(short(project.platform))
+                .show_ui(ui, |ui| {
+                    for platform in Platform::ALL {
+                        let current = platform == project.platform;
+                        if ui.selectable_label(current, platform.name()).clicked() && !current {
+                            commands.push(Command::SetPlatform(platform));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Para qual Windows o programa é compilado");
+            egui::ComboBox::from_id_salt("build mode")
+                .width(80.0)
+                .selected_text(&project.mode)
+                .show_ui(ui, |ui| {
+                    for mode in &project.modes {
+                        let current = *mode == project.mode;
+                        if ui.selectable_label(current, mode).clicked() && !current {
+                            commands.push(Command::SetMode(mode.clone()));
+                        }
+                    }
+                    if project.modes.len() < 2 && ui.button("Criar Debug e Release").clicked() {
+                        commands.push(Command::CreateModes);
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text("O modo da compilação, com as opções dele");
         });
     }
 

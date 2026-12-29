@@ -11,6 +11,8 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc, fpc_command};
+use super::pascraft_lazarus::can_build;
+use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::PackageFinder;
 use crate::model::pascraft_project::Project;
@@ -107,7 +109,8 @@ fn compile(
     send: &dyn Fn(BuildEvent),
 ) -> Result<bool, String> {
     let bin = find_fpc(lazarus)?;
-    let packages = PackageFinder::for_user(lazarus).resolve(&project.packages);
+    can_build(lazarus, project.platform)?;
+    let packages = PackageFinder::for_user(lazarus).for_platform(project.platform).resolve(&project.packages);
     for warning in &packages.warnings {
         send(BuildEvent::Message(Message::new(Severity::Warning, warning)));
     }
@@ -125,6 +128,10 @@ fn compile(
         .current_dir(project.folder())
         .args(&project.options)
         .args(&packages.options)
+        .args(match project.platform {
+            Platform::Win32 => &["-Pi386", "-Twin32"][..],
+            Platform::Win64 => &[],
+        })
         .arg("-vewnhb")
         .arg(if project.graphical { "-WG" } else { "-WC" });
     if packages.uses_lcl {
@@ -170,9 +177,13 @@ fn compile(
 
 /// O FPC guarda a hora do código com precisão de 2 segundos: salvar logo depois de compilar
 /// passaria despercebido, e o programa sairia com o código antigo. Apaga as units compiladas
-/// que podem estar nessa situação.
+/// que podem estar nessa situação. Ele também não nota que as opções mudaram: nesse caso, todas.
 fn drop_stale_units(project: &Project) {
     let precision = Duration::from_secs(3);
+    let stamp = project.unit_output.join("pascraft.opcoes");
+    let options = format!("{} {}", project.platform.target(), project.options.join(" "));
+    let changed = std::fs::read_to_string(&stamp).is_ok_and(|old| old != options);
+    let _ = std::fs::write(&stamp, &options);
     let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let name = |path: &Path| {
         path.file_stem().unwrap_or_default().to_string_lossy().to_lowercase()
@@ -199,7 +210,7 @@ fn drop_stale_units(project: &Project) {
         if path.extension().is_some_and(|e| e == "ppu")
             && let Some(source) = sources.get(&name(&path))
             && let Some(compiled) = modified(&path)
-            && includes.max(*source) + precision > compiled
+            && (changed || includes.max(*source) + precision > compiled)
         {
             let _ = std::fs::remove_file(path);
         }

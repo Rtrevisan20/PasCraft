@@ -442,7 +442,7 @@ fn a_removed_unit_can_not_be_used() {
     fs::write(&main, new).unwrap();
     window.run(Command::Open(main.clone()));
     compiles(&mut window);
-    let output = app.join("lib").join("x86_64-win64").join("Unit2.ppu");
+    let output = app.join(r"win64\Debug\units\Unit2.ppu");
     assert!(output.is_file());
 
     let second = app.join("unit2.pas");

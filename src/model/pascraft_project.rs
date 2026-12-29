@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use roxmltree::{Document, Node};
 
+use super::pascraft_build_modes::{Platform, mode_in_use, modes, view};
 use super::pascraft_extension as extension;
 use super::pascraft_icon::default_icon;
 use super::pascraft_resource::{self, update};
@@ -13,6 +14,10 @@ use super::pascraft_files;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Project {
     pub file: PathBuf,
+    pub platform: Platform,
+    /// O modo em uso, como Debug, e todos os que o projeto tem.
+    pub mode: String,
+    pub modes: Vec<String>,
     /// O .lpr.
     pub main: PathBuf,
     /// Arquivos do projeto, com o .lpr primeiro.
@@ -52,24 +57,32 @@ pub fn attribute(item: Node, tag: &str) -> Option<String> {
     node.attribute("Value").map(str::to_owned)
 }
 
+/// O que as variáveis do Lazarus valem.
+#[derive(Clone, Copy)]
+pub struct Macros<'a> {
+    pub lazarus: &'a Path,
+    pub platform: Platform,
+    pub mode: &'a str,
+}
+
 /// Troca as variáveis do Lazarus. None se sobrar alguma que a IDE não conhece.
-pub fn expand_macros(text: &str, lazarus: &Path, output: &str) -> Option<String> {
+pub fn expand_macros(text: &str, build: &Macros, output: &str) -> Option<String> {
     let text = text
-        .replace("$(TargetCPU)", "x86_64")
-        .replace("$(TargetOS)", "win64")
+        .replace("$(TargetCPU)", build.platform.cpu())
+        .replace("$(TargetOS)", build.platform.os())
         .replace("$(SrcOS)", "win")
         .replace("$(LCLWidgetType)", "win32")
-        .replace("$(BuildMode)", "Default")
+        .replace("$(BuildMode)", build.mode)
         .replace("$(ProjOutDir)", output)
         .replace("$(ProjPath)", "")
-        .replace("$(LazarusDir)", &lazarus.to_string_lossy());
+        .replace("$(LazarusDir)", &build.lazarus.to_string_lossy());
     (!text.contains("$(")).then_some(text)
 }
 
-pub fn split_paths(list: &str, folder: &Path, lazarus: &Path, output: &str) -> Vec<PathBuf> {
+pub fn split_paths(list: &str, folder: &Path, build: &Macros, output: &str) -> Vec<PathBuf> {
     list.split(';')
         .filter(|p| !p.trim().is_empty())
-        .filter_map(|p| expand_macros(p.trim(), lazarus, output))
+        .filter_map(|p| expand_macros(p.trim(), build, output))
         .map(|p| folder.join(p))
         .collect()
 }
@@ -78,6 +91,12 @@ impl Project {
     pub fn load(file: &Path, lazarus: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
         Self::parse(&text, file, lazarus)
+    }
+
+    /// Com as opções deste modo, se ele existir.
+    pub fn load_mode(file: &Path, lazarus: &Path, mode: Option<&str>) -> Result<Self, String> {
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        Self::parse_mode(&text, file, lazarus, mode)
     }
 
     /// Um programa de console sem .lpi.
@@ -113,6 +132,15 @@ impl Project {
     }
 
     pub(super) fn parse(text: &str, file: &Path, lazarus: &Path) -> Result<Self, String> {
+        Self::parse_mode(text, file, lazarus, None)
+    }
+
+    fn parse_mode(text: &str, file: &Path, lazarus: &Path, mode: Option<&str>) -> Result<Self, String> {
+        let mode = mode_in_use(text, mode);
+        let modes = modes(text).0;
+        let text = &view(text, &mode);
+        let platform = Platform::read(text);
+        let lazarus = &Macros { lazarus, platform, mode: &mode };
         let xml = parse_xml(text)?;
         let root = xml.root_element();
         let folder = file.parent().unwrap_or(Path::new(""));
@@ -160,15 +188,15 @@ impl Project {
         let target = value(&["Target", "Filename"])
             .and_then(|v| expand_macros(&v, lazarus, &output))
             .filter(|v| !v.is_empty())
-            .map_or_else(|| main.with_extension(""), |v| folder.join(v));
+            .map_or_else(|| main.with_extension(""), |v| folder.join(v.replace('/', "\\")));
         let has_exe = target.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
         let mut executable = target.into_os_string();
         if !has_exe {
             executable.push(".exe");
         }
 
-        let mode = value(&["Parsing", "SyntaxOptions", "SyntaxMode"]);
-        let mut flags = vec![format!("-M{}", mode.as_deref().unwrap_or("ObjFPC"))];
+        let syntax = value(&["Parsing", "SyntaxOptions", "SyntaxMode"]);
+        let mut flags = vec![format!("-M{}", syntax.as_deref().unwrap_or("ObjFPC"))];
         flags.push("-Scghi".into());
         let level = value(&["CodeGeneration", "Optimizations", "OptimizationLevel"]);
         // Sem otimizar é -O-: o FPC recusa -O0
@@ -210,12 +238,16 @@ impl Project {
         flags.extend(custom.split_whitespace().filter(|o| !o.contains("$(")).map(str::to_owned));
 
         let manifest = child(root, &["ProjectOptions", "General", "UseXPManifest"]);
+        let strip = flag(&["Linking", "Debugging", "StripSymbols"]);
+        flags.extend(strip.then(|| "-Xs".to_owned()));
         Ok(Self {
+            platform,
+            modes,
             library: Vec::new(),
             file: file.to_owned(),
             unit_paths: paths("OtherUnitFiles"),
             include_paths: paths("IncludeFiles"),
-            unit_output: folder.join(&output),
+            unit_output: folder.join(output.replace('/', "\\")),
             graphical: flag(&["Linking", "Options", "Win32", "GraphicApplication"]),
             manifest: manifest
                 .and_then(|n| n.attribute("Value"))
@@ -225,6 +257,7 @@ impl Project {
             packages,
             executable: executable.into(),
             options: flags,
+            mode,
         })
     }
 }
@@ -556,7 +589,12 @@ const FORM_UNIT: &str = r#"      <Unit>
       </Unit>
 "#;
 
+/// Onde saem o programa e as units de um projeto novo: `win64/Debug`, como no Delphi.
+pub const EXE_FOLDER: &str = "$(TargetOS)/$(BuildMode)";
+pub const UNIT_FOLDER: &str = "$(TargetOS)/$(BuildMode)/units";
+
 fn project_xml(name: &str, kind: ProjectKind) -> String {
+    let target = format!("{EXE_FOLDER}/{name}");
     let window = kind == ProjectKind::Window;
     let (graphical, packages, form) = if window {
         ("True", LCL_PACKAGE, FORM_UNIT)
@@ -576,7 +614,37 @@ fn project_xml(name: &str, kind: ProjectKind) -> String {
       <Icon Value="0"/>
     </General>
     <BuildModes>
-      <Item Name="Default" Default="True"/>
+      <Item Name="Debug" Default="True"/>
+      <Item Name="Release">
+        <CompilerOptions>
+          <Version Value="11"/>
+          <Target>
+            <Filename Value="{target}"/>
+          </Target>
+          <SearchPaths>
+            <IncludeFiles Value="$(ProjOutDir)"/>
+            <UnitOutputDirectory Value="{UNIT_FOLDER}"/>
+          </SearchPaths>
+          <CodeGeneration>
+            <SmartLinkUnit Value="True"/>
+            <Optimizations>
+              <OptimizationLevel Value="3"/>
+            </Optimizations>
+          </CodeGeneration>
+          <Linking>
+            <Debugging>
+              <GenerateDebugInfo Value="False"/>
+              <StripSymbols Value="True"/>
+            </Debugging>
+            <LinkSmart Value="True"/>
+            <Options>
+              <Win32>
+                <GraphicApplication Value="{graphical}"/>
+              </Win32>
+            </Options>
+          </Linking>
+        </CompilerOptions>
+      </Item>
     </BuildModes>
     <PublishOptions>
       <Version Value="2"/>
@@ -594,11 +662,11 @@ fn project_xml(name: &str, kind: ProjectKind) -> String {
   <CompilerOptions>
     <Version Value="11"/>
     <Target>
-      <Filename Value="{name}"/>
+      <Filename Value="{target}"/>
     </Target>
     <SearchPaths>
       <IncludeFiles Value="$(ProjOutDir)"/>
-      <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
+      <UnitOutputDirectory Value="{UNIT_FOLDER}"/>
     </SearchPaths>
     <Linking>
       <Options>
@@ -621,7 +689,7 @@ mod tests {
     fn reads_the_hidden_messages() {
         let other = "  <CompilerOptions>\n    <Other><CompilerMessages><IgnoredMessages idx5024=\"True\" \
                      idx5028=\"False\" idx4046=\"True\"/></CompilerMessages></Other>";
-        let text = project_xml("demo", ProjectKind::Window).replacen("  <CompilerOptions>", other, 1);
+        let text = project_xml("demo", ProjectKind::Window).replacen("\n  <CompilerOptions>", &format!("\n{other}"), 1);
         let options = Project::parse(&text, Path::new("p.lpi"), Path::new("")).unwrap().options;
         let hidden: Vec<_> = options.iter().filter(|o| o.starts_with("-vm")).collect();
         assert_eq!(hidden, ["-vm5024", "-vm4046"]);
@@ -633,17 +701,22 @@ mod tests {
         let p = Project::parse(&project_xml("demo", ProjectKind::Window), file, Path::new(r"C:\lazarus")).unwrap();
         assert_eq!(p.main, Path::new(r"C:\x\demo.lpr"));
         assert_eq!(p.units.len(), 2);
-        assert_eq!(p.executable, Path::new(r"C:\x\demo.exe"));
-        assert_eq!(p.unit_output, Path::new(r"C:\x\lib/x86_64-win64"));
+        assert_eq!(p.executable, Path::new(r"C:\x\win64\Debug\demo.exe"));
+        assert_eq!(p.unit_output, Path::new(r"C:\x\win64\Debug\units"));
         assert!(p.graphical && p.manifest);
         assert_eq!(p.packages, [("LCL".to_owned(), None)]);
         assert_eq!(p.options, ["-MObjFPC", "-Scghi", "-O1", "-gw3", "-gl"]);
+        let release = Project::parse_mode(&project_xml("demo", ProjectKind::Window), file, Path::new(""), Some("Release"));
+        let release = release.unwrap();
+        assert_eq!(release.executable, Path::new(r"C:\x\win64\Release\demo.exe"));
+        assert_eq!(release.options, ["-MObjFPC", "-Scghi", "-O3", "-CX", "-XX", "-Xs"]);
+        assert!(release.graphical);
     }
 
     #[test]
     fn turns_optimization_off() {
         let level = r#"<CodeGeneration><Optimizations><OptimizationLevel Value="0"/></Optimizations></CodeGeneration>"#;
-        let old = "</CompilerOptions>";
+        let old = "\n  </CompilerOptions>";
         let xml = project_xml("demo", ProjectKind::Window).replacen(old, &format!("{level}{old}"), 1);
         assert!(xml.contains(level));
         let p = Project::parse(&xml, Path::new("demo.lpi"), Path::new("")).unwrap();
@@ -676,7 +749,7 @@ mod tests {
     #[test]
     fn unknown_macros_are_dropped() {
         let lazarus = Path::new(r"C:\lazarus");
-        let list = split_paths("a;$(Nada)/b;$(LazarusDir)/c", Path::new("p"), lazarus, "");
+        let list = split_paths("a;$(Nada)/b;$(LazarusDir)/c", Path::new("p"), &Macros { lazarus, platform: Platform::Win64, mode: "" }, "");
         assert_eq!(list, [Path::new("p/a"), Path::new(r"C:\lazarus/c")]);
     }
 }

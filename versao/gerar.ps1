@@ -42,6 +42,7 @@ try {
         Copy-Item $file $target
     }
 
+    if (-not (Test-Path 'target\fpc32')) { & "$PSScriptRoot\montar-fpc32.ps1" -Fpc "$Lazarus\fpc\3.2.4\bin\x86_64-win64" }
     # O compilador, a LCL e os pacotes, para não precisar do Lazarus. As licenças vão lá dentro
     & "$PSScriptRoot\montar-pascal.ps1" -Lazarus $Lazarus -Destino "$files\pascal"
 
@@ -67,6 +68,8 @@ try {
             } |
             Where-Object Extension -NotIn '.rs', '.ttf'
         if (-not $apache) { $apache = $texts | Where-Object Name -Match 'APACHE' | Select-Object -First 1 }
+        # Algumas só dizem o nome da licença, que tem um texto único
+        if (-not $texts -and $package.license -eq 'BSL-1.0') { $texts = Get-Item 'versao\licenca-BSL-1.0.txt' }
         if (-not $texts) { $missing += "$($package.name) ($($package.license))" }
         foreach ($license in $texts) { [void]$text.AppendLine((Get-Content $license.FullName -Raw)) }
     }

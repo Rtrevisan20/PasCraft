@@ -15,7 +15,7 @@ código, compilar, executar e depurar. O plano está em [PLANO.md](PLANO.md).
 
 ## Instalar
 
-Precisa de Windows 10 ou mais novo, de 64 bits, e de uns 800 MB livres. Não precisa do Lazarus: o
+Precisa de Windows 10 ou mais novo, de 64 bits, e de uns 1,2 GB livres. Não precisa do Lazarus: o
 PasCraft traz o Free Pascal 3.2.4, a LCL do Lazarus 4.8 e os pacotes mais usados, na pasta `pascal`.
 Quem já tem um Lazarus de 64 bits pode usá-lo: a pasta é escolhida em **Opções**, e só é lida.
 
@@ -31,7 +31,8 @@ Desinstalar mantém as suas opções, em `%LOCALAPPDATA%\PasCraft`.
     cargo test
 
 Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, monte-a com
-`versao/montar-pascal.ps1` e ponha a `pascal` ao lado do `pascraft.exe`. A variável
+`versao/montar-fpc32.ps1`, que compila o Free Pascal de 32 bits, e depois
+`versao/montar-pascal.ps1`, e ponha a `pascal` ao lado do `pascraft.exe`. A variável
 `PASCRAFT_LAZARUS` escolhe outra pasta. `versao/gerar.ps1` faz tudo e cria o instalador e o
 `.zip`, com o Inno Setup 6 ou 7.
 
@@ -108,14 +109,32 @@ do projeto só gera um aviso.
 
 Em **Projeto > Opções do projeto** ficam:
 
-- **Aplicativo:** título, ícone (de um `.ico`, `.png` ou `.bmp`), nome do `.exe`, janelas ou
-  console, telas com zoom e executar como administrador.
+- **Aplicativo:** título, ícone (de um `.ico`, `.png` ou `.bmp`), nome do `.exe`, 32 ou 64 bits,
+  janelas ou console, telas com zoom e executar como administrador.
 - **Versão:** o número e os textos que o Windows mostra nas propriedades do arquivo. Se você
   quiser, a compilação soma 1 a cada **Compilar**.
 - **Compilador:** otimização, depuração, conferências ao executar e opções extras.
-- **Pastas:** onde procurar units e includes.
+- **Pastas:** onde saem o `.exe` e as units compiladas, e onde procurar units e includes.
 
 Tudo é guardado no `.lpi`, do jeito do Lazarus.
+
+## 32 ou 64 bits, Debug ou Release
+
+As duas escolhas ficam na barra, ao lado de **Compilar**. Em um projeto novo, o programa sai como no
+Delphi, em uma pasta para cada combinação:
+
+    win32\Debug\projeto1.exe      win64\Debug\projeto1.exe
+    win32\Release\projeto1.exe    win64\Release\projeto1.exe
+
+- **Debug** leva as informações para depurar. **Release** é menor e mais rápido.
+- Cada combinação tem o campo dela em **Projeto > Opções do projeto > Pastas**. Um campo vazio usa a
+  pasta padrão, e um ponto é a pasta do projeto.
+- A janela de opções mexe no modo em uso. O nome e as pastas de busca valem para todos.
+- Um projeto antigo continua como estava. Para dividi-lo, abra a lista do modo e escolha **Criar
+  Debug e Release**.
+
+O compilador de 32 bits vem com o PasCraft. Um Lazarus seu só compila para 32 bits se tiver o
+`ppcross386.exe` e a LCL para `i386-win32`.
 
 ## Pastas de busca e Boss
 

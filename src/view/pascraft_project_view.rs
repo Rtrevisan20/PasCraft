@@ -7,8 +7,12 @@ use eframe::egui::{self, RichText, TextEdit, TextureHandle, Ui, vec2};
 use super::pascraft_paths_view::path_list;
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::primary_button;
+use crate::controller::pascraft_lazarus::lazarus_dir;
 use crate::controller::pascraft_workspace::{Command, IconChange, PasCraftWorkspace};
+use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_icon::{default_icon, preview};
+use crate::model::pascraft_outputs::{join_target, split_target};
+use crate::model::pascraft_project::{EXE_FOLDER, Macros, UNIT_FOLDER, expand_macros};
 use crate::model::pascraft_settings::{DPI, LEVELS, Settings, VERSION_TEXTS};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -25,6 +29,13 @@ pub struct Draft {
     pub icon: IconChange,
     pub units: Vec<String>,
     pub includes: Vec<String>,
+    /// As pastas de `settings.outputs`, como estão nos campos.
+    pub folders: Vec<String>,
+    pub unit_folder: String,
+    pub exe_name: String,
+    mode: String,
+    /// Tem mais de um modo.
+    modes: bool,
     folder: PathBuf,
     name: String,
     picture: Option<TextureHandle>,
@@ -35,6 +46,23 @@ pub struct Draft {
 pub struct PasCraftProjectView {
     pub page: Page,
     pub draft: Option<Draft>,
+}
+
+/// Uma pasta como aparece no campo: vazio é o padrão, e um ponto, a pasta do projeto.
+fn to_field(folder: &str, default: &str) -> String {
+    match folder.trim() {
+        "" => ".".into(),
+        folder if folder.replace('\\', "/").eq_ignore_ascii_case(default) => String::new(),
+        folder => folder.to_owned(),
+    }
+}
+
+fn from_field(field: &str, default: &str) -> String {
+    match field.trim() {
+        "" => default.to_owned(),
+        "." => String::new(),
+        folder => folder.to_owned(),
+    }
 }
 
 fn split(list: &str) -> Vec<String> {
@@ -68,6 +96,11 @@ impl PasCraftProjectView {
         let change = if icon.is_some() { IconChange::Keep } else { IconChange::Default };
         settings.has_icon = true;
         self.draft = Some(Draft {
+            folders: settings.outputs.iter().map(|o| to_field(&o.folder, EXE_FOLDER)).collect(),
+            unit_folder: to_field(&settings.unit_output, UNIT_FOLDER),
+            exe_name: split_target(&settings.target).1.to_owned(),
+            mode: project.mode.clone(),
+            modes: project.modes.len() > 1,
             units: split(&settings.unit_paths),
             includes: split(&settings.include_paths),
             picture: texture(ctx, icon.as_deref().unwrap_or(default_icon())),
@@ -87,7 +120,10 @@ impl PasCraftProjectView {
     ) {
         let Some(draft) = &mut self.draft else { return };
         let (mut open, mut done) = (true, false);
-        egui::Window::new(format!("Opções do projeto {}", draft.name))
+        egui::Window::new(match draft.modes {
+            true => format!("Opções do projeto {} no modo {}", draft.name, draft.mode),
+            false => format!("Opções do projeto {}", draft.name),
+        })
             .id(egui::Id::unique("project options"))
             .open(&mut open)
             .collapsible(false)
@@ -138,6 +174,17 @@ impl Draft {
         let mut settings = self.settings.clone();
         settings.unit_paths = list(&self.units);
         settings.include_paths = list(&self.includes);
+        // O que não mudou fica escrito como estava
+        let update = |folder: &mut String, field: &str, default: &str| {
+            if to_field(folder, default) != field {
+                *folder = from_field(field, default);
+            }
+        };
+        for (output, field) in settings.outputs.iter_mut().zip(&self.folders) {
+            update(&mut output.folder, field, EXE_FOLDER);
+        }
+        update(&mut settings.unit_output, &self.unit_folder, UNIT_FOLDER);
+        settings.target = join_target(split_target(&settings.target).0, &self.exe_name);
         Command::SetProject(Box::new(settings), self.icon.clone())
     }
 
@@ -193,9 +240,17 @@ impl Draft {
             });
             ui.end_row();
 
-            ui.label("Arquivo do programa");
-            ui.add(TextEdit::singleline(&mut settings.target).desired_width(380.0))
-                .on_hover_text("O nome do .exe, a partir da pasta do projeto. Por exemplo: bin\\loja");
+            ui.label("Nome do programa");
+            ui.add(TextEdit::singleline(&mut self.exe_name).desired_width(380.0))
+                .on_hover_text("O nome do .exe. A pasta dele fica na página Pastas");
+            ui.end_row();
+
+            ui.label("Plataforma");
+            ui.horizontal(|ui| {
+                for platform in Platform::ALL {
+                    ui.radio_value(&mut settings.platform, platform, platform.name());
+                }
+            });
             ui.end_row();
 
             ui.label("Tipo");
@@ -300,6 +355,47 @@ impl Draft {
         let hint = |ui: &mut Ui, text: &str| {
             ui.add(egui::Label::new(RichText::new(text).color(theme::weak_text())).wrap());
         };
+        ui.strong("Onde sai o programa");
+        hint(ui, "Um campo vazio usa o padrão, como no Delphi. Um ponto é a pasta do projeto.");
+        let lazarus = lazarus_dir();
+        let expand = |text: &str, platform: Platform, mode: &str| {
+            let place = Macros { lazarus: &lazarus, platform, mode };
+            expand_macros(text, &place, "").map(|t| t.replace('/', "\\"))
+        };
+        let mut unknown = false;
+        let mut field = |ui: &mut Ui, label: &str, value: &mut String, default: &str, place: (Platform, &str)| {
+            let usual = expand(default, place.0, place.1).unwrap_or_default();
+            ui.label(label);
+            ui.add_sized([330.0, 24.0], TextEdit::singleline(value).hint_text(usual));
+            if ui.button("Escolher...").clicked()
+                && let Some(folder) = rfd::FileDialog::new().set_directory(&self.folder).pick_folder()
+            {
+                *value = to_field(&write(folder), default);
+            }
+            ui.end_row();
+            unknown |= expand(value, place.0, place.1).is_none();
+        };
+        egui::Grid::new("output").num_columns(3).spacing([10.0, 6.0]).show(ui, |ui| {
+            for (output, value) in self.settings.outputs.iter().zip(&mut self.folders) {
+                let bits = if output.platform == Platform::Win32 { "32 bits" } else { "64 bits" };
+                let label = format!("{bits}, {}", output.mode);
+                field(ui, &label, value, EXE_FOLDER, (output.platform, &output.mode));
+            }
+            let place = (self.settings.platform, self.mode.as_str());
+            field(ui, "Units compiladas", &mut self.unit_folder, UNIT_FOLDER, place);
+        });
+        if unknown {
+            ui.colored_label(theme::error(), "Uma das pastas tem uma variável que o PasCraft não conhece.");
+        }
+        if ui
+            .button("Usar o padrão em todas")
+            .on_hover_text("win32\\Debug, win32\\Release, win64\\Debug e win64\\Release")
+            .clicked()
+        {
+            self.folders.iter_mut().for_each(String::clear);
+            self.unit_folder.clear();
+        }
+        ui.add_space(10.0);
         ui.strong("Units");
         hint(ui, "Onde procurar units, só neste projeto. O Boss também escreve aqui.");
         ui.push_id("units", |ui| path_list(ui, &mut self.units, &self.folder, 130.0, write));
@@ -309,5 +405,19 @@ impl Draft {
         ui.push_id("includes", |ui| path_list(ui, &mut self.includes, &self.folder, 90.0, write));
         ui.add_space(6.0);
         hint(ui, "O Library Path, que vale para todos os projetos, fica em Ferramentas > Opções da IDE.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_the_usual_folder_as_empty() {
+        for (folder, field) in [("", "."), (EXE_FOLDER, ""), ("bin\\x", "bin\\x")] {
+            assert_eq!(to_field(folder, EXE_FOLDER), field);
+            assert_eq!(from_field(field, EXE_FOLDER), folder);
+        }
+        assert_eq!(to_field("$(TargetOS)\\$(BuildMode)", EXE_FOLDER), "");
     }
 }

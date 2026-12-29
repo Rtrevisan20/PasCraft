@@ -62,7 +62,13 @@ impl Library {
         for folder in folders {
             library.add_folder(folder);
         }
+        let is_32 = library.defines.iter().any(|d| d == "cpui386");
         for folder in RTL {
+            let folder = match *folder {
+                "win64" if is_32 => "win32",
+                "x86_64" if is_32 => "i386",
+                folder => folder,
+            };
             library.add_folder(&fpc_source.join("rtl").join(folder));
         }
         let mut packages: Vec<PathBuf> = std::fs::read_dir(fpc_source.join("packages"))

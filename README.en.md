@@ -14,7 +14,7 @@ saves ordinary `.pas` and `.lfm` files that Lazarus can open too.
 
 ## Install
 
-You need 64-bit Windows 10 or later and about 800 MB of disk space. Lazarus is not required:
+You need 64-bit Windows 10 or later and about 1.2 GB of disk space. Lazarus is not required:
 PasCraft ships Free Pascal 3.2.4, the LCL from Lazarus 4.8 and the most used packages. If you
 already have a 64-bit Lazarus, you can pick its folder in the options; it is only read.
 
@@ -31,6 +31,7 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
 - Code editor with completion, go to declaration, errors as you type, find and replace in the
   whole project, visual line wrap, minimap, changed-line marks and two files side by side.
 - Debugger with breakpoints, stepping, variables, expressions and the call stack.
+- 32-bit and 64-bit programs, in Debug and Release, each in its own folder like in Delphi.
 - Component packages (`.lpk`) and plugins, which can be written in Pascal.
 - Themes, colors, fonts and keyboard shortcuts, in Delphi, Lazarus or VS Code style.
 

@@ -59,6 +59,10 @@ const DEFINES: &[&str] = &[
     "fpc_has_unicodestring", "fpc_has_cpstring", "fpc_has_type_single", "fpc_has_type_double",
     "fpc_has_winlike_resources", "fpc_currency_is_int64", "lclwin32",
 ];
+/// Os que mudam no de 32 bits. Quem chama pede esse com o define `cpui386`.
+const ONLY_64: &[&str] = &["win64", "cpux86_64", "cpuamd64", "cpux64", "cpu64"];
+pub const ONLY_32: &[&str] =
+    &["win32", "cpui386", "cpu386", "cpux86", "cpu32", "cpu87", "fpc_has_type_extended"];
 const MAX_INCLUDES: usize = 16;
 /// O fim de um trecho que ainda não acabou.
 const OPEN: Place = Place { file: 0, line: usize::MAX, byte: 0 };
@@ -89,7 +93,8 @@ pub fn read(
     interface_only: bool,
     find: FindInclude,
 ) -> Source {
-    let all = DEFINES.iter().map(|d| (*d).to_owned());
+    let is_32 = defines.iter().any(|d| d.eq_ignore_ascii_case("cpui386"));
+    let all = DEFINES.iter().filter(|d| !is_32 || !ONLY_64.contains(d)).map(|d| (*d).to_owned());
     let mut lexer = Lexer {
         source: Source { files: vec![path.to_owned()], tokens: Vec::new(), inactive: Vec::new() },
         defines: all.chain(defines.iter().map(|d| d.to_lowercase())).collect(),

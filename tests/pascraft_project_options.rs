@@ -57,12 +57,13 @@ fn the_program_gets_the_icon_and_the_version() {
     fs::write(dir.join("figura.bmp"), bmp).unwrap();
 
     menu(&mut window, "Projeto", "Opções do projeto...");
-    assert!(window.find_text("Arquivo do programa").is_some());
+    assert!(window.find_text("Nome do programa").is_some());
     let draft = window.view.project_options.draft.as_mut().unwrap();
     draft.settings.title = "Loja d'Água".into();
     draft.settings.has_icon = true;
     draft.icon = IconChange::From(dir.join("figura.bmp"));
-    draft.settings.target = "loja".into();
+    draft.folders.fill(".".into());
+    draft.exe_name = "loja".into();
     draft.settings.use_version = true;
     draft.settings.auto_build = true;
     draft.settings.version = [2, 1, 0, 6];
@@ -174,7 +175,7 @@ fn creates_a_console_project_from_the_window() {
     let dir = temp_dir("novo projeto");
     let mut window = Window::new_project(&dir.join("antes"));
     compile(&mut window);
-    starts(&dir.join("antes").join("demo.exe"));
+    starts(&dir.join("antes").join(r"win64\Debug\demo.exe"));
     window.view.workspace.options.options.projects = Some(dir.clone());
     let default = icon_of(Path::new("imagens/icone/pascraft.ico"));
 
@@ -200,7 +201,7 @@ fn creates_a_console_project_from_the_window() {
     assert!(!dir.join("ola").join("unit1.pas").exists());
 
     compile(&mut window);
-    let exe = dir.join("ola").join("ola.exe");
+    let exe = dir.join("ola").join(r"win64\Debug\ola.exe");
     let output = Process::new(&exe).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), "Meu primeiro programa.\r\n");
     assert_eq!(icon_of(&exe), default, "o ícone do PasCraft é o padrão");
