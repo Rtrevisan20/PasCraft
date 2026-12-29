@@ -5,7 +5,8 @@
 ## Decisões propostas
 - **Interface:** egui, tudo em Rust. É a mesma base do [PhotoCraft](https://github.com/storytold/photocraft/wiki). O editor de código será nosso.
 - **Licença:** GPL-3.0 ou posterior para a IDE: quem distribuir uma versão modificada precisa abrir o código. Os programas criados nela continuam livres para vender. O `host` leva uma licença permissiva (MIT), para aceitar componentes comerciais.
-- **Primeiro alvo:** Windows 64 bits, com FPC 3.2.2 e a LCL do Lazarus 4.8 que você já tem.
+- **Primeiro alvo:** Windows 64 bits, com FPC 3.2.4 e a LCL do Lazarus 4.8 recompilada com ele. O 3.2.2 fica de reserva, se os testes não passarem.
+- **Sem exigir o Lazarus:** a IDE leva o compilador, a LCL, o FpDebug e 12 pacotes, na pasta `pascal` ao lado dela. `versao/montar-pascal.ps1` a monta a partir de `C:\Lazarus-fpc324`. Quem quiser usa o próprio Lazarus.
 - **Nome:** uma busca rápida não achou outro PasCraft. Antes de divulgar, checar marca e deixar claro que não é um produto oficial da suíte ArtCraft.
 
 ## Estrutura (MVC, prefixo PasCraft)
@@ -27,6 +28,8 @@
 8. **Edição do dia a dia. Feita.** Substituir, procurar no projeto, reabrir o que estava aberto, linhas modificadas.
 9. **Designer completo. Feito.** Vários de uma vez, copiar e colar, alinhar, menu no formulário, coleções, nós e itens.
 10. **Componentes personalizáveis, protótipo. Feito.** Um botão e um painel: 0,16 ms por botão e 20 ms por um painel de 1920x1080 com sombra.
+11. **Primeira versão para baixar. Em teste.** Instalador, `.zip`, README em inglês, o Free Pascal e a LCL junto com a IDE, pacotes já instalados, formulários herdados, página de boas-vindas e editor dividido em dois. O instalador fica por último, com a versão já robusta.
+12. **Painéis encaixáveis.** Arrastar, agrupar em abas, esconder na borda e soltar em janela própria, com o comportamento do HDDock.
 
 ## Como vamos trabalhar
 - Cada etapa termina com testes automáticos e com você testando antes do commit.
@@ -35,7 +38,7 @@
 
 ## Decidido
 - Interface em egui, licença GPL-3.0 ou posterior.
-- LCL de `C:\lazarus`, só leitura.
+- LCL própria, na pasta `pascal`. Um Lazarus escolhido pela pessoa é só leitura.
 - GitHub na etapa 2.
 
 ## Componentes personalizáveis, no espírito do FMX

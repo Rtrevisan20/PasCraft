@@ -207,6 +207,7 @@ impl PasCraftEditorView {
         }
         let mut code_ui = ui.new_child(egui::UiBuilder::new().max_rect(code));
         code_ui.set_clip_rect(code.intersect(ui.clip_rect()));
+        theme::scroll_over(&mut code_ui);
         let output = scroll_area.show_viewport(
             &mut code_ui,
             |ui, viewport| {

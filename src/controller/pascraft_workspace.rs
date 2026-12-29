@@ -11,7 +11,7 @@ use super::pascraft_build::{Build, BuildEvent, Program};
 use super::pascraft_check::{OpenFile, PasCraftCheck};
 use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
-use super::pascraft_host_build::lazarus_dir;
+use super::pascraft_lazarus::{bundled, check_lazarus, lazarus_dir, use_lazarus};
 use super::pascraft_options_manager::PasCraftOptionsManager;
 use super::pascraft_package_manager::PasCraftPackageManager;
 use super::pascraft_plugin_manager::PasCraftPluginManager;
@@ -22,19 +22,33 @@ use crate::model::pascraft_files;
 use crate::model::pascraft_highlight::{Language, LineStates};
 use crate::model::pascraft_library::Overlay;
 use crate::model::pascraft_changes::LineChanges;
-use crate::model::pascraft_lfm::keep_links;
+use crate::model::pascraft_lfm::{inherited_class, keep_links};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::{PackageFinder, PackageRef};
 use crate::model::pascraft_plugin_api::{Event, PluginRequest};
-use crate::model::pascraft_project::{Project, add_packages, create_project};
+use crate::model::pascraft_project::{
+    FormOrigin, NewForm, NewUnit, Project, add_packages, add_unit, create_project,
+};
 use crate::model::pascraft_search::{Query, counted};
 use crate::model::pascraft_session::{OpenedFile, ProjectState};
 use crate::model::pascraft_text::{Pos, TextBuffer};
-use crate::model::pascraft_unit_sync::{add_method, empty_methods, missing_methods, sync_fields};
+use crate::model::pascraft_unit_sync::{
+    add_method, add_to_program, empty_methods, missing_methods, parent_class, sync_fields, unit_name,
+};
+
+/// O editor dividido em dois. O arquivo ativo fica no lado em que a pessoa está.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Split {
+    /// O documento do outro lado. None: vazio, à espera do próximo que for aberto.
+    pub other: Option<u64>,
+    pub active_right: bool,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     NewProject(PathBuf),
+    /// Cria uma unit, com ou sem formulário, e a põe no projeto.
+    NewUnit(NewUnit),
     Open(PathBuf),
     Activate(usize),
     Close(usize),
@@ -57,6 +71,11 @@ pub enum Command {
     Evaluate(String),
     StopOnExceptions(bool),
     ShowForm(bool),
+    /// Divide o editor em dois lados, ou volta a um só.
+    Split,
+    /// Passa a trabalhar no outro lado do editor dividido.
+    FocusOther,
+    ForgetProject(PathBuf),
     GoTo { file: PathBuf, line: usize, column: usize },
     /// Vai a um trecho e o seleciona.
     Select { file: PathBuf, from: Pos, to: Pos },
@@ -153,6 +172,8 @@ enum SaveError {
 }
 
 pub struct PasCraftWorkspace {
+    /// Por que a pasta do Lazarus não serve.
+    pub lazarus_problem: Option<String>,
     pub options: PasCraftOptionsManager,
     pub session: PasCraftSessionManager,
     pub search: PasCraftProjectSearch,
@@ -176,6 +197,8 @@ pub struct PasCraftWorkspace {
     pub conflict: Option<(PathBuf, Command)>,
     /// O cursor mudou por comando da IDE, e a tela precisa ir até ele.
     pub reveal_cursor: bool,
+    /// O editor dividido. None: um arquivo só na tela.
+    pub split: Option<Split>,
     build: Option<(Build, Instant)>,
     after_build: AfterBuild,
     pub debugger: Option<PasCraftDebugger>,
@@ -214,9 +237,12 @@ fn has_extension(path: &Path, list: &[&str]) -> bool {
 impl PasCraftWorkspace {
     /// `config`: onde ficam as escolhas da pessoa.
     pub fn new(wake: Wake, config: &Path) -> Self {
-        let packages = PasCraftPackageManager::new(config, wake.clone());
         let (options, problem) = PasCraftOptionsManager::new(config);
+        // Antes de tudo o que usa o compilador ou a LCL
+        let lazarus = use_lazarus(options.options.lazarus.as_deref());
+        let packages = PasCraftPackageManager::new(config, wake.clone());
         Self {
+            lazarus_problem: check_lazarus(&lazarus).err(),
             options,
             session: PasCraftSessionManager::new(config),
             search: PasCraftProjectSearch::new(wake.clone()),
@@ -236,6 +262,7 @@ impl PasCraftWorkspace {
             status: String::new(),
             conflict: None,
             reveal_cursor: false,
+            split: None,
             build: None,
             after_build: AfterBuild::Nothing,
             debugger: None,
@@ -250,6 +277,22 @@ impl PasCraftWorkspace {
             next_id: 0,
             wake,
         }
+    }
+
+    /// Troca a pasta do Lazarus, se a nova servir.
+    pub fn choose_lazarus(&mut self, folder: &Path) {
+        self.lazarus_problem = check_lazarus(folder).err();
+        if self.lazarus_problem.is_some() {
+            return;
+        }
+        // O nosso não é guardado: a pasta do PasCraft pode mudar de lugar
+        let ours = bundled().is_some_and(|b| b == folder);
+        self.options.options.lazarus = (!ours).then(|| folder.to_owned());
+        use_lazarus(Some(folder));
+        self.packages.lazarus_changed();
+        self.assistant = PasCraftAssistant::new(lazarus_dir(), self.wake.clone());
+        self.check = PasCraftCheck::new(lazarus_dir(), self.wake.clone());
+        self.designer.set_packages(self.packages.refs());
     }
 
     pub fn document(&self) -> Option<&Document> {
@@ -319,6 +362,23 @@ impl PasCraftWorkspace {
                 match create_project(&file) {
                     Ok(()) => self.open(&file),
                     Err(error) => self.status = error,
+                }
+            }
+            Command::Split => self.toggle_split(),
+            Command::FocusOther => {
+                let other = self.split.and_then(|s| s.other);
+                if let Some(index) = other.and_then(|id| self.index_of(id)) {
+                    self.activate(index);
+                }
+            }
+            Command::ForgetProject(file) => {
+                if let Err(error) = self.session.forget(&file) {
+                    self.status = error;
+                }
+            }
+            Command::NewUnit(new) => {
+                if let Err(error) = self.new_unit(&new) {
+                    self.status = error;
                 }
             }
             Command::Open(path) => self.open(&path),
@@ -393,7 +453,8 @@ impl PasCraftWorkspace {
                 if let Some(document) = self.active.and_then(|i| self.documents.get_mut(i)) {
                     document.show_form = show && document.form.is_some();
                     if document.show_form {
-                        self.designer.show(document.id);
+                        let id = document.id;
+                        self.show_form(id);
                     }
                 }
             }
@@ -713,6 +774,8 @@ impl PasCraftWorkspace {
 
     /// Muda os textos na tela, e não os arquivos: dá para conferir e desfazer.
     fn replace_in_project(&mut self, query: &Query, with: &str) {
+        // Abrir os arquivos não pode mudar o que está na tela
+        let split = self.split.take();
         let before = self.active.and_then(|i| self.documents.get(i)).map(|d| d.id);
         let matcher = query.matcher();
         let (mut total, mut changed, mut failed) = (0, 0, 0);
@@ -737,9 +800,11 @@ impl PasCraftWorkspace {
             total += count;
             changed += usize::from(count > 0);
         }
-        if let Some(index) = before.and_then(|id| self.documents.iter().position(|d| d.id == id)) {
+        if let Some(index) = before.and_then(|id| self.index_of(id)) {
+            self.split = None;
             self.activate(index);
         }
+        self.split = split;
         self.search.clear();
         self.status = match total {
             0 => format!("\"{}\" não foi encontrado no projeto.", query.text),
@@ -788,6 +853,8 @@ impl PasCraftWorkspace {
             project: self.project.as_ref().map(|p| p.file.clone()),
             files: files.collect(),
             active: self.active,
+            split: self.split.and_then(|s| self.index_of(s.other?)),
+            active_right: self.split.is_some_and(|s| s.active_right),
             breakpoints: self.breakpoints.iter().map(|b| (b.file.clone(), b.line)).collect(),
             watches: self.watches.clone(),
         }
@@ -802,7 +869,7 @@ impl PasCraftWorkspace {
 
     /// Abre os arquivos de uma sessão. Falso se nenhum existe mais.
     fn restore(&mut self, state: &ProjectState) -> bool {
-        let mut active = None;
+        let (mut active, mut other) = (None, None);
         for (index, file) in state.files.iter().enumerate().filter(|(_, f)| f.path.is_file()) {
             self.open_file(&file.path);
             let opened = self.documents.iter_mut().find(|d| same_file(&d.path, &file.path));
@@ -813,6 +880,8 @@ impl PasCraftWorkspace {
             document.restored = true;
             if state.active == Some(index) {
                 active = Some(document.id);
+            } else if state.split == Some(index) {
+                other = Some(document.id);
             }
         }
         for (file, line) in state.breakpoints.iter().filter(|(file, _)| file.is_file()) {
@@ -822,6 +891,9 @@ impl PasCraftWorkspace {
         let index = active.and_then(|id| self.documents.iter().position(|d| d.id == id));
         if let Some(index) = index.or_else(|| self.documents.len().checked_sub(1)) {
             self.activate(index);
+        }
+        if active.is_some() && other.is_some() {
+            self.split = Some(Split { other, active_right: state.active_right });
         }
         !self.documents.is_empty()
     }
@@ -926,10 +998,14 @@ impl PasCraftWorkspace {
 
     fn open(&mut self, path: &Path) {
         let project = path.with_extension("lpi");
-        if has_extension(path, &["lpi", "lpr"]) && project.is_file() {
+        // O programa do projeto aberto é só mais um arquivo: reabrir o projeto fecharia os outros
+        let ours = self.project.as_ref().is_some_and(|p| same_file(&p.main, path));
+        if !ours && has_extension(path, &["lpi", "lpr"]) && project.is_file() {
             self.open_project(&project);
-        } else if has_extension(path, &["lfm"]) && path.with_extension("pas").is_file() {
-            self.open_file(&path.with_extension("pas"));
+        } else if has_extension(path, &["lfm"])
+            && let Some(unit) = ["pas", "pp"].map(|e| path.with_extension(e)).iter().find(|u| u.is_file())
+        {
+            self.open_file(unit);
             self.execute(Command::ShowForm(true));
         } else {
             self.open_file(path);
@@ -949,6 +1025,7 @@ impl PasCraftWorkspace {
             self.designer.close(document.id);
         }
         self.active = None;
+        self.split = None;
         self.history.clear();
         self.breakpoints.clear();
         self.new_packages.clear();
@@ -1023,22 +1100,236 @@ impl PasCraftWorkspace {
     }
 
     fn activate(&mut self, index: usize) {
+        let id = self.documents.get(index).map(|d| d.id);
+        let current = self.document().map(|d| d.id);
+        // Um arquivo não aparece nos dois lados: o que já está no outro só recebe o foco
+        if let Some(split) = &mut self.split
+            && current != id
+            && (split.other.is_none() || split.other == id)
+        {
+            *split = Split { other: current, active_right: !split.active_right };
+        }
         if let Some(document) = self.documents.get_mut(index) {
             self.active = Some(index);
             if document.show_form {
-                self.designer.show(document.id);
+                let id = document.id;
+                self.show_form(id);
             } else if std::mem::take(&mut document.restored) {
                 self.reveal_cursor = true;
             }
         }
     }
 
+    pub fn index_of(&self, id: u64) -> Option<usize> {
+        self.documents.iter().position(|d| d.id == id)
+    }
+
+    fn toggle_split(&mut self) {
+        if self.split.take().is_none()
+            && let Some(active) = self.active
+        {
+            let near = self.documents.get(active + 1);
+            let near = near.or_else(|| self.documents.get(active.checked_sub(1)?));
+            self.split = Some(Split { other: near.map(|d| d.id), active_right: false });
+        }
+    }
+
+    /// Os formulários do projeto, para outro herdar deles.
+    pub fn form_origins(&self) -> Vec<FormOrigin> {
+        let units = self.project.iter().flat_map(|p| &p.units);
+        units
+            .filter_map(|path| {
+                let (source, lfm) = self.unit_texts(path)?;
+                Some(FormOrigin { class: form_class(&lfm)?, unit: unit_name(&source)? })
+            })
+            .collect()
+    }
+
+    /// O código e o .lfm de uma unit, como estão na tela ou no disco. None se não tem formulário.
+    fn unit_texts(&self, path: &Path) -> Option<(String, String)> {
+        let open = self.documents.iter().find(|d| same_file(&d.path, path));
+        if let Some((document, form)) = open.and_then(|d| Some((d, self.designer.form(d.id)?))) {
+            return Some((document.buffer.text(), form.lfm.clone()));
+        }
+        let lfm = pascraft_files::read_text(&path.with_extension("lfm")).ok()?;
+        Some((pascraft_files::read_text(path).ok()?, lfm))
+    }
+
+    /// Os próximos nomes livres: Unit2 e Form2.
+    pub fn suggest_unit(&self, form: bool) -> NewUnit {
+        let new = |n: usize| NewUnit {
+            unit: format!("Unit{n}"),
+            form: form.then(|| NewForm {
+                name: format!("Form{n}"),
+                origin: None,
+                auto_create: true,
+            }),
+        };
+        (1..1000).map(new).find(|n| self.check_new_unit(n).is_ok()).unwrap_or_else(|| new(1))
+    }
+
+    /// Diz por que esta unit não pode ser criada.
+    pub fn check_new_unit(&self, new: &NewUnit) -> Result<(), String> {
+        let project = self.project.as_ref().ok_or("Abra ou crie um projeto primeiro.")?;
+        let form = new.form.as_ref().map(|f| f.name.as_str());
+        for name in [Some(new.unit.as_str()), form].into_iter().flatten() {
+            if !pascraft_files::is_pascal_identifier(name) {
+                return Err(format!("\"{name}\" não serve como nome em Pascal."));
+            }
+        }
+        if form.is_some_and(|f| f.eq_ignore_ascii_case(&new.unit)) {
+            return Err("A unit e o formulário precisam de nomes diferentes.".into());
+        }
+        let used = |path: &PathBuf| {
+            path.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(new.unit.as_str()))
+        };
+        let base = project.folder().join(new.unit.to_lowercase());
+        let exists = |e: &&str| base.with_extension(e).exists();
+        if project.units.iter().any(used) || ["pas", "pp", "lfm"].iter().any(exists) {
+            return Err(format!("Já existe uma unit {} nesta pasta.", new.unit));
+        }
+        if let Some(form) = form {
+            let class = format!("T{form}");
+            if self.form_origins().iter().any(|o| o.class.eq_ignore_ascii_case(&class)) {
+                return Err(format!("O projeto já tem um formulário {form}."));
+            }
+        }
+        Ok(())
+    }
+
+    fn new_unit(&mut self, new: &NewUnit) -> Result<(), String> {
+        self.check_new_unit(new)?;
+        let project = self.project.as_ref().ok_or("Nenhum projeto aberto.")?;
+        let (main, lpi) = (project.main.clone(), project.file.clone());
+        let path = project.folder().join(new.unit.to_lowercase()).with_extension("pas");
+        let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+
+        // Prepara todas as mudanças antes de gravar a primeira
+        let index = self.documents.iter().position(|d| same_file(&d.path, &main));
+        let mut closed = None;
+        let buffer = match index {
+            Some(index) => &self.documents[index].buffer,
+            None => {
+                let text = pascraft_files::read_text(&main).map_err(|e| failed(&main, e))?;
+                closed.insert(TextBuffer::new(&text))
+            }
+        };
+        let old = buffer.text();
+        let form = new.form.as_ref().filter(|f| f.auto_create).map(|f| f.name.as_str());
+        let program = add_to_program(&old, &new.unit, form)?;
+        // Um programa sem .lpi não tem lista de units
+        let list = if has_extension(&lpi, &["lpi"]) {
+            let text = pascraft_files::read_text(&lpi).map_err(|e| failed(&lpi, e))?;
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            let error = || format!("Não foi possível acrescentar a unit em {}.", lpi.display());
+            Some(add_unit(&text, &file, new).ok_or_else(error)?)
+        } else {
+            None
+        };
+
+        let texts = [("lfm", new.lfm()), ("pas", Some(new.source()))];
+        for (extension, text) in texts {
+            if let Some(text) = text {
+                let path = path.with_extension(extension);
+                pascraft_files::write_text(&path, &text.replace('\n', "\r\n"))
+                    .map_err(|e| failed(&path, e))?;
+            }
+        }
+        if let Some(mut buffer) = closed {
+            replace_changed_part(&mut buffer, &old, &program);
+            pascraft_files::write_text(&main, &buffer.file_text()).map_err(|e| failed(&main, e))?;
+        }
+        if let Some(list) = list {
+            pascraft_files::write_text(&lpi, &list).map_err(|e| failed(&lpi, e))?;
+        }
+        if let Some(project) = &mut self.project {
+            project.units.push(path.clone());
+        }
+        if let Some(index) = index {
+            // O que a pessoa ainda não salvou no programa continua sem salvar
+            let pending = self.documents[index].buffer.modified();
+            replace_changed_part(&mut self.documents[index].buffer, &old, &program);
+            if !pending && !self.save(index..index + 1, false, Command::Save { overwrite: true }) {
+                return Err(self.status.clone());
+            }
+        }
+        self.open_file(&path);
+        self.execute(Command::ShowForm(new.form.is_some()));
+        Ok(())
+    }
+
+    fn show_form(&mut self, id: u64) {
+        let ancestors = self.ancestors(id);
+        self.designer.set_ancestors(id, ancestors);
+        self.designer.show(id);
+    }
+
+    /// O .lfm de cada formulário de onde este herda, do primeiro ao pai.
+    fn ancestors(&self, id: u64) -> Result<Vec<String>, String> {
+        let mut result = Vec::new();
+        let Some(document) = self.documents.iter().find(|d| d.id == id) else { return Ok(result) };
+        let Some(mut lfm) = self.designer.form(id).map(|f| f.lfm.clone()) else {
+            return Ok(result);
+        };
+        let (mut path, mut source) = (document.path.clone(), document.buffer.text());
+        while let Some(class) = inherited_class(&lfm) {
+            let parent = parent_class(&source, class).ok_or_else(|| {
+                format!("A classe {class} não está em {}.", path.display())
+            })?;
+            let missing = || {
+                format!("O formulário herda de {parent}, que não foi encontrado.\n\
+                         Ponha a unit dele no projeto ou na mesma pasta.")
+            };
+            (path, source, lfm) = self.find_form(&path, &parent).ok_or_else(missing)?;
+            result.insert(0, lfm.clone());
+            if result.len() > 32 {
+                return Err(format!("{parent} herda de si mesmo."));
+            }
+        }
+        Ok(result)
+    }
+
+    /// A unit, o código e o .lfm do formulário desta classe: primeiro os abertos, como estão na
+    /// tela, depois os do projeto e das pastas dele.
+    fn find_form(&self, near: &Path, class: &str) -> Option<(PathBuf, String, String)> {
+        let is_it = |lfm: &str| form_class(lfm).is_some_and(|c| c.eq_ignore_ascii_case(class));
+        for document in &self.documents {
+            if let Some(form) = self.designer.form(document.id).filter(|f| is_it(&f.lfm)) {
+                return Some((document.path.clone(), document.buffer.text(), form.lfm.clone()));
+            }
+        }
+        let mut units: Vec<PathBuf> = Vec::new();
+        let mut folders = vec![near.parent()?.to_owned()];
+        if let Some(project) = &self.project {
+            units.extend(project.units.iter().cloned());
+            folders.extend(project.unit_paths.iter().cloned());
+        }
+        for folder in folders {
+            let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            units.extend(entries.map(|e| e.path()).filter(|p| has_extension(p, &["pas", "pp"])));
+        }
+        units.into_iter().find_map(|unit| {
+            let lfm = pascraft_files::read_text(&unit.with_extension("lfm")).ok()?;
+            let source = is_it(&lfm).then(|| pascraft_files::read_text(&unit).ok())??;
+            Some((unit, source, lfm))
+        })
+    }
+
     fn close(&mut self, index: usize) {
         if index >= self.documents.len() {
             return;
         }
+        let was_active = self.active == Some(index);
         let document = self.documents.remove(index);
         self.designer.close(document.id);
+        // Fechar um dos dois lados deixa só o outro
+        if let Some(split) = self.split.filter(|s| was_active || s.other == Some(document.id)) {
+            self.split = None;
+            if was_active && let Some(other) = split.other.and_then(|id| self.index_of(id)) {
+                self.activate(other);
+                return;
+            }
+        }
         let last = self.documents.len().checked_sub(1);
         self.active = match (self.active, last) {
             (Some(active), Some(last)) => {

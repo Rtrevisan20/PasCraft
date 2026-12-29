@@ -43,10 +43,6 @@ pub fn data_dir() -> PathBuf {
     base.join("PasCraft")
 }
 
-pub fn lazarus_dir() -> PathBuf {
-    std::env::var_os("PASCRAFT_LAZARUS").map_or_else(|| r"C:\lazarus".into(), PathBuf::from)
-}
-
 /// A pasta `bin` do FPC que vem com o Lazarus. Com várias versões, usa a mais nova.
 pub fn find_fpc(lazarus: &Path) -> Result<PathBuf, String> {
     let version = |dir: &PathBuf| -> Vec<u32> {
@@ -64,11 +60,17 @@ pub fn find_fpc(lazarus: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("FPC não encontrado em {}.", lazarus.display()))
 }
 
-/// O FPC procura o windres e o fpcres no PATH.
-pub fn path_with(bin: &Path) -> Result<std::ffi::OsString, String> {
+/// O compilador, pronto para receber as opções.
+pub fn fpc_command(bin: &Path) -> Result<Command, String> {
+    // Ele procura o fpcres no PATH
     let mut path = vec![bin.to_path_buf()];
     path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
-    std::env::join_paths(path).map_err(|e| e.to_string())
+    let path = std::env::join_paths(path).map_err(|e| e.to_string())?;
+    let mut command = Command::new(bin.join("fpc.exe"));
+    // O fpc.cfg que vem com o PasCraft usa esta variável, e assim funciona em qualquer pasta
+    let root = bin.parent().and_then(Path::parent).unwrap_or(bin);
+    command.env("PATH", path).env("PASCRAFT_FPC", root);
+    Ok(command)
 }
 
 /// Compila com as opções comuns aos programas da IDE. `what`: o nome dele nas mensagens.
@@ -78,10 +80,9 @@ pub fn run_fpc(
     what: &str,
     options: impl FnOnce(&mut Command),
 ) -> Result<(), String> {
-    let mut command = Command::new(bin.join("fpc.exe"));
+    let mut command = fpc_command(bin)?;
     command
         .current_dir(folder)
-        .env("PATH", path_with(bin)?)
         .args(["-MObjFPC", "-Scghi", "-O1", "-Xs", "-FcUTF8", "-vew"]);
     options(&mut command);
     let output = command

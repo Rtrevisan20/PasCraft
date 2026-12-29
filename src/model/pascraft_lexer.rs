@@ -49,10 +49,11 @@ pub struct Source {
 /// Acha um include: o nome escrito e o arquivo que o pede.
 pub type FindInclude<'a> = &'a mut dyn FnMut(&str, &Path) -> Option<(PathBuf, String)>;
 
-/// O que o FPC 3.2.2 para Windows de 64 bits define sozinho.
+/// O que o FPC 3.2 para Windows de 64 bits define sozinho. A versão completa, como
+/// VER3_2_4, vem de quem chama, conforme o compilador em uso.
 const DEFINES: &[&str] = &[
     "fpc", "windows", "win64", "mswindows", "cpux86_64", "cpuamd64", "cpux64", "cpu64", "ver3",
-    "ver3_2", "ver3_2_2", "endian_little", "fpc_little_endian", "haswidestring",
+    "ver3_2", "endian_little", "fpc_little_endian", "haswidestring",
     "fpc_has_unicodestring", "fpc_has_cpstring", "fpc_has_type_single", "fpc_has_type_double",
     "fpc_has_winlike_resources", "fpc_currency_is_int64", "lclwin32",
 ];
@@ -103,6 +104,12 @@ fn is_word_byte(b: u8) -> bool {
 impl Lexer<'_> {
     fn active(&self) -> bool {
         self.conditions.last().is_none_or(|c| c.active)
+    }
+
+    /// O último número da versão do FPC: 4 em 3.2.4.
+    fn patch(&self) -> i64 {
+        let number = |d: &String| d.strip_prefix("ver3_2_")?.parse().ok();
+        self.defines.iter().find_map(number).unwrap_or(4)
     }
 
     fn defined(&self, name: &str) -> bool {
@@ -380,9 +387,10 @@ impl Expression<'_, '_> {
                 }
             }
             "true" => 1,
-            "fpc_fullversion" => 30202,
+            "fpc_fullversion" => 30200 + self.lexer.patch(),
             "fpc_version" => 3,
-            "fpc_release" | "fpc_patch" => 2,
+            "fpc_release" => 2,
+            "fpc_patch" => self.lexer.patch(),
             "lcl_fullversion" => 4_080_000,
             "lcl_major" => 4,
             "lcl_minor" => 8,
@@ -408,6 +416,8 @@ mod tests {
         assert_eq!(words("a {$ifdef UNIX} b {$else} c {$endif} d"), "a c d");
         assert_eq!(words("{$ifndef fpc}a{$ifdef fpc}b{$endif}{$else}c{$endif}"), "c");
         assert_eq!(words("{$if defined(windows) and not defined(wince)}a{$endif}"), "a");
+        assert_eq!(words("{$define VER3_2_2}{$if FPC_FULLVERSION >= 30204}a{$else}b{$endif}"), "b");
+        assert_eq!(words("{$define VER3_2_4}{$if FPC_FULLVERSION >= 30204}a{$else}b{$endif}"), "a");
         assert_eq!(words("{$if FPC_FULLVERSION >= 30300}a{$elseif defined(meu)}b{$else}c{$endif}"), "b");
         assert_eq!(words("{$define X}{$ifdef x}a{$endif}{$undef X}{$ifdef x}b{$endif}"), "a");
         assert_eq!(words("a {$I a.inc} {$I-} {$i 'falta.inc'} b"), "a dentro b");

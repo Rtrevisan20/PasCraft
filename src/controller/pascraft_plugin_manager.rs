@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::pascraft_designer::Wake;
-use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, lazarus_dir, run_fpc};
+use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, run_fpc};
+use super::pascraft_lazarus::lazarus_dir;
 use crate::model::pascraft_plugin_api::{API_VERSION, Event, Manifest, MenuItem, PluginRequest};
 
 /// A unit que os plugins em Pascal usam.

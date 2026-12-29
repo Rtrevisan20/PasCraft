@@ -90,6 +90,17 @@ fn apply(source: &str, mut changes: Vec<(Range<usize>, String)>) -> String {
     result
 }
 
+/// De quem esta classe herda. None se ela não está nesta unit.
+pub fn parent_class(source: &str, class: &str) -> Option<String> {
+    let tokens = code_tokens(source);
+    let start = tokens.windows(4).position(|w| {
+        w[0].is(class) && w[1].text == "=" && w[2].is("class") && w[3].text == "("
+    })?;
+    // "Unit1.TForm1", e as interfaces vêm depois de uma vírgula
+    let end = |t: &&Token| t.text != ")" && t.text != ",";
+    Some(tokens[start + 4..].iter().take_while(end).last()?.text.to_owned())
+}
+
 /// A linha inteira, se só houver espaços em volta do trecho.
 fn whole_line(source: &str, range: &Range<usize>) -> Range<usize> {
     let start = source[..range.start].rfind('\n').map_or(0, |at| at + 1);
@@ -133,6 +144,43 @@ fn add_units(source: &str, units: &[&str]) -> String {
             apply(source, vec![(at..at, format!("\n\nuses\n  {list};"))])
         }
     }
+}
+
+/// O nome que está depois de "unit".
+pub fn unit_name(source: &str) -> Option<String> {
+    let tokens = code_tokens(source);
+    let name = tokens.first().filter(|t| t.is("unit")).and(tokens.get(1..))?;
+    Some(name.iter().take_while(|t| t.text != ";").map(|t| t.text).collect())
+}
+
+/// Põe uma unit no "uses" do programa e, se pedido, cria o formulário dela antes do Run.
+pub fn add_to_program(source: &str, unit: &str, form: Option<&str>) -> Result<String, String> {
+    let tokens = code_tokens(source);
+    let end = |from: usize| tokens[from..].iter().position(|t| t.text == ";").map(|at| from + at);
+    let body = tokens.iter().position(|t| t.is("begin")).unwrap_or(tokens.len());
+    let mut changes = Vec::new();
+    if let Some(uses) = tokens[..body].iter().position(|t| t.is("uses")) {
+        let end = end(uses).ok_or("O \"uses\" do programa não termina.")?;
+        if !tokens[uses..end].iter().any(|t| t.is(unit)) {
+            let at = tokens[end].range.start;
+            changes.push((at..at, format!(", {unit}")));
+        }
+    } else {
+        let head = tokens.first().filter(|t| t.is("program")).and_then(|_| end(0));
+        let at = tokens[head.ok_or("O programa não tem \"uses\".")?].range.end;
+        changes.push((at..at, format!("\n\nuses\n  {unit};")));
+    }
+    if let Some(form) = form {
+        let run = tokens
+            .windows(3)
+            .rposition(|w| w[0].is("Application") && w[1].text == "." && w[2].is("Run"))
+            .ok_or("O programa não tem Application.Run. Desmarque \"Criar ao iniciar o programa\".")?;
+        let at = tokens[run].range.start;
+        let line = source[..at].rfind('\n').map_or(0, |line| line + 1);
+        let indent: String = source[line..at].chars().take_while(|c| c.is_whitespace()).collect();
+        changes.push((at..at, format!("Application.CreateForm(T{form}, {form});\n{indent}")));
+    }
+    Ok(apply(source, changes))
 }
 
 /// Leva para o código a diferença entre os componentes de antes e de agora.
@@ -408,6 +456,23 @@ mod tests {
     }
 
     const UNIT: &str = "unit Unit1;\n\ninterface\n\nuses\n  Classes, Forms;\n\ntype\n  { TForm1 = class(TForm) }\n  TForm1 = class(TForm)\n    Button1: TButton; // meu\n    A, B: TEdit;\n    procedure Button1Click(Sender: TObject);\n  private\n    X: Integer;\n  end;\n\nimplementation\nend.";
+
+    #[test]
+    fn adds_a_form_to_the_program() {
+        let source = "program demo;\n\nuses\n  Interfaces, // Forms;\n  Forms, Unit1;\n\nbegin\n  \
+                      Application.Initialize;\n  Application.Run;\nend.\n";
+        let result = add_to_program(source, "Unit2", Some("Form2")).unwrap();
+        assert!(result.contains("Forms, Unit1, Unit2;\n"), "{result}");
+        let created = "  Application.CreateForm(TForm2, Form2);\n  Application.Run;\n";
+        assert!(result.contains(created), "{result}");
+        // Já está lá
+        assert_eq!(add_to_program(source, "unit1", None).unwrap(), source);
+        let console = "program demo;\nbegin\nend.\n";
+        let result = add_to_program(console, "Unit2", None).unwrap();
+        assert!(result.starts_with("program demo;\n\nuses\n  Unit2;\nbegin"), "{result}");
+        assert!(add_to_program(console, "Unit2", Some("Form2")).is_err());
+        assert_eq!(unit_name("// oi\nunit A.B;\n").as_deref(), Some("A.B"));
+    }
 
     #[test]
     fn adds_after_the_last_field_and_lists_the_unit() {

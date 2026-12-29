@@ -8,10 +8,38 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
+use serde::Deserialize;
+
 use super::pascraft_designer::Wake;
 use super::pascraft_host::probe;
-use super::pascraft_host_build::{build_host, lazarus_dir};
+use super::pascraft_host_build::build_host;
+use super::pascraft_lazarus::lazarus_dir;
 use crate::model::pascraft_packages::{PackageFinder, PackageInfo, PackageRef, package_info};
+
+/// Vêm com o Lazarus e aparecem em muitos projetos: já começam instalados.
+const DEFAULTS: &[&str] = &[
+    "SynEditDsgn",
+    "LazControlDsgn",
+    "DateTimeCtrlsDsgn",
+    "RunTimeTypeInfoControls",
+    "laz.virtualtreeview_package",
+    "TAChartLazarusPkg",
+    "SQLDBLaz",
+    "DBFLaz",
+    "SDFLaz",
+    "MemDSLaz",
+    "Printer4Lazarus",
+    "TurboPowerIPro",
+];
+const LAZARUS: &str = "$(LazarusDir)";
+
+/// O que fica no arquivo. Até a versão 0.1 era só a lista, sem os pacotes que já vêm instalados.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Now { packages: Vec<String> },
+    Old(Vec<String>),
+}
 
 pub struct PasCraftPackageManager {
     /// Onde a lista fica guardada.
@@ -28,12 +56,7 @@ impl PasCraftPackageManager {
     /// `config`: a pasta de configuração do PasCraft.
     pub fn new(config: &Path, wake: Wake) -> Self {
         let file = config.join("packages.json");
-        let paths: Vec<PathBuf> = std::fs::read(&file)
-            .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default();
-        // Um pacote apagado do disco deixa de estar instalado
-        let installed = paths.iter().filter_map(|p| package_info(p).ok()).collect();
+        let installed = installed_in(&file, &lazarus_dir());
         Self { file, installed, available: None, working: None, result: None, wake }
     }
 
@@ -48,6 +71,12 @@ impl PasCraftPackageManager {
     /// O pacote que está sendo instalado.
     pub fn working(&self) -> Option<&str> {
         self.working.as_ref().map(|(package, _)| package.name.as_str())
+    }
+
+    /// A pasta do Lazarus mudou: os pacotes que vêm com ele agora são os da pasta nova.
+    pub fn lazarus_changed(&mut self) {
+        self.available = None;
+        self.installed = installed_in(&self.file, &lazarus_dir());
     }
 
     /// Os pacotes que o Lazarus conhece. Lidos na primeira vez.
@@ -119,13 +148,44 @@ impl PasCraftPackageManager {
     }
 
     fn save(&self) -> Result<(), String> {
-        let paths: Vec<&PathBuf> = self.installed.iter().map(|p| &p.file).collect();
-        let text = serde_json::to_string_pretty(&paths).map_err(|e| e.to_string())?;
+        let lazarus = lazarus_dir();
+        let path = |p: &PackageInfo| match p.file.strip_prefix(&lazarus) {
+            Ok(inside) => format!("{LAZARUS}/{}", inside.display()),
+            Err(_) => p.file.display().to_string(),
+        };
+        let paths: Vec<String> = self.installed.iter().map(path).collect();
+        let text = serde_json::to_string_pretty(&serde_json::json!({ "packages": paths }))
+            .map_err(|e| e.to_string())?;
         let folder = self.file.parent().unwrap_or(Path::new(""));
         std::fs::create_dir_all(folder)
             .and_then(|()| std::fs::write(&self.file, text))
             .map_err(|e| format!("Não foi possível guardar a lista de pacotes: {e}"))
     }
+}
+
+/// Os pacotes da lista guardada ou, sem ela, os que já começam instalados.
+fn installed_in(file: &Path, lazarus: &Path) -> Vec<PackageInfo> {
+    let saved = std::fs::read(file).ok().and_then(|text| serde_json::from_slice(&text).ok());
+    let (paths, defaults) = match saved {
+        Some(Saved::Now { packages }) => (packages, false),
+        Some(Saved::Old(packages)) => (packages, true),
+        None => (Vec::new(), true),
+    };
+    let real = |path: &String| PathBuf::from(path.replace(LAZARUS, &lazarus.to_string_lossy()));
+    let mut files: Vec<PathBuf> = Vec::new();
+    if defaults {
+        let finder = PackageFinder::new(lazarus, None);
+        files.extend(DEFAULTS.iter().filter_map(|name| finder.compiled(name)));
+    }
+    files.extend(paths.iter().map(real));
+    let mut installed: Vec<PackageInfo> = Vec::new();
+    // Um pacote apagado do disco deixa de estar instalado
+    for package in files.iter().filter_map(|p| package_info(p).ok()) {
+        if !installed.iter().any(|p| p.name.eq_ignore_ascii_case(&package.name)) {
+            installed.push(package);
+        }
+    }
+    installed
 }
 
 fn try_packages(

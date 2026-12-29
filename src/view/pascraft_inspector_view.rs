@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use eframe::egui::{self, Key, TextEdit, Ui, vec2};
 
 use super::pascraft_theme as theme;
+use super::pascraft_widgets::tab;
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
 use crate::model::pascraft_design::{Component, Design, Property};
 
@@ -128,8 +129,11 @@ impl PasCraftInspectorView {
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.events, false, "Propriedades");
-            ui.selectable_value(&mut self.events, true, "Eventos");
+            for (events, title) in [(false, "Propriedades"), (true, "Eventos")] {
+                if tab(ui, self.events == events, title, false).0.clicked() {
+                    self.events = events;
+                }
+            }
         });
         ui.add(
             TextEdit::singleline(&mut self.filter)
@@ -140,6 +144,9 @@ impl PasCraftInspectorView {
 
         let filter = self.filter.to_lowercase();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().interact_size.y = 22.0;
+            ui.spacing_mut().button_padding.y = 2.0;
             let name_width = (ui.available_width() * 0.42).floor();
             for prop in &design.props {
                 if (prop.kind == "event") != self.events {
@@ -315,15 +322,19 @@ impl PasCraftInspectorView {
                 }
             }
             "event" => {
-                self.text(ui, component, prop, ui.available_width() - 34.0, actions);
                 let hint = if prop.value.is_empty() { "Criar o método" } else { "Ir para o código" };
-                if ui.small_button("...").on_hover_text(hint).clicked() {
-                    actions.push(Action::LinkEvent {
-                        name: component.to_owned(),
-                        prop: prop.name.clone(),
-                        method: String::new(),
-                    });
-                }
+                // O botão vem primeiro: o campo fica só com o que sobra, e a linha nunca alarga o painel
+                let right = egui::Layout::right_to_left(egui::Align::Center);
+                ui.with_layout(right, |ui| {
+                    if ui.small_button("...").on_hover_text(hint).clicked() {
+                        actions.push(Action::LinkEvent {
+                            name: component.to_owned(),
+                            prop: prop.name.clone(),
+                            method: String::new(),
+                        });
+                    }
+                    self.text(ui, component, prop, ui.available_width(), actions);
+                });
             }
             "text" => self.text(ui, component, prop, ui.available_width(), actions),
             _ => {

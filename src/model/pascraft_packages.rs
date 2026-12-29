@@ -56,6 +56,17 @@ impl PackageFinder {
         self.links.contains_key(&name.to_lowercase())
     }
 
+    /// O .lpk de um pacote do Lazarus, se ele já estiver compilado.
+    pub fn compiled(&self, name: &str) -> Option<PathBuf> {
+        let file = self.links.get(&name.to_lowercase())?;
+        let used = self.resolve(&[(name.to_owned(), None)]);
+        let units = used.register.iter().filter(|(package, _)| package.eq_ignore_ascii_case(name));
+        let ready = |unit: &str| {
+            used.unit_paths.iter().any(|p| p.join(format!("{}.ppu", unit.to_lowercase())).is_file())
+        };
+        units.into_iter().all(|(_, unit)| ready(unit)).then(|| file.clone())
+    }
+
     /// Os que têm algo para instalar, em ordem alfabética.
     pub fn installable(&self) -> Vec<PackageInfo> {
         let mut list: Vec<_> = self.links.values().filter_map(|f| package_info(f).ok()).collect();

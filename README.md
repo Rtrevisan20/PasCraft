@@ -5,24 +5,44 @@
   </picture>
 </p>
 
+[English](README.en.md)
+
 IDE de Pascal feita do zero em Rust. Usa o compilador FPC e os componentes da LCL, e gera
 arquivos `.pas` e `.lfm` normais, que o Lazarus também abre.
 
 **Estado: em desenvolvimento.** Já dá para criar um projeto, desenhar formulários, escrever
 código, compilar, executar e depurar. O plano está em [PLANO.md](PLANO.md).
 
-## Usar
+## Instalar
 
-Precisa de Windows 64 bits, Rust e Lazarus 4.8 em `C:\lazarus` (ou no caminho da variável
-`PASCRAFT_LAZARUS`). A instalação do Lazarus é só lida.
+Precisa de Windows 10 ou mais novo, de 64 bits, e de uns 800 MB livres. Não precisa do Lazarus: o
+PasCraft traz o Free Pascal 3.2.4, a LCL do Lazarus 4.8 e os pacotes mais usados, na pasta `pascal`.
+Quem já tem um Lazarus de 64 bits pode usá-lo: a pasta é escolhida em **Opções**, e só é lida.
+
+Baixe o instalador ou o `.zip` na [página de versões](https://github.com/Rtrevisan20/PasCraft/releases).
+Os arquivos não têm assinatura digital, então o Windows pode mostrar um aviso antes de abrir.
+Ao abrir o primeiro formulário, a IDE compila o designer com o FPC, e isso leva alguns segundos.
+
+Desinstalar mantém as suas opções, em `%LOCALAPPDATA%\PasCraft`.
+
+## Compilar a IDE
 
     cargo run --release
     cargo test
 
+Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, monte-a com
+`versao/montar-pascal.ps1` e ponha a `pascal` ao lado do `pascraft.exe`. A variável
+`PASCRAFT_LAZARUS` escolhe outra pasta. `versao/gerar.ps1` faz tudo e cria o instalador e o
+`.zip`, com o Inno Setup 6 ou 7.
+
+## Usar
+
 | Atalho | Ação |
 |---|---|
 | Ctrl+Shift+N, Ctrl+O | Novo projeto, abrir |
+| Ctrl+N, Ctrl+Alt+N | Nova unit, novo formulário; o botão **+ Novo** também cria um herdado |
 | Ctrl+S, Ctrl+Shift+S | Salvar, salvar tudo |
+| Ctrl+\ | Dividir o editor em dois, também no botão à direita das abas |
 | Ctrl+F, Ctrl+R, Ctrl+Shift+F | Procurar, substituir, procurar no projeto |
 | F3, Shift+F3 | Próxima ocorrência, anterior |
 | F9, Ctrl+Shift+F9 | Depurar, executar sem o depurador |
@@ -34,7 +54,7 @@ Precisa de Windows 64 bits, Rust e Lazarus 4.8 em `C:\lazarus` (ou no caminho da
 
 Clicar em um erro leva até a linha. No designer:
 
-- Os componentes ficam em grupos à esquerda, todos os da LCL. O campo Procurar acha pelo nome.
+- Os componentes ficam em grupos à direita, todos os da LCL. O campo Procurar acha pelo nome.
 - Escolha um componente e clique no formulário.
 - Arraste para mover, encaixando na grade de 8 pontos. Com Alt, sem grade.
 - As alças mudam o tamanho, também do formulário.
@@ -54,7 +74,7 @@ Clicar em um erro leva até a linha. No designer:
 - Ctrl+Z desfaz, Ctrl+Y refaz.
 - Ao salvar ou compilar, eventos que ficaram sem código são apagados. Um comentário dentro
   do método basta para mantê-lo.
-- As propriedades ficam à direita. Enter confirma, Esc desiste.
+- As propriedades ficam à esquerda, embaixo do projeto. Enter confirma, Esc desiste.
 
 ## Depurar
 
@@ -67,7 +87,8 @@ desmarque a opção.
 
 Ao iniciar, a IDE abre o que estava aberto: o projeto, os arquivos, os pontos de parada e as
 expressões do depurador. Para começar sempre vazia, desmarque isso nas Opções. A seta ao lado de
-Abrir mostra os projetos recentes. Essa lista fica em `%LOCALAPPDATA%\PasCraft\session.json`.
+Abrir mostra os projetos recentes e volta à página de boas-vindas, onde o × tira um projeto da
+lista sem apagar nada do disco. Essa lista fica em `%LOCALAPPDATA%\PasCraft\session.json`.
 
 Os atalhos podem ser trocados nas Opções, página Atalhos, uma tecla por vez ou todos para o estilo do
 VS Code.
@@ -85,8 +106,9 @@ As escolhas são guardadas em `%LOCALAPPDATA%\PasCraft\options.json`.
 
 ## Componentes e plugins
 
-O botão **Pacotes** instala componentes: os que vêm com o Lazarus, como SQLdb, TAChart e
-DateTimePicker, ou qualquer outro `.lpk`. Eles aparecem na paleta de todos os projetos, e o
+Já vêm instalados: SynEdit, VirtualTreeView, TAChart, SQLdb, DBF, SDF, MemDS, RTTI, IPro,
+DateTimeCtrls, LazControls e os de impressão. O botão **Pacotes** instala qualquer outro `.lpk` e
+remove os que você não usa. Eles aparecem na paleta de todos os projetos, e o
 pacote entra no `.lpi` quando um componente dele é usado. Um pacote com defeito não é instalado, e
 o designer continua como estava. Nada é escrito na pasta do Lazarus nem na do pacote.
 
@@ -105,7 +127,7 @@ elas. Funciona no PasCraft e no Lazarus. É um protótipo: as propriedades ainda
 - `host`: o processo de design, em Pascal. A IDE o compila com o FPC no primeiro uso, em
   `%LOCALAPPDATA%\PasCraft`. Ele cria os componentes reais fora da tela e manda a imagem.
   Se um componente travar ou cair, a IDE continua aberta e reinicia só esse processo.
-- `debugger`: o processo de depuração, em Pascal, sobre o FpDebug que vem com o Lazarus.
+- `debugger`: o processo de depuração, em Pascal, sobre o FpDebug do Lazarus.
 
 ## Limites de hoje
 
@@ -114,6 +136,8 @@ elas. Funciona no PasCraft e no Lazarus. É um protótipo: as propriedades ainda
 - Um formulário com componentes de um pacote que não está instalado não abre, mas o código
   continua editável e o `.lfm` não é alterado.
 - Os pacotes trazem os componentes, e não os menus e janelas que acrescentam ao Lazarus.
+- Um formulário herdado mostra o que vem do formulário de origem e grava só as diferenças. Os
+  frames ainda não abrem no designer.
 - As imagens de um TImageList e as células de uma grade ainda não têm editor.
 - Dos modos de compilação do Lazarus, só o padrão é usado.
 
@@ -122,4 +146,4 @@ elas. Funciona no PasCraft e no Lazarus. É um protótipo: as propriedades ainda
 GPL-3.0 ou posterior. As pastas `host`, `plugins` e `componentes` usam a licença MIT, para aceitar componentes
 e plugins comerciais.
 Os programas criados com a IDE pertencem a quem os fez.
-A fonte JetBrains Mono, em `assets`, usa a licença SIL OFL 1.1.
+As fontes JetBrains Mono e IBM Plex Sans, em `assets`, usam a licença SIL OFL 1.1.

@@ -55,6 +55,20 @@ impl PasCraftSessionManager {
         projects.filter(|p| p.is_file()).take(10).collect()
     }
 
+    /// Tira um projeto da lista dos recentes.
+    pub fn forget(&mut self, project: &Path) -> Result<(), String> {
+        self.session = Session::read(&self.file);
+        self.session.forget(project);
+        self.write()
+    }
+
+    fn write(&self) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(&self.session).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(self.file.parent().unwrap_or(Path::new("")))
+            .and_then(|()| write_text(&self.file, &text))
+            .map_err(|e| format!("A lista do que está aberto não foi salva: {e}"))
+    }
+
     /// Grava só se algo mudou.
     pub fn save(&mut self, state: ProjectState) -> Result<(), String> {
         let now = (state, self.window);
@@ -66,9 +80,6 @@ impl PasCraftSessionManager {
         self.session.remember(now.0.clone());
         self.session.window = self.window;
         self.saved = Some(now);
-        let text = serde_json::to_string_pretty(&self.session).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(self.file.parent().unwrap_or(Path::new("")))
-            .and_then(|()| write_text(&self.file, &text))
-            .map_err(|e| format!("A lista do que está aberto não foi salva: {e}"))
+        self.write()
     }
 }

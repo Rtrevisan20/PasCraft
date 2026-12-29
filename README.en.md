@@ -1,0 +1,46 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="imagens/logo/pascraft-fundo-escuro.svg">
+    <img src="imagens/logo/pascraft-fundo-claro.svg" alt="PasCraft" width="480">
+  </picture>
+</p>
+
+[Português](README.md)
+
+A Pascal IDE written from scratch in Rust. It uses the FPC compiler and the LCL components, and
+saves ordinary `.pas` and `.lfm` files that Lazarus can open too.
+
+**Status: early version.** The interface is in Brazilian Portuguese only, for now.
+
+## Install
+
+You need 64-bit Windows 10 or later and about 800 MB of disk space. Lazarus is not required:
+PasCraft ships Free Pascal 3.2.4, the LCL from Lazarus 4.8 and the most used packages. If you
+already have a 64-bit Lazarus, you can pick its folder in the options; it is only read.
+
+Get the installer or the `.zip` from the
+[releases page](https://github.com/Rtrevisan20/PasCraft/releases). The files are not digitally
+signed, so Windows may show a warning before running them.
+
+The first time you open a form, the IDE compiles its designer with FPC. This takes a few seconds.
+
+## What it does
+
+- Form designer with the real LCL components: multiple selection, copy and paste compatible with
+  Lazarus, alignment, main menu, collections, tree nodes and list items.
+- Code editor with completion, go to declaration, errors as you type, find and replace in the
+  whole project, visual line wrap, minimap, changed-line marks and two files side by side.
+- Debugger with breakpoints, stepping, variables, expressions and the call stack.
+- Component packages (`.lpk`) and plugins, which can be written in Pascal.
+- Themes, colors, fonts and keyboard shortcuts, in Lazarus or VS Code style.
+
+## Build
+
+    cargo run --release
+    cargo test
+
+## License
+
+GPL-3.0-or-later. The `host`, `plugins` and `componentes` folders are MIT, so commercial
+components and plugins are welcome. The programs you create belong to you.
+The JetBrains Mono and IBM Plex Sans fonts in `assets` are under the SIL OFL 1.1.

@@ -688,6 +688,7 @@ pub enum Tool {
     Stop,
     Packages,
     Options,
+    Split,
 }
 
 pub fn tool(painter: &Painter, rect: Rect, tool: Tool) {
@@ -697,6 +698,10 @@ pub fn tool(painter: &Painter, rect: Rect, tool: Tool) {
             p.page();
             p.line(&[(8.0, 6.5), (8.0, 12.5)], GREEN);
             p.line(&[(5.0, 9.5), (11.0, 9.5)], GREEN);
+        }
+        Tool::Split => {
+            p.frame(1.5, 2.5, 13.0, 11.0, ink());
+            p.line(&[(8.0, 2.5), (8.0, 13.5)], ink());
         }
         Tool::Open => p.folder(),
         Tool::Save => p.disk(2.5, 2.5, 11.0, BLUE),

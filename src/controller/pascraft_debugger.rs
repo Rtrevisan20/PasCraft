@@ -10,6 +10,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -19,7 +20,8 @@ use serde_json::{Value, json};
 
 use super::pascraft_build::CREATE_NEW_CONSOLE;
 use super::pascraft_designer::Wake;
-use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, lazarus_dir, run_fpc};
+use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, run_fpc};
+use super::pascraft_lazarus::lazarus_dir;
 use crate::model::pascraft_packages::PackageFinder;
 use crate::model::pascraft_project::Project;
 
@@ -303,7 +305,7 @@ fn list(breaks: &[Breakpoint]) -> Vec<Value> {
 }
 
 /// O executável do depurador, compilado só quando algo mudou.
-fn build() -> Result<PathBuf, String> {
+fn build(root: &Path) -> Result<PathBuf, String> {
     let lazarus = lazarus_dir();
     let bin = find_fpc(&lazarus)?;
     let packages = PackageFinder::for_user(&lazarus).resolve(&[("fpdebug".to_owned(), None)]);
@@ -316,13 +318,15 @@ fn build() -> Result<PathBuf, String> {
     let info = std::fs::metadata(folder.join("fpdbgcontroller.ppu")).map_err(|e| e.to_string())?;
     (folder, info.len(), info.modified().ok()).hash(&mut hasher);
 
-    let root = data_dir().join("debugger");
     let target = root.join(format!("{:016x}", hasher.finish()));
     let exe = target.join(EXE);
     if exe.is_file() {
         return Ok(exe);
     }
-    let work = root.join(format!("tmp-{}", std::process::id()));
+    // Uma pasta para cada compilação: parar e depurar de novo pode começar outra antes do fim desta
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let work = root.join(format!("tmp-{}-{id}", std::process::id()));
     let compile = || {
         let failed = |e: std::io::Error| format!("{}: {e}", work.display());
         std::fs::create_dir_all(&work).map_err(failed)?;
@@ -351,7 +355,7 @@ fn run(
     process: &Mutex<Process>,
     send: &dyn Fn(Event),
 ) -> Result<(), String> {
-    let exe = build()?;
+    let exe = build(&data_dir().join("debugger"))?;
     let (mut input, output) = {
         let mut process = process.lock().map_err(|e| e.to_string())?;
         if process.closed {
@@ -389,4 +393,24 @@ fn run(
         send(event);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Parar e depurar de novo antes de o depurador ficar pronto compila duas vezes ao mesmo tempo.
+    #[test]
+    fn builds_at_the_same_time() {
+        let root = std::env::temp_dir().join(format!("pascraft-depurador-{}", std::process::id()));
+        let builds: Vec<_> = (0..4)
+            .map(|_| {
+                let root = root.clone();
+                thread::spawn(move || build(&root))
+            })
+            .collect();
+        let results: Vec<_> = builds.into_iter().map(|b| b.join().unwrap()).collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(results.iter().all(Result::is_ok), "{results:?}");
+    }
 }

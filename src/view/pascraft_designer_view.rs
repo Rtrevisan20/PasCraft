@@ -12,6 +12,7 @@ use crate::model::pascraft_design::{Arrange, Component, Design, Placement};
 const MARGIN: f32 = 24.0;
 const TITLE_HEIGHT: f32 = 28.0;
 const GRID: f32 = 8.0;
+const RULER: f32 = 18.0;
 /// Altura da barra e de cada linha dos menus.
 const MENU: f32 = 22.0;
 const NEW_ITEM: &str = "Novo item";
@@ -116,8 +117,29 @@ fn drag_target(drag: &Drag, delta: Vec2, free: bool) -> [i32; 4] {
     [left, top, width, height]
 }
 
-fn to_image(width: usize, height: usize, bgra: &[u8]) -> ColorImage {
-    let rgb: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
+/// O formulário com a grade de pontos nas áreas livres.
+fn to_image(design: &Design, bgra: &[u8]) -> ColorImage {
+    let (width, height) = (design.width, design.height);
+    let mut rgb: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let placed: Vec<_> =
+        design.components.iter().filter(|c| c.shown && !c.parent.is_empty()).collect();
+    let step = GRID as usize;
+    for y in (step..height).step_by(step) {
+        for x in (step..width).step_by(step) {
+            let inside = |c: &&Component| {
+                let (dx, dy) = (x as i32 - c.x, y as i32 - c.y);
+                dx >= 0 && dy >= 0 && dx < c.width && dy < c.height
+            };
+            if !placed.iter().any(inside) {
+                let at = (y * width + x) * 3;
+                let pixel = &mut rgb[at..at + 3];
+                let ink = if pixel[1] > 127 { 0 } else { 255 };
+                for channel in pixel {
+                    *channel = ((u32::from(*channel) * 7 + ink * 3) / 10) as u8;
+                }
+            }
+        }
+    }
     ColorImage::from_rgb([width, height], &rgb)
 }
 
@@ -265,6 +287,61 @@ fn menus(
     }
 }
 
+/// As réguas, em pixels do formulário. O trecho que ele ocupa fica mais claro.
+fn rulers(ui: &Ui, whole: Rect, origin: Pos2, size: Vec2) {
+    let painter = ui.painter().with_clip_rect(whole.intersect(ui.clip_rect()));
+    let top = Rect::from_min_max(whole.min, pos2(whole.right(), whole.top() + RULER));
+    let left = Rect::from_min_max(whole.min, pos2(whole.left() + RULER, whole.bottom()));
+    let font = FontId::proportional(9.0);
+    let line = Stroke::new(1.0, theme::border());
+    for (strip, across) in [(left, false), (top, true)] {
+        painter.rect_filled(strip, 0.0, theme::panel());
+        let form = Rect::from_min_size(origin, size);
+        let used = if across {
+            Rect::from_x_y_ranges(form.x_range(), strip.y_range())
+        } else {
+            Rect::from_x_y_ranges(strip.x_range(), form.y_range())
+        };
+        let clip = painter.with_clip_rect(strip.intersect(painter.clip_rect()));
+        clip.rect_filled(used, 0.0, theme::raised());
+        let (zero, from, to) = if across {
+            (origin.x, strip.left() + RULER, strip.right())
+        } else {
+            (origin.y, strip.top() + RULER, strip.bottom())
+        };
+        let first = ((from - zero) / 10.0).ceil() as i32;
+        let last = ((to - zero) / 10.0).floor() as i32;
+        for mark in first..=last {
+            let at = zero + mark as f32 * 10.0;
+            let length = if mark % 10 == 0 { RULER } else if mark % 5 == 0 { 7.0 } else { 4.0 };
+            let ends = if across {
+                [pos2(at, strip.bottom() - length), pos2(at, strip.bottom())]
+            } else {
+                [pos2(strip.right() - length, at), pos2(strip.right(), at)]
+            };
+            clip.line_segment(ends, line);
+            if mark % 10 == 0 && mark >= 0 {
+                let text = (mark * 10).to_string();
+                let galley = clip.layout_no_wrap(text, font.clone(), theme::weak_text());
+                if across {
+                    clip.galley(pos2(at + 3.0, strip.top() + 1.0), galley, theme::weak_text());
+                } else {
+                    // Deitado, como nas réguas de papel: na faixa estreita não cabem três algarismos
+                    let shape = egui::epaint::TextShape::new(
+                        pos2(strip.left() + 1.0, at - 3.0),
+                        galley,
+                        theme::weak_text(),
+                    );
+                    clip.add(shape.with_angle(-std::f32::consts::FRAC_PI_2));
+                }
+            }
+        }
+    }
+    painter.rect_filled(Rect::from_min_size(whole.min, Vec2::splat(RULER)), 0.0, theme::panel());
+    painter.line_segment([top.left_bottom(), top.right_bottom()], line);
+    painter.line_segment([left.right_top(), left.right_bottom()], line);
+}
+
 impl PasCraftDesignerView {
     pub fn show(
         &mut self,
@@ -286,7 +363,7 @@ impl PasCraftDesignerView {
             return;
         }
         if self.texture.is_none() || self.texture_version != controller.image_version {
-            let image = to_image(design.width, design.height, &controller.image);
+            let image = to_image(design, &controller.image);
             match &mut self.texture {
                 Some(texture) => texture.set(image, TextureOptions::LINEAR),
                 None => {
@@ -297,7 +374,11 @@ impl PasCraftDesignerView {
             self.texture_version = controller.image_version;
         }
 
-        egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+        let whole = ui.available_rect_before_wrap();
+        let inner = Rect::from_min_max(whole.min + Vec2::splat(RULER), whole.max);
+        let mut content = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+        theme::scroll_over(&mut content);
+        egui::ScrollArea::both().auto_shrink(false).show(&mut content, |ui| {
             let size = vec2(design.width as f32, design.height as f32);
             let menu = if design.menu.is_empty() { 0.0 } else { MENU };
             let above = TITLE_HEIGHT + menu;
@@ -312,6 +393,10 @@ impl PasCraftDesignerView {
             let response = self.interact(ui, form, controller, tool, actions);
             menus(ui, form, menu, design, &response, actions);
         });
+        if let Some(origin) = self.origin {
+            rulers(ui, whole, origin, vec2(design.width as f32, design.height as f32));
+        }
+        ui.advance_cursor_after_rect(whole);
     }
 
     fn paint_form(&self, ui: &Ui, form: Rect, menu: f32, caption: &str) {
@@ -320,7 +405,26 @@ impl PasCraftDesignerView {
             form.min - vec2(0.0, TITLE_HEIGHT + menu),
             form.right_top() - vec2(0.0, menu),
         );
-        painter.rect_filled(title, 0.0, theme::field());
+        let shadow = egui::Shadow {
+            offset: [0, 6],
+            blur: 22,
+            spread: 0,
+            color: Color32::from_black_alpha(if theme::is_dark() { 120 } else { 50 }),
+        };
+        painter.add(shadow.as_shape(title.union(form), 7.0));
+        let round = egui::CornerRadius { nw: 7, ne: 7, sw: 0, se: 0 };
+        painter.rect_filled(title, round, theme::field());
+        // Minimizar, maximizar e fechar: só o desenho
+        let stroke = Stroke::new(1.0, theme::weak_text());
+        let at = |i: f32| pos2(title.right() - 18.0 - i * 26.0, title.center().y);
+        if title.width() > 160.0 {
+            painter.line_segment([at(2.0) - vec2(4.0, 0.0), at(2.0) + vec2(4.0, 0.0)], stroke);
+            let square = Rect::from_center_size(at(1.0), Vec2::splat(8.0));
+            painter.rect_stroke(square, 1.0, stroke, StrokeKind::Inside);
+            let cross = Rect::from_center_size(at(0.0), Vec2::splat(8.0));
+            painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
+            painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
+        }
         painter.with_clip_rect(title.intersect(ui.clip_rect())).text(
             title.left_center() + vec2(10.0, 0.0),
             egui::Align2::LEFT_CENTER,
@@ -334,7 +438,7 @@ impl PasCraftDesignerView {
         }
         painter.rect_stroke(
             title.union(form),
-            0.0,
+            round,
             Stroke::new(1.0, theme::border()),
             StrokeKind::Outside,
         );

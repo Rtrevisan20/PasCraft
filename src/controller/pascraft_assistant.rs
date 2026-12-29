@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
 use super::pascraft_designer::Wake;
+use super::pascraft_host_build::find_fpc;
 use crate::model::pascraft_analysis::{Analysis, Completion, Target};
 use crate::model::pascraft_library::{Library, Overlay};
 use crate::model::pascraft_packages::PackageFinder;
@@ -121,7 +122,12 @@ impl Setup {
         if packages.uses_lcl {
             defines.push("LCL".into());
         }
-        Library::new(&folders, &lazarus.join("fpc").join("3.2.2").join("source"), defines)
+        // A pasta do compilador em uso: fpc/versão, com bin e source dentro
+        let fpc = find_fpc(lazarus).ok().and_then(|bin| Some(bin.parent()?.parent()?.to_owned()));
+        let fpc = fpc.unwrap_or_default();
+        let version = fpc.file_name().unwrap_or_default().to_string_lossy();
+        defines.push(format!("VER{}", version.replace('.', "_")));
+        Library::new(&folders, &fpc.join("source"), defines)
     }
 }
 

@@ -23,6 +23,7 @@ type
   TPasCraftDesignForm = class(TForm)
   public
     procedure EnableDesignMode;
+    procedure MarkInherited;
   end;
 
   TPasCraftFormModel = class
@@ -30,6 +31,10 @@ type
     FForm: TPasCraftDesignForm;
     FFormClass: String;
     FEvents: TStringList;
+    // Só com o que vem dos formulários de origem. nil se este não é herdado
+    FAncestor: TPasCraftDesignForm;
+    FAncestorEvents: TStringList;
+    FReading: TStringList;
     FWarning: String;
     function EventKey(AInstance: TPersistent; const AProp: String): String;
     procedure ReadMethod(Reader: TReader; Instance: TPersistent; PropInfo: PPropInfo;
@@ -37,6 +42,8 @@ type
     procedure WriteMethod(Writer: TWriter; Instance: TPersistent; PropInfo: PPropInfo;
       const MethodValue, DefMethodValue: TMethod; var Handled: Boolean);
     procedure CreateForm;
+    function ReadLfm(AForm: TPasCraftDesignForm; AEvents: TStringList;
+      const ALfm: String): String;
     procedure PlaceForm(AContainer: TWinControl);
     procedure ForgetEvents(AInstance: TPersistent);
     procedure DeleteComponent(AComponent: TComponent);
@@ -56,7 +63,7 @@ type
     constructor Create;
     destructor Destroy; override;
     procedure NewForm(AContainer: TWinControl);
-    procedure Load(AContainer: TWinControl; const ALfm: String);
+    procedure Load(AContainer: TWinControl; const ALfm: String; AAncestors: TJSONArray);
     function Save: String;
     function Find(const AName: String): TComponent;
     function Add(const AClass, AParent: String; ALeft, ATop: Integer): String;
@@ -84,9 +91,50 @@ begin
   SetDesigning(True, True);
 end;
 
+{ Tudo o que já está no formulário veio de outro: a FCL grava "inherited" e só o que mudou }
+procedure TPasCraftDesignForm.MarkInherited;
+begin
+  SetAncestor(True);
+end;
+
 function AcceptsControls(AControl: TControl): Boolean;
 begin
   Result := (AControl is TWinControl) and (csAcceptsControls in AControl.ControlStyle);
+end;
+
+const
+  // O leitor da FCL trata "OnClick = nil" sozinho, sem avisar. Com um nome, ele avisa
+  NoEvent = 'PasCraftNoEvent';
+
+{ "OnClick = nil": o filho desliga um evento do formulário de origem }
+function MarkNoEvent(const ALfm: String): String;
+var
+  Lines: TStringList;
+  Name: String;
+  I: Integer;
+begin
+  if Pos(' = nil', ALfm) = 0 then
+    Exit(ALfm);
+  Lines := TStringList.Create;
+  try
+    Lines.Text := ALfm;
+    for I := 0 to Lines.Count - 1 do
+      if Lines[I].EndsWith(' = nil') then
+      begin
+        Name := Copy(Lines[I], 1, Length(Lines[I]) - Length(' = nil'));
+        if Pos('On', Trim(Copy(Name, Name.LastIndexOf('.') + 2, MaxInt))) = 1 then
+          Lines[I] := Name + ' = ' + NoEvent;
+      end;
+    Result := Lines.Text;
+  finally
+    Lines.Free;
+  end;
+end;
+
+function NewEvents: TStringList;
+begin
+  Result := TStringList.Create;
+  Result.CaseSensitive := False;
 end;
 
 { TPasCraftFormModel }
@@ -94,14 +142,16 @@ end;
 constructor TPasCraftFormModel.Create;
 begin
   inherited Create;
-  FEvents := TStringList.Create;
-  FEvents.CaseSensitive := False;
+  FEvents := NewEvents;
+  FAncestorEvents := NewEvents;
 end;
 
 destructor TPasCraftFormModel.Destroy;
 begin
   FForm.Free;
+  FAncestor.Free;
   FEvents.Free;
+  FAncestorEvents.Free;
   inherited Destroy;
 end;
 
@@ -113,18 +163,25 @@ end;
 procedure TPasCraftFormModel.ReadMethod(Reader: TReader; Instance: TPersistent;
   PropInfo: PPropInfo; const TheMethodName: string; var Handled: Boolean);
 begin
-  FEvents.Values[EventKey(Instance, PropInfo^.Name)] := TheMethodName;
+  if TheMethodName = NoEvent then
+    FReading.Values[EventKey(Instance, PropInfo^.Name)] := ''
+  else
+    FReading.Values[EventKey(Instance, PropInfo^.Name)] := TheMethodName;
   Handled := True;
 end;
 
 procedure TPasCraftFormModel.WriteMethod(Writer: TWriter; Instance: TPersistent;
   PropInfo: PPropInfo; const MethodValue, DefMethodValue: TMethod; var Handled: Boolean);
 var
-  Method: String;
+  Method, Old: String;
 begin
   Handled := True;
   Method := FEvents.Values[EventKey(Instance, PropInfo^.Name)];
-  if Method = '' then
+  Old := '';
+  if (Writer.Ancestor <> nil) and (Writer.Ancestor.ClassType = Instance.ClassType) then
+    Old := FAncestorEvents.Values[EventKey(Writer.Ancestor, PropInfo^.Name)];
+  // Sem método aqui e com um na origem, grava "nil"
+  if SameText(Method, Old) then
     Exit;
   Writer.Driver.BeginProperty(Writer.PropertyPath + PropInfo^.Name);
   Writer.Driver.WriteMethodName(Method);
@@ -150,7 +207,9 @@ end;
 procedure TPasCraftFormModel.NewForm(AContainer: TWinControl);
 begin
   FreeAndNil(FForm);
+  FreeAndNil(FAncestor);
   FEvents.Clear;
+  FAncestorEvents.Clear;
   CreateForm;
   FFormClass := 'TForm1';
   FForm.Name := 'Form1';
@@ -159,63 +218,94 @@ begin
   PlaceForm(AContainer);
 end;
 
-procedure TPasCraftFormModel.Load(AContainer: TWinControl; const ALfm: String);
+{ Lê um .lfm por cima do que o formulário já tem. Devolve a classe dele }
+function TPasCraftFormModel.ReadLfm(AForm: TPasCraftDesignForm; AEvents: TStringList;
+  const ALfm: String): String;
 var
   Text: TStringStream;
   Binary: TMemoryStream;
   Reader: TReader;
   DestroyDriver, IsInherited: Boolean;
-  OldForm: TPasCraftDesignForm;
-  OldEvents: TStringList;
-  NewClass, RootName: String;
+  RootName: String;
 begin
-  Text := TStringStream.Create(ALfm);
+  Text := TStringStream.Create(MarkNoEvent(ALfm));
   Binary := TMemoryStream.Create;
   try
     LRSObjectTextToBinary(Text, Binary);
     Binary.Position := 0;
-    NewClass := GetClassNameFromLRSStream(Binary, IsInherited);
-    if IsInherited then
-      raise EPasCraftHost.Create('Formulários herdados ainda não são aceitos.');
+    Result := GetClassNameFromLRSStream(Binary, IsInherited);
     // "object Nome: TClasse": em modo de design o leitor não aplica o nome
     RootName := Trim(Copy(ALfm, 1, Pos(':', ALfm) - 1));
-    RootName := Trim(Copy(RootName, Pos(' ', RootName) + 1, MaxInt));
-
-    // Se a leitura falhar, o formulário aberto continua como estava
-    OldForm := FForm;
-    OldEvents := FEvents;
-    FEvents := TStringList.Create;
-    FEvents.CaseSensitive := False;
+    AForm.Name := Trim(Copy(RootName, Pos(' ', RootName) + 1, MaxInt));
+    Binary.Position := 0;
+    DestroyDriver := False;
+    FReading := AEvents;
+    Reader := CreateLRSReader(Binary, DestroyDriver);
     try
-      CreateForm;
-      FForm.Name := RootName;
-      Binary.Position := 0;
-      DestroyDriver := False;
-      Reader := CreateLRSReader(Binary, DestroyDriver);
-      try
-        Reader.OnSetMethodProperty := @ReadMethod;
-        Reader.ReadRootComponent(FForm);
-      finally
-        if DestroyDriver then
-          Reader.Driver.Free;
-        Reader.Free;
-      end;
-      PlaceForm(AContainer);
-    except
-      if FForm <> OldForm then
-        FForm.Free;
-      FForm := OldForm;
-      FEvents.Free;
-      FEvents := OldEvents;
-      raise;
+      Reader.OnSetMethodProperty := @ReadMethod;
+      Reader.ReadRootComponent(AForm);
+    finally
+      if DestroyDriver then
+        Reader.Driver.Free;
+      Reader.Free;
     end;
-    OldForm.Free;
-    OldEvents.Free;
-    FFormClass := NewClass;
   finally
     Binary.Free;
     Text.Free;
   end;
+end;
+
+{ AAncestors: o .lfm de cada formulário de origem, do primeiro ao pai deste. O filho guarda só
+  as diferenças: ele é lido por cima dos outros, e um segundo formulário, só com os de origem,
+  fica de lado para a gravação saber o que mudou }
+procedure TPasCraftFormModel.Load(AContainer: TWinControl; const ALfm: String;
+  AAncestors: TJSONArray);
+var
+  I: Integer;
+  OldForm, OldAncestor: TPasCraftDesignForm;
+  OldEvents, OldAncestorEvents: TStringList;
+  NewClass: String;
+begin
+  // Se a leitura falhar, o formulário aberto continua como estava
+  OldForm := FForm;
+  OldEvents := FEvents;
+  OldAncestor := FAncestor;
+  OldAncestorEvents := FAncestorEvents;
+  FAncestor := nil;
+  FEvents := NewEvents;
+  FAncestorEvents := NewEvents;
+  try
+    CreateForm;
+    if (AAncestors <> nil) and (AAncestors.Count > 0) then
+    begin
+      FAncestor := TPasCraftDesignForm.CreateNew(nil);
+      FAncestor.EnableDesignMode;
+      for I := 0 to AAncestors.Count - 1 do
+      begin
+        ReadLfm(FAncestor, FAncestorEvents, AAncestors.Strings[I]);
+        ReadLfm(FForm, FEvents, AAncestors.Strings[I]);
+      end;
+      FForm.MarkInherited;
+    end;
+    NewClass := ReadLfm(FForm, FEvents, ALfm);
+    PlaceForm(AContainer);
+  except
+    if FForm <> OldForm then
+      FForm.Free;
+    FForm := OldForm;
+    FAncestor.Free;
+    FAncestor := OldAncestor;
+    FEvents.Free;
+    FEvents := OldEvents;
+    FAncestorEvents.Free;
+    FAncestorEvents := OldAncestorEvents;
+    raise;
+  end;
+  OldForm.Free;
+  OldEvents.Free;
+  OldAncestor.Free;
+  OldAncestorEvents.Free;
+  FFormClass := NewClass;
 end;
 
 { A LCL só grava a versão dentro do Lazarus. Ela é a última propriedade da raiz }
@@ -228,7 +318,8 @@ begin
   try
     Lines.Text := ALfm;
     I := 1;
-    while (I < Lines.Count) and (Lines[I] <> 'end') and (Pos('  object ', Lines[I]) <> 1) do
+    while (I < Lines.Count) and (Lines[I] <> 'end') and (Pos('  object ', Lines[I]) <> 1)
+      and (Pos('  inherited ', Lines[I]) <> 1) and (Pos('  inline ', Lines[I]) <> 1) do
       Inc(I);
     Lines.Insert(I, '  LCLVersion = ''' + lcl_version + '''');
     Result := Lines.Text;
@@ -251,7 +342,7 @@ begin
     Writer := CreateLRSWriter(Binary, DestroyDriver);
     try
       Writer.OnWriteMethodProperty := @WriteMethod;
-      Writer.WriteDescendent(FForm, nil);
+      Writer.WriteDescendent(FForm, FAncestor);
     finally
       if DestroyDriver then
         Writer.Driver.Free;
@@ -368,6 +459,13 @@ var
 begin
   if Find(AName.Split([','])[0]) = FForm then
     raise EPasCraftHost.Create('O formulário não pode ser apagado.');
+  for Name in AName.Split([',']) do
+  begin
+    Component := FForm.FindComponent(Name);
+    if (Component <> nil) and (csAncestor in Component.ComponentState) then
+      raise EPasCraftHost.CreateFmt(
+        '%s vem do formulário de origem. Apague lá, ou esconda aqui com Visible.', [Name]);
+  end;
   for Name in AName.Split([',']) do
   begin
     // Pode ter saído junto com o pai
@@ -625,10 +723,22 @@ end;
 function TPasCraftFormModel.EventMethods: TJSONArray;
 var
   I: Integer;
+  J: Integer;
+  Method: String;
+  IsHere: Boolean;
 begin
   Result := TJSONArray.Create;
   for I := 0 to FEvents.Count - 1 do
-    Result.Add(FEvents.ValueFromIndex[I]);
+  begin
+    // Os métodos da origem estão no código dela
+    Method := FEvents.ValueFromIndex[I];
+    IsHere := True;
+    for J := 0 to FAncestorEvents.Count - 1 do
+      if SameText(FAncestorEvents.ValueFromIndex[J], Method) then
+        IsHere := False;
+    if IsHere then
+      Result.Add(Method);
+  end;
 end;
 
 { Liga um método ao evento. Sem nome, mantém o que já está ligado ou cria o nome usual }
@@ -963,6 +1073,10 @@ begin
   // A classe no .pas teria que mudar junto
   if (Instance = FForm) and SameText(AProp, 'Name') then
     raise EPasCraftHost.Create('O nome do formulário ainda não pode ser mudado.');
+  if (Instance is TComponent) and (csAncestor in TComponent(Instance).ComponentState)
+    and SameText(AProp, 'Name') then
+    raise EPasCraftHost.CreateFmt('%s vem do formulário de origem: mude o nome lá.',
+      [TComponent(Instance).Name]);
   case Info^.PropType^.Kind of
     tkInteger:
       if Info^.PropType = TypeInfo(TShortCut) then
@@ -1041,6 +1155,8 @@ begin
     Component := FForm.Components[I];
     Item := TJSONObject.Create(['name', Component.Name, 'class', Component.ClassName,
       'unit', String(Component.UnitName)]);
+    if csAncestor in Component.ComponentState then
+      Item.Add('inherited', True);
     Result.Add(Item);
     if not (Component is TControl) then
     begin

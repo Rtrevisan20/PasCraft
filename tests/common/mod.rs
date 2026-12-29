@@ -36,7 +36,18 @@ impl Window {
         Self::with_config(&std::env::temp_dir().join("pascraft-sem-pacotes"))
     }
 
+    /// Sem os pacotes que já vêm instalados: só o teste deles precisa esperar por eles.
     pub fn with_config(config: &std::path::Path) -> Self {
+        Self::with_list(config, Some(r#"{"packages": []}"#))
+    }
+
+    /// `packages`: a lista de instalados, se ainda não houver uma.
+    pub fn with_list(config: &std::path::Path, packages: Option<&str>) -> Self {
+        let list = config.join("packages.json");
+        if let Some(text) = packages.filter(|_| !list.exists()) {
+            std::fs::create_dir_all(config).unwrap();
+            std::fs::write(list, text).unwrap();
+        }
         let ctx = egui::Context::default();
         let view = PasCraftMainView::new(&ctx, PasCraftWorkspace::new(Arc::new(|| {}), config));
         Self { ctx, view, time: 0.0 }
@@ -76,6 +87,8 @@ impl Window {
         events.insert(0, Event::ModifiersChanged(modifiers.unwrap_or_default()));
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 720.0))),
+            // O que uma placa de vídeo comum aceita; sem dizer, o egui supõe 2048
+            max_texture_side: Some(16384),
             time: Some(self.time),
             events,
             ..Default::default()

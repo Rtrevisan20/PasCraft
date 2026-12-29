@@ -17,7 +17,7 @@ procedure StartPasCraftHost;
 implementation
 
 uses
-  Windows, Classes, SysUtils, Controls, Forms, fpjson, jsonparser, PasCraftHostForm,
+  Windows, Classes, SysUtils, Controls, Forms, InterfaceBase, fpjson, jsonparser, PasCraftHostForm,
   PasCraftHostPalette, PasCraftHostCapture;
 
 const
@@ -122,7 +122,8 @@ begin
   Name := ACommand.Get('name', '');
   case ACommand.Get('cmd', '') of
     'new': FModel.NewForm(FContainer);
-    'load': FModel.Load(FContainer, ACommand.Get('lfm', ''));
+    'load': FModel.Load(FContainer, ACommand.Get('lfm', ''),
+              ACommand.Get('ancestors', TJSONArray(nil)));
     'add': AReply.Add('added', FModel.Add(ACommand.Get('class', ''), ACommand.Get('parent', ''),
              ACommand.Get('left', 0), ACommand.Get('top', 0)));
     'delete': FModel.Delete(Name);
@@ -274,8 +275,21 @@ begin
   Synchronize(@DoQuit);
 end;
 
+{ A LCL abre uma janela vazia para representar o programa, e o Windows a põe na barra de
+  tarefas. Quem usa a IDE não deve ver este processo. O estilo só vale com a janela escondida. }
+procedure LeaveTaskBar;
+var
+  Window: HWND;
+begin
+  Window := WidgetSet.AppHandle;
+  ShowWindow(Window, SW_HIDE);
+  SetWindowLongPtr(Window, GWL_EXSTYLE, (GetWindowLongPtr(Window, GWL_EXSTYLE)
+    or WS_EX_TOOLWINDOW) and not WS_EX_APPWINDOW);
+end;
+
 procedure StartPasCraftHost;
 begin
+  LeaveTaskBar;
   RegisterInstalledComponents;
   Host := TPasCraftHost.Create;
   with TInputThread.Create(True) do

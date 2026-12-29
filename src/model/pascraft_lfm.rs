@@ -22,7 +22,8 @@ fn header(line: &str) -> Option<Header<'_>> {
     let rest = ["object ", "inherited ", "inline "].iter().find_map(|w| text.strip_prefix(w))?;
     let (name, class) = rest.split_once(':')?;
     let class = class.trim();
-    let class = class.split(' ').next().unwrap_or(class);
+    // Em um formulário herdado, a posição vem junto: TButton[0]
+    let class = class.split([' ', '[']).next().unwrap_or(class);
     let (name, indent) = (name.trim(), line.len() - text.len());
     (is_name(name) && is_name(class)).then_some(Header { indent, name, class })
 }
@@ -41,7 +42,14 @@ fn end_of(lines: &[&str], start: usize, indent: usize) -> Option<usize> {
     Some(start + lines[start..].iter().position(is_end)?)
 }
 
-/// O texto destes componentes, com o que está dentro deles.
+/// A classe de um formulário herdado de outro. None se ele não é herdado.
+pub fn inherited_class(lfm: &str) -> Option<&str> {
+    let line = lfm.trim_start_matches('\u{feff}').lines().next()?;
+    line.starts_with("inherited ").then(|| header(line))?.map(|h| h.class)
+}
+
+/// O texto destes componentes, com o que está dentro deles. Um componente que vem do formulário
+/// de origem fica de fora: aqui só está a diferença.
 pub fn copy(lfm: &str, names: &[String]) -> String {
     let lines: Vec<&str> = lfm.lines().collect();
     let mut result = String::new();
@@ -50,6 +58,7 @@ pub fn copy(lfm: &str, names: &[String]) -> String {
     while index < lines.len() {
         if let Some(header) = header(lines[index])
             && names.iter().any(|n| n == header.name)
+            && !lines[index].trim_start().starts_with("inherited ")
             && let Some(end) = end_of(&lines, index, header.indent)
         {
             for line in &lines[index..=end] {

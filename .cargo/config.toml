@@ -1,0 +1,3 @@
+# Sem isto o programa precisaria da biblioteca do Visual C++, que um Windows limpo não tem
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

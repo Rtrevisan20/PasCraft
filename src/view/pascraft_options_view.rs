@@ -7,6 +7,7 @@ use eframe::egui::{self, RichText, Slider, Ui};
 
 use super::pascraft_shortcuts_view::PasCraftShortcutsView;
 use super::pascraft_theme as theme;
+use crate::controller::pascraft_lazarus::{bundled, lazarus_dir};
 use crate::controller::pascraft_options_manager::{export_theme, import_theme};
 use crate::model::pascraft_fonts::{FontFile, code_fonts, font_info};
 use crate::model::pascraft_options::{
@@ -29,6 +30,8 @@ pub struct PasCraftOptionsView {
     pub open: bool,
     pub shortcuts: PasCraftShortcutsView,
     pub page: Page,
+    /// A pasta escolhida, até a janela principal usar.
+    pub lazarus: Option<std::path::PathBuf>,
     /// As fontes do Windows, lidas na primeira vez que a página do editor aparece.
     fonts: Vec<FontFile>,
     loading: Option<Receiver<Vec<FontFile>>>,
@@ -117,11 +120,30 @@ impl PasCraftOptionsView {
             }
             ui.end_row();
         });
+        ui.horizontal(|ui| {
+            ui.label("Lazarus");
+            ui.label(RichText::new(lazarus_dir().display().to_string()).color(theme::weak_text()));
+            if ui.button("Trocar...").clicked() {
+                self.lazarus = rfd::FileDialog::new().set_title("Pasta do Lazarus").pick_folder();
+            }
+            // O que vem com o PasCraft dispensa instalar o Lazarus
+            if let Some(ours) = bundled().filter(|b| *b != lazarus_dir())
+                && ui.button("Usar o do PasCraft").clicked()
+            {
+                self.lazarus = Some(ours);
+            }
+        });
         ui.checkbox(&mut options.reopen, "Ao iniciar, abrir o que estava aberto");
         ui.add_space(8.0);
         self.theme_buttons(ui, options);
         ui.separator();
         self.colors(ui, options);
+        ui.separator();
+        let version = concat!("PasCraft ", env!("CARGO_PKG_VERSION"), " - GPL-3.0 ou posterior");
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(version).color(theme::weak_text()));
+            ui.hyperlink_to("Código e novas versões", "https://github.com/Rtrevisan20/PasCraft");
+        });
     }
 
     fn theme_buttons(&mut self, ui: &mut Ui, options: &mut Options) {

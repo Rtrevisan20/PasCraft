@@ -25,6 +25,10 @@ pub struct ProjectState {
     pub files: Vec<OpenedFile>,
     /// Posição em `files`.
     pub active: Option<usize>,
+    /// O arquivo do outro lado do editor dividido, também em `files`.
+    pub split: Option<usize>,
+    /// O arquivo ativo está no lado direito.
+    pub active_right: bool,
     /// O arquivo e a linha, a partir de 1.
     pub breakpoints: Vec<(PathBuf, usize)>,
     pub watches: Vec<String>,
@@ -57,6 +61,10 @@ impl Session {
         self.projects.retain(|p| p.project != state.project);
         self.projects.insert(0, state);
         self.projects.truncate(MAX_PROJECTS);
+    }
+
+    pub fn forget(&mut self, project: &Path) {
+        self.projects.retain(|p| p.project.as_deref() != Some(project));
     }
 
     pub fn state_of(&self, project: &Path) -> Option<&ProjectState> {

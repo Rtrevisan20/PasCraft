@@ -12,6 +12,7 @@ uses
   Windows, Classes, SysUtils, SyncObjs, LazUTF8, fpjson, jsonparser,
   DbgIntfBaseTypes, FpDbgController, FpDbgClasses, FpDbgCommon, FpDbgInfo, FpDbgUtil,
   FpdMemoryTools, FpPascalParser, FpPascalBuilder, FpErrorMessages,
+  FpDbgDwarfDataClasses,
   FpDbgDwarfFreePascal; // ensina ao FpDebug as classes, textos e vetores do FPC
 
 const
@@ -72,6 +73,7 @@ type
     procedure ApplyWaiting;
     function PrintValue(AValue: TFpValue; AScope: TFpDbgSymbolScope): String;
     function Locals(AFrame: Integer): TJSONArray;
+    procedure WaitForNames;
     function EvaluateOnce(const AExpression: String; AFrame: Integer; out AOk: Boolean): String;
     function Evaluate(const AExpression: String; AFrame: Integer; out AOk: Boolean): String;
     procedure ReportPause;
@@ -528,6 +530,19 @@ begin
   end;
 end;
 
+{ O FpDebug prepara os nomes em outras threads, e a busca por uma variável local não espera por
+  elas: logo depois de abrir o programa, um nome que existe poderia não ser encontrado }
+procedure TDebugger.WaitForNames;
+var
+  Info: TDbgInfo;
+  I: Integer;
+begin
+  Info := FController.CurrentProcess.DbgInfo;
+  if Info is TFpDwarfInfo then
+    for I := 0 to TFpDwarfInfo(Info).CompilationUnitsCount - 1 do
+      TFpDwarfInfo(Info).CompilationUnits[I].WaitForComputeHashes;
+end;
+
 { Uma propriedade com função de leitura não está na informação de depuração, mas o campo dela,
   por convenção, tem o mesmo nome com F: Button1.Caption é Button1.FCaption }
 function TDebugger.Evaluate(const AExpression: String; AFrame: Integer; out AOk: Boolean): String;
@@ -535,6 +550,7 @@ var
   P: Integer;
   Field: String;
 begin
+  WaitForNames;
   Result := EvaluateOnce(AExpression, AFrame, AOk);
   if AOk then
     Exit;

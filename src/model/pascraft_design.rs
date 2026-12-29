@@ -33,6 +33,8 @@ pub struct Component {
     pub client_y: i32,
     /// Não aparece no programa: no designer é um ícone.
     pub icon: bool,
+    /// Vem do formulário de origem: não pode ser apagado nem mudar de nome aqui.
+    pub inherited: bool,
     /// A ordem entre os irmãos. Entre controles, o último fica na frente.
     pub index: i32,
     /// Só em itens de menu.

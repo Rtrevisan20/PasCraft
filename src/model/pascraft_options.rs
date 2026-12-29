@@ -74,12 +74,12 @@ macro_rules! palette {
 
 palette! {
     //                  grupo      nome                   escuro   claro    azul
-    background          "Editor"   "Fundo"                0x2D2F32 0xFFFFFF 0x000080
-    current_line        "Editor"   "Linha do cursor"      0x35383C 0xEEF3F8 0x1414A0
+    background          "Editor"   "Fundo"                0x1B1E22 0xFFFFFF 0x000080
+    current_line        "Editor"   "Linha do cursor"      0x24282E 0xF1F5FA 0x1414A0
     selection           "Editor"   "Seleção"              0x264F78 0xB5D7F5 0x3A5FC8
     caret               "Editor"   "Cursor"               0xFAFEFF 0x000000 0xFFFFFF
-    line_number         "Editor"   "Número da linha"      0x858585 0x6E7781 0x8C8CD0
-    current_line_number "Editor"   "Número da linha atual" 0x66CDFF 0x0B5FA5 0xFFFFFF
+    line_number         "Editor"   "Número da linha"      0x707A86 0x7D8691 0x8C8CD0
+    current_line_number "Editor"   "Número da linha atual" 0x5CC4F8 0x0B5FA5 0xFFFFFF
     execution           "Editor"   "Linha em execução"    0x5A4E22 0xFFE9A6 0x7A5A00
     code                "Código"   "Nomes e símbolos"     0xDBDBDB 0x24292F 0xFFFF55
     keyword             "Código"   "Palavras reservadas"  0x66CDFF 0x0B5FA5 0xFFFFFF
@@ -88,12 +88,13 @@ palette! {
     comment             "Código"   "Comentários"          0x6A9955 0x4F7A3A 0xB0B0B0
     directive           "Código"   "Diretivas"            0x4D9CB3 0x1F7288 0x7CE07C
     routine             "Código"   "Rotinas no autocompletar" 0xC59AE0 0x7A3FB0 0xE0A8FF
-    panel               "Janela"   "Painéis"              0x25272A 0xF3F4F6 0x14143C
-    field               "Janela"   "Campos"               0x1E2022 0xFFFFFF 0x0A0A2E
-    border              "Janela"   "Bordas"               0x43474C 0xC9CED6 0x4A4A9A
-    text                "Janela"   "Texto"                0xDCDFE4 0x1F2328 0xE6E6F5
-    weak_text           "Janela"   "Texto secundário"     0xA0A4AA 0x5A6270 0xA9A9D6
-    accent              "Janela"   "Destaque"             0x4D9CB3 0x1F7288 0x5FD7E0
+    panel               "Janela"   "Painéis"              0x1A1D21 0xF8F9FB 0x14143C
+    field               "Janela"   "Campos"               0x111316 0xFFFFFF 0x0A0A2E
+    border              "Janela"   "Bordas"               0x32373E 0xD3D8DF 0x4A4A9A
+    text                "Janela"   "Texto"                0xD9DDE3 0x1F2328 0xE6E6F5
+    weak_text           "Janela"   "Texto secundário"     0x949DA8 0x5A6270 0xA9A9D6
+    accent              "Janela"   "Destaque"             0x39A5EC 0x1769B5 0x5FD7E0
+    primary             "Janela"   "Ação principal"       0xF8B73E 0xF0A020 0xFFD75F
     warning             "Janela"   "Avisos"               0xE5C07B 0x8A5A00 0xFFD75F
     error               "Janela"   "Erros"                0xF47067 0xC62F2A 0xFF7A70
 }
@@ -171,6 +172,8 @@ impl Default for EditorOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    /// Onde está o Lazarus, se a pessoa escolheu. None: a IDE procura.
+    pub lazarus: Option<std::path::PathBuf>,
     /// Nome do tema em uso.
     pub theme: String,
     /// Os temas criados ou importados pela pessoa.
@@ -189,6 +192,7 @@ impl Default for Options {
         Self {
             theme,
             themes: Vec::new(),
+            lazarus: None,
             zoom: 1.0,
             reopen: true,
             editor: EditorOptions::default(),

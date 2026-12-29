@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
 use pascraft::controller::pascraft_designer::Action;
-use pascraft::controller::pascraft_host_build::lazarus_dir;
+use pascraft::controller::pascraft_lazarus::lazarus_dir;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
 
@@ -205,6 +205,100 @@ fn draws_our_own_components() {
     let lfm = window.lfm();
     assert!(lfm.contains("Look.BorderWidth = 4") && lfm.contains("Shadow.Opacity = 120"), "{lfm}");
     compile(&mut window);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Projetos antigos, como alguns exemplos do Lazarus, vêm sem o .res e sem pedir o manifesto.
+#[test]
+fn compiles_an_old_project_without_its_resource() {
+    let dir = temp_dir("sem-recurso");
+    let window = window(&dir);
+    let project = window.view.workspace.project.as_ref().unwrap();
+    let (file, res) = (project.file.clone(), project.main.with_extension("res"));
+    drop(window);
+    std::fs::remove_file(&res).unwrap();
+    let xml = std::fs::read_to_string(&file).unwrap();
+    let old: String = xml.lines().filter(|l| !l.contains("UseXPManifest")).collect();
+    assert_ne!(old.len(), xml.lines().map(str::len).sum::<usize>());
+    std::fs::write(&file, old).unwrap();
+
+    let mut window = Window::with_config(&dir.join("config"));
+    window.run(Command::Open(file));
+    assert!(!window.view.workspace.project.as_ref().unwrap().manifest);
+    compile(&mut window);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Um .rc à moda antiga, como os que vêm em projetos velhos.
+#[test]
+fn compiles_an_old_resource_script() {
+    // O windres do GNU, que vem com o Lazarus, não aceita espaço no caminho
+    let dir = std::env::temp_dir().join(format!("pascraft-rc-antigo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut window = window(&dir);
+    let rc = "#define DADOS 10\n/* \"não é texto\" */\n1 DADOS MOVEABLE PURE\n{\n \"abc\"\n \"d\"\"PURE\"\n}\n";
+    std::fs::write(dir.join("velho.rc"), rc).unwrap();
+    // Muda a unit no disco e abre o projeto de novo
+    window.run(Command::SaveAll { overwrite: false });
+    drop(window);
+    let unit = dir.join("unit1.pas");
+    let source = std::fs::read_to_string(&unit).unwrap();
+    std::fs::write(&unit, source.replace("{$R *.lfm}", "{$R *.lfm}\n{$R velho.rc}")).unwrap();
+    let mut window = Window::with_config(&dir.join("config"));
+    window.run(Command::Open(dir.join("projeto.lpi")));
+    compile(&mut window);
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".rc"))
+        .collect();
+    assert_eq!(left, ["velho.rc"]);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Sem lista guardada, os pacotes mais usados já estão instalados.
+#[test]
+fn starts_with_the_common_packages() {
+    let dir = temp_dir("de-fabrica");
+    let start = Instant::now();
+    let mut window = window(&dir);
+    let list = dir.join("config").join("packages.json");
+    drop(window);
+    std::fs::remove_file(&list).unwrap();
+
+    window = Window::with_list(&dir.join("config"), None);
+    window.run(Command::Open(dir.join("projeto.lpi")));
+    window.run(Command::ShowForm(true));
+    println!("pronto em {:?}", start.elapsed());
+    assert_eq!(window.designer().load_error, None);
+    let names: Vec<_> =
+        window.view.workspace.packages.installed().iter().map(|p| p.name.clone()).collect();
+    assert_eq!(names.len(), 12, "{names:?}");
+    for class in [
+        "TButton", "TSynEdit", "TSQLQuery", "TSQLite3Connection", "TDbf", "TSdfDataSet",
+        "TMemDataset", "TChart", "TLazVirtualStringTree", "TIpHtmlPanel", "TTICheckBox",
+        "TDateTimePicker", "TDividerBevel", "TPrinterSetupDialog", "TDBGrid",
+    ] {
+        assert!(in_palette(&window, class), "{class} não está na paleta");
+    }
+    // O DBF pergunta a pasta do programa à IDE do Lazarus, que aqui não existe
+    window.add("TDbf", 400.0, 16.0);
+    assert!(window.designer().design.find("Dbf1").is_some(), "{}", window.designer().message);
+    // Usar um deles leva o pacote para o projeto, que compila
+    for (class, y) in [("TSynEdit", 16.0), ("TChart", 120.0), ("TDateTimePicker", 280.0)] {
+        window.add(class, 16.0, y);
+    }
+    compile(&mut window);
+    drop(window);
+
+    // A lista antiga, só com o que a pessoa instalou, ganha os de fábrica uma vez
+    std::fs::write(&list, "[]").unwrap();
+    let window = Window::with_list(&dir.join("config"), None);
+    assert!(window.view.workspace.packages.is_installed("SynEditDsgn"));
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

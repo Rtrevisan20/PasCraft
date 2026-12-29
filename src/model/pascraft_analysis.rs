@@ -1269,11 +1269,10 @@ procedure TLista.Faz(Param: TRec); var Local: Byte; begin ";
     /// Com os fontes de verdade do FPC e da LCL, se o Lazarus estiver instalado.
     #[test]
     fn knows_the_real_libraries() {
-        let lazarus = Path::new(r"C:\lazarus");
-        let source = lazarus.join(r"fpc\3.2.2\source");
-        if !source.is_dir() {
-            return;
-        }
+        let folder = std::env::var("PASCRAFT_LAZARUS").unwrap_or(r"C:\lazarus".into());
+        let lazarus = Path::new(&folder);
+        let sources = ["3.2.4", "3.2.2"].map(|v| lazarus.join("fpc").join(v).join("source"));
+        let Some(source) = sources.into_iter().find(|s| s.is_dir()) else { return };
         let packages = super::super::pascraft_packages::PackageFinder::new(lazarus, None)
             .resolve(&[("LCL".into(), None)]);
         let start = std::time::Instant::now();
@@ -1301,7 +1300,8 @@ procedure TLista.Faz(Param: TRec); var Local: Byte; begin ";
             ("Button1.Font.", "Color: TColor"),
             ("Button1.Font.", "Name: string"),
             ("Memo1.Lines.", "Add(const S: string): Integer"),
-            ("Memo1.Lines[0].", "Trim: string"),
+            // string no FPC 3.2.2, AnsiString no 3.2.4
+            ("Memo1.Lines[0].", "Trim: "),
             ("Grid.Canvas.Brush.", "Style: TFPBrushStyle"),
             ("Lista.", "Count: Integer"),
             ("(Sender as TButton).", "ModalResult: TModalResult"),
@@ -1313,7 +1313,7 @@ procedure TLista.Faz(Param: TRec); var Local: Byte; begin ";
             ("ShowMess", "alClient: TAlign"),
             ("ShowMess", "clRed= TColor($0000FF)"),
             ("ShowMess", "GetTickCount: DWORD"),
-            ("S.", "ToUpper: string"),
+            ("S.", "ToUpper: "),
             ("SysUtils.", "FormatDateTime"),
             ("TStringList.", "Create"),
             ("TStringList.Create.", "Sort"),

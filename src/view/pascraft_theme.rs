@@ -33,7 +33,30 @@ macro_rules! colors {
 colors! {
     background current_line selection caret line_number current_line_number execution
     code keyword number string comment directive routine
-    panel field border text weak_text accent warning error
+    panel field border text weak_text accent primary warning error
+}
+
+/// A família em negrito da interface.
+pub const BOLD: &str = "bold";
+
+/// O fundo da janela, atrás dos painéis.
+pub fn chrome() -> Color32 {
+    panel().lerp_to_gamma(Color32::BLACK, if is_dark() { 0.35 } else { 0.07 })
+}
+
+/// Um botão, ou o que está embaixo do mouse.
+pub fn raised() -> Color32 {
+    panel().lerp_to_gamma(text(), 0.08)
+}
+
+pub fn selected() -> Color32 {
+    panel().lerp_to_gamma(accent(), 0.24)
+}
+
+/// O texto sobre a cor da ação principal, que a pessoa pode ter trocado.
+pub fn on_primary() -> Color32 {
+    let [r, g, b, _] = primary().to_array().map(u32::from);
+    if r * 299 + g * 587 + b * 114 > 128_000 { Color32::from_rgb(24, 20, 10) } else { Color32::WHITE }
 }
 
 pub fn is_dark() -> bool {
@@ -78,6 +101,17 @@ pub fn apply_font(ctx: &egui::Context, file: Option<&Path>) -> Result<(), String
     // A fonte dos menus não tem setas
     let menus = fonts.families.entry(FontFamily::Proportional).or_default();
     menus.push("JetBrains Mono".into());
+    let mut bold = menus.clone();
+    menus.insert(0, "IBM Plex Sans".into());
+    bold.insert(0, "IBM Plex Sans SemiBold".into());
+    fonts.families.insert(FontFamily::Name(BOLD.into()), bold);
+    let regular = include_bytes!("../../assets/IBMPlexSans-Regular.ttf");
+    let semibold = include_bytes!("../../assets/IBMPlexSans-SemiBold.ttf");
+    for (name, data) in
+        [("IBM Plex Sans", regular.as_slice()), ("IBM Plex Sans SemiBold", semibold.as_slice())]
+    {
+        fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(data)));
+    }
     let family = fonts.families.entry(FontFamily::Monospace).or_default();
     family.insert(0, "JetBrains Mono".into());
     // O egui encerra o programa ao receber uma fonte inválida
@@ -107,19 +141,24 @@ pub fn apply_colors(ctx: &egui::Context, palette: Palette) {
     visuals.extreme_bg_color = field();
     visuals.faint_bg_color = panel().lerp_to_gamma(text(), 0.04);
     visuals.override_text_color = Some(text());
-    visuals.selection.bg_fill = panel().lerp_to_gamma(accent(), 0.4);
+    visuals.selection.bg_fill = panel().lerp_to_gamma(accent(), 0.34);
+    visuals.window_corner_radius = 8.into();
+    visuals.menu_corner_radius = 6.into();
     visuals.selection.stroke = Stroke::new(1.0, text());
     visuals.hyperlink_color = accent();
     visuals.warn_fg_color = warning();
     visuals.error_fg_color = error();
     let widgets = &mut visuals.widgets;
     widgets.noninteractive.bg_stroke = Stroke::new(1.0, border());
-    for (widget, amount) in [
-        (&mut widgets.inactive, 0.12),
-        (&mut widgets.hovered, 0.2),
-        (&mut widgets.active, 0.28),
-        (&mut widgets.open, 0.12),
+    for (widget, amount, edge) in [
+        (&mut widgets.inactive, 0.06, border()),
+        (&mut widgets.hovered, 0.13, border().lerp_to_gamma(text(), 0.3)),
+        (&mut widgets.active, 0.2, accent()),
+        (&mut widgets.open, 0.1, accent()),
     ] {
+        widget.bg_stroke = Stroke::new(1.0, edge);
+        widget.corner_radius = 5.into();
+        widget.expansion = 0.0;
         widget.bg_fill = panel().lerp_to_gamma(text(), amount);
         widget.weak_bg_fill = widget.bg_fill;
         widget.fg_stroke.color = text();
@@ -128,4 +167,22 @@ pub fn apply_colors(ctx: &egui::Context, palette: Palette) {
     // O egui avisa o Windows, que muda a barra de título
     ctx.set_theme(theme);
     ctx.set_visuals_of(theme, visuals);
+    ctx.all_styles_mut(|style| {
+        style.spacing.button_padding = egui::vec2(8.0, 4.0);
+        style.spacing.interact_size.y = 24.0;
+        // A barra de rolagem engrossa com o mouse por perto: sem este espaço, cobre os botões da linha
+        style.spacing.scroll.floating_allocated_width = style.spacing.scroll.bar_width + 2.0;
+        for (name, size) in [
+            (egui::TextStyle::Body, 13.0),
+            (egui::TextStyle::Button, 13.0),
+            (egui::TextStyle::Small, 11.0),
+        ] {
+            style.text_styles.insert(name, egui::FontId::proportional(size));
+        }
+    });
+}
+
+/// Para o código, o formulário e as abas: a barra passa por cima e não tira espaço.
+pub fn scroll_over(ui: &mut egui::Ui) {
+    ui.spacing_mut().scroll.floating_allocated_width = 0.0;
 }

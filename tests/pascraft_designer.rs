@@ -6,7 +6,7 @@ use std::process::Command as Process;
 use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
-use eframe::egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2};
+use eframe::egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Shape, vec2};
 use pascraft::controller::pascraft_designer::{Action, HostStatus};
 use pascraft::controller::pascraft_workspace::Command;
 
@@ -556,4 +556,262 @@ fn changes_what_is_in_front() {
     window.run(Command::Design(Action::Undo));
     assert_eq!(at(&window), "Panel2");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn FindWindowExW(parent: isize, after: isize, class: *const u16, title: *const u16) -> isize;
+    fn GetWindowThreadProcessId(window: isize, process: *mut u32) -> u32;
+    fn IsWindowVisible(window: isize) -> i32;
+    fn GetWindow(window: isize, command: u32) -> isize;
+    fn GetWindowLongW(window: isize, index: i32) -> i32;
+}
+
+/// As janelas de um processo: (aparece na barra de tarefas, visível).
+fn windows_of(process: u32) -> Vec<(bool, bool)> {
+    const GW_OWNER: u32 = 4;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOOLWINDOW: i32 = 0x80;
+    const WS_EX_APPWINDOW: i32 = 0x40000;
+    let mut found = Vec::new();
+    let mut window = 0;
+    loop {
+        // SAFETY: só consulta janelas; o único ponteiro é o de uma variável local
+        unsafe {
+            window = FindWindowExW(0, window, std::ptr::null(), std::ptr::null());
+            if window == 0 {
+                return found;
+            }
+            let mut owner = 0;
+            GetWindowThreadProcessId(window, &mut owner);
+            if owner == process {
+                let visible = IsWindowVisible(window) != 0;
+                let style = GetWindowLongW(window, GWL_EXSTYLE);
+                let alone = GetWindow(window, GW_OWNER) == 0 && style & WS_EX_TOOLWINDOW == 0;
+                found.push((visible && (alone || style & WS_EX_APPWINDOW != 0), visible));
+            }
+        }
+    }
+}
+
+/// O processo de design não pode parecer outro programa aberto.
+#[test]
+fn host_stays_out_of_the_taskbar() {
+    use std::process::{Command, Stdio};
+    let lazarus = pascraft::controller::pascraft_lazarus::lazarus_dir();
+    let exe = pascraft::controller::pascraft_host_build::build_host(&lazarus, &[]).unwrap();
+    let mut host =
+        Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    // A janela do formulário, fora da tela, é a última a abrir
+    let start = std::time::Instant::now();
+    let mut windows = Vec::new();
+    while start.elapsed() < std::time::Duration::from_secs(10) {
+        windows = windows_of(host.id());
+        if windows.iter().any(|(taskbar, visible)| *visible && !taskbar) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    host.kill().unwrap();
+    host.wait().unwrap();
+    assert!(windows.iter().any(|(_, visible)| *visible), "o host não abriu: {windows:?}");
+    assert!(windows.iter().all(|(taskbar, _)| !taskbar), "{windows:?}");
+}
+
+/// O meio de um texto que está na tela.
+fn text_at(window: &mut Window, text: &str) -> Pos2 {
+    let output = window.frame_output(vec![]);
+    let found = output.shapes.iter().find_map(|s| match &s.shape {
+        Shape::Text(shape) if shape.galley.text() == text => Some(shape.visual_bounding_rect()),
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("{text} não está na tela")).center()
+}
+
+#[test]
+fn the_inspector_keeps_its_width() {
+    let dir = temp_dir("inspector-width");
+    let mut window = Window::new_project(&dir);
+    // Botão, imagem, itens e cores: cada tipo de linha do Inspetor
+    for (class, x) in [("TButton", 40.0), ("TImage", 140.0), ("TListView", 240.0)] {
+        window.add(class, x, 48.0);
+        for tab in ["Eventos", "Propriedades"] {
+            let width = window.at(0.0, 0.0).x;
+            let tab_at = text_at(&mut window, tab);
+            window.click(tab_at);
+            for _ in 0..40 {
+                window.frame(vec![]);
+            }
+            assert_eq!(window.at(0.0, 0.0).x, width, "{class}: a aba {tab} mudou a largura");
+        }
+    }
+}
+
+#[test]
+fn the_scroll_bar_does_not_cover_the_event_button() {
+    let dir = temp_dir("inspector-scroll");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 48.0);
+    let tab = text_at(&mut window, "Eventos");
+    window.click(tab);
+    // A beirada direita do botão, onde a barra de rolagem engrossa com o mouse por perto
+    let button = text_at(&mut window, "...") + vec2(9.0, 0.0);
+    for _ in 0..10 {
+        window.frame(vec![Event::PointerMoved(button)]);
+    }
+    window.click(button);
+    assert!(window.code().contains("procedure TForm1.Button1"), "{}", window.code());
+}
+
+#[test]
+fn edits_an_inherited_form() {
+    let dir = temp_dir("herdado");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 48.0);
+    window.add("TEdit", 40.0, 100.0);
+    window.add("TPanel", 200.0, 100.0);
+    let link = |name: &str, method: &str| {
+        Command::Design(Action::LinkEvent {
+            name: name.into(),
+            prop: "OnClick".into(),
+            method: method.into(),
+        })
+    };
+    window.run(link("Button1", "Button1Click"));
+    window.type_text("Tag := 1;");
+    window.run(link("Panel1", "Panel1Click"));
+    window.type_text("Tag := 2;");
+    window.run(Command::SaveAll { overwrite: false });
+    assert!(window.lfm().contains("OnClick = Panel1Click"), "{}", window.code());
+    let folder = window.document().path.parent().unwrap().to_owned();
+
+    // A unit do filho é .pp, como as do próprio Free Pascal. Ele desliga um evento do pai
+    let child = "inherited Form2: TForm2\n  Caption = 'Filho'\n  inherited Button1: TButton\n    \
+                 Caption = 'Outro'\n  end\n  inherited Panel1: TPanel\n    OnClick = nil\n  end\nend\n";
+    let unit = "unit Unit2;\n\n{$mode objfpc}{$H+}\n\ninterface\n\nuses\n  Classes, Unit1;\n\ntype\n  \
+                TForm2 = class(TForm1)\n  private\n  public\n  end;\n\nvar\n  Form2: TForm2;\n\n\
+                implementation\n\n{$R *.lfm}\n\nend.\n";
+    std::fs::write(folder.join("unit2.lfm"), child).unwrap();
+    std::fs::write(folder.join("unit2.pp"), unit).unwrap();
+    window.run(Command::Open(folder.join("unit2.lfm")));
+    assert_eq!(window.designer().load_error, None);
+    assert!(window.document().path.ends_with("unit2.pp"));
+    assert_eq!(window.position("Button1"), (40, 48));
+    assert!(window.designer().design.find("Edit1").unwrap().inherited);
+    assert!(!window.designer().form(window.document().id).unwrap().modified);
+
+    // Só a diferença é gravada
+    let lfm = window.lfm();
+    assert!(lfm.starts_with("inherited Form2: TForm2"), "{lfm}");
+    assert!(lfm.contains("Caption = 'Outro'") && !lfm.contains("Button1Click"), "{lfm}");
+    assert!(lfm.contains("OnClick = nil") && !lfm.contains("TabOrder"), "{lfm}");
+    select(&mut window, "Button1");
+    window.set("Left", "60");
+    assert!(window.lfm().contains("Left = 60"), "{}", window.lfm());
+    window.set("Left", "40");
+    assert_eq!(window.lfm(), lfm, "igual ao pai de novo, some do filho");
+
+    // O que é do pai não sai nem muda de nome aqui
+    window.run(Command::Design(Action::Delete("Button1".into())));
+    assert!(window.designer().message.contains("formulário de origem"));
+    select(&mut window, "Button1");
+    window.set("Name", "Botao");
+    assert!(window.designer().design.find("Button1").is_some());
+
+    // Um componente novo entra só na classe do filho, e o desfazer continua herdado
+    window.add("TCheckBox", 40.0, 200.0);
+    assert!(window.lfm().contains("object CheckBox1: TCheckBox"), "{}", window.lfm());
+    let code = window.code();
+    assert!(code.contains("CheckBox1: TCheckBox;") && !code.contains("Button1"), "{code}");
+    window.run(Command::Design(Action::Undo));
+    assert_eq!(window.lfm(), lfm);
+
+    // O pai muda na tela, sem gravar: o filho acompanha
+    window.run(Command::Open(folder.join("unit1.pas")));
+    window.run(Command::ShowForm(true));
+    select(&mut window, "Edit1");
+    window.set("Left", "72");
+    window.run(Command::Open(folder.join("unit2.pp")));
+    window.run(Command::ShowForm(true));
+    assert_eq!(window.position("Edit1").0, 72);
+    assert_eq!(window.lfm(), lfm);
+
+    // Sem o pai, avisa e não mexe em nada
+    std::fs::write(folder.join("unit3.lfm"), child.replace("Form2", "Form3")).unwrap();
+    let lost = unit.replace("Form2", "Form3").replace("Unit2", "Unit3").replace("TForm1", "TSumiu");
+    std::fs::write(folder.join("unit3.pas"), lost).unwrap();
+    window.run(Command::Open(folder.join("unit3.lfm")));
+    let error = window.designer().load_error.clone().unwrap_or_default();
+    assert!(error.contains("TSumiu"), "{error}");
+}
+
+#[test]
+fn creates_units_and_forms_in_the_project() {
+    let dir = temp_dir("novo-form");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 48.0);
+
+    // Unit simples
+    let unit = window.view.workspace.suggest_unit(false);
+    assert_eq!(unit.unit, "Unit2");
+    window.run(Command::NewUnit(unit));
+    assert!(window.document().path.ends_with("unit2.pas") && !window.document().show_form);
+
+    // Formulário novo, com o programa aberto e mudado: o que não foi salvo continua lá
+    window.run(Command::Open(dir.join("demo.lpr")));
+    assert_eq!(window.view.workspace.documents.len(), 3, "abrir o programa não fecha os outros");
+    window.run(Command::GoTo { file: dir.join("demo.lpr"), line: 1, column: 1 });
+    window.type_text("// meu\n");
+    assert!(window.code().starts_with("// meu\n"), "{}", window.code());
+    let mut form = window.view.workspace.suggest_unit(true);
+    assert_eq!((form.unit.as_str(), form.form.as_ref().unwrap().name.as_str()), ("Unit3", "Form3"));
+    form.unit = "UClientes".into();
+    form.form.as_mut().unwrap().name = "FormClientes".into();
+    window.run(Command::NewUnit(form.clone()));
+    assert!(window.document().show_form);
+    let disk = std::fs::read_to_string(dir.join("demo.lpr")).unwrap();
+    assert!(!disk.contains("meu"), "o que não foi salvo não é gravado sem pedir");
+    assert_eq!(window.designer().load_error, None);
+    assert!(window.view.workspace.check_new_unit(&form).is_err(), "não cria duas vezes");
+    window.add("TEdit", 20.0, 20.0);
+
+    // Herdado do primeiro, que ainda nem foi salvo
+    let mut child = window.view.workspace.suggest_unit(true);
+    let origins = window.view.workspace.form_origins();
+    let classes: Vec<_> = origins.iter().map(|o| o.class.as_str()).collect();
+    assert_eq!(classes, ["TForm1", "TFormClientes"]);
+    child.form.as_mut().unwrap().origin = Some(origins[0].clone());
+    window.run(Command::NewUnit(child));
+    assert_eq!(window.designer().load_error, None);
+    assert!(window.designer().design.find("Button1").unwrap().inherited);
+    assert!(window.code().contains("= class(TForm1)"), "{}", window.code());
+
+    window.run(Command::Open(dir.join("demo.lpr")));
+    let program = window.code();
+    assert!(program.contains("// meu") && program.contains("Unit1, Unit2, UClientes, Unit3;"), "{program}");
+    assert_eq!(program.matches("CreateForm").count(), 3, "{program}");
+
+    // Tudo compila, e o projeto reaberto tem as mesmas units
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().any(|m| m.text.starts_with("Compilado em")), "{messages:?}");
+    let units = window.view.workspace.project.as_ref().unwrap().units.clone();
+    window.run(Command::Open(dir.join("demo.lpi")));
+    assert_eq!(window.view.workspace.project.as_ref().unwrap().units, units);
+    assert_eq!(units.len(), 5);
+}
+
+#[test]
+fn the_new_form_window_creates_it() {
+    let dir = temp_dir("janela-novo");
+    let mut window = Window::new_project(&dir);
+    let modifiers = Modifiers { ctrl: true, command: true, alt: true, ..Default::default() };
+    window.key_with(Key::N, modifiers);
+    window.frame(Vec::new());
+    assert_eq!(window.view.new_unit.draft.as_ref().unwrap().unit, "Unit2");
+    window.key(Key::Enter);
+    window.settle();
+    assert!(window.view.new_unit.draft.is_none());
+    assert!(window.document().path.ends_with("unit2.pas") && window.document().show_form);
 }

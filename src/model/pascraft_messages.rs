@@ -46,6 +46,9 @@ impl Message {
             .match_indices(") ")
             .find_map(|(at, _)| starts(&line[at + 2..]).map(|(_, severity)| (at, *severity)))?;
         let open = line[..close].rfind('(')?;
+        if severity == Severity::Hint && is_hidden(&line[..open], &line[close + 2..]) {
+            return None;
+        }
         let mut numbers = line[open + 1..close].split(',').map(|n| n.trim().parse::<usize>());
         let row = numbers.next()?.ok()?;
         let column = numbers.next().and_then(Result::ok).unwrap_or(0);
@@ -57,6 +60,16 @@ impl Message {
             column,
         })
     }
+}
+
+/// As dicas que o Lazarus também não mostra: todo evento recebe um Sender, quase nunca usado, e
+/// o programa lista units só para que entrem na compilação.
+fn is_hidden(file: &str, text: &str) -> bool {
+    let main = Path::new(file)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("lpr") || e.eq_ignore_ascii_case("dpr"));
+    text.ends_with("Parameter \"Sender\" not used")
+        || main && text.contains("Unit \"") && text.contains("\" not used in ")
 }
 
 #[cfg(test)]
@@ -75,5 +88,14 @@ mod tests {
         assert!(Message::parse("Compiling unit1.pas", folder).is_none());
         assert!(Message::parse("Hint: Start of reading config file x", folder).is_none());
         assert!(Message::parse("Fatal: Can't find unit X", folder).is_some());
+    }
+
+    #[test]
+    fn hides_the_hints_lazarus_hides() {
+        let shown = |line: &str| Message::parse(line, Path::new("")).is_some();
+        assert!(!shown("unit1.pas(33,34) Hint: Parameter \"Sender\" not used"));
+        assert!(shown("unit1.pas(33,34) Hint: Parameter \"Key\" not used"));
+        assert!(!shown("demo.lpr(12,3) Hint: Unit \"Unit2\" not used in demo"));
+        assert!(shown("unit1.pas(12,3) Hint: Unit \"Unit2\" not used in Unit1"));
     }
 }

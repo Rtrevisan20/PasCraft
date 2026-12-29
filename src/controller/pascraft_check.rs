@@ -8,7 +8,7 @@ use super::pascraft_build::{Build, BuildEvent};
 use super::pascraft_designer::Wake;
 use crate::model::pascraft_files::write_text;
 use crate::model::pascraft_messages::{Message, Severity};
-use crate::model::pascraft_project::{Project, manifest_resource};
+use crate::model::pascraft_project::{Project, project_resource};
 
 /// Um arquivo como está na tela.
 pub struct OpenFile {
@@ -92,7 +92,7 @@ impl PasCraftCheck {
             }
             let resource = copy.with_extension("res");
             if !resource.exists() {
-                std::fs::write(&resource, manifest_resource())?;
+                std::fs::write(&resource, project_resource(true))?;
             }
             keep.extend([copy.clone(), resource]);
             copies.push((copy, file.path));

@@ -66,6 +66,7 @@ impl Chord {
             "Space" => "Espaço",
             "Plus" => "+",
             "Minus" => "-",
+            "Backslash" => "\\",
             key => key,
         };
         Self { key: key.to_owned(), ..self.clone() }.to_string()
@@ -122,11 +123,14 @@ macro_rules! shortcuts {
 shortcuts! {
     //            grupo        nome                                   Lazarus           VS Code
     NewProject    "Arquivo"    "Novo projeto"                         "Ctrl+Shift+N"    "Ctrl+Shift+N"
+    NewUnit       "Arquivo"    "Nova unit"                            "Ctrl+N"          "Ctrl+N"
+    NewForm       "Arquivo"    "Novo formulário"                      "Ctrl+Alt+N"      "Ctrl+Alt+N"
     Open          "Arquivo"    "Abrir"                                "Ctrl+O"          "Ctrl+O"
     Save          "Arquivo"    "Salvar"                               "Ctrl+S"          "Ctrl+S"
     SaveAll       "Arquivo"    "Salvar tudo"                          "Ctrl+Shift+S"    "Ctrl+Shift+S"
     Close         "Arquivo"    "Fechar o arquivo"                     "Ctrl+W"          "Ctrl+W"
     ToggleForm    "Arquivo"    "Trocar entre código e formulário"     "F12"             "Shift+F12"
+    Split         "Arquivo"    "Dividir o editor"                     "Ctrl+Backslash"  "Ctrl+Backslash"
     Packages      "Arquivo"    "Pacotes"                              ""                ""
     Options       "Arquivo"    "Opções"                               ""                "Ctrl+Comma"
     Compile       "Executar"   "Compilar"                             "Ctrl+F9"         "Ctrl+Shift+B"

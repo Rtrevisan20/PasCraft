@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc, path_with};
+use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc, fpc_command};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::PackageFinder;
-use crate::model::pascraft_project::{Project, manifest_resource};
+use crate::model::pascraft_project::{Project, project_resource};
 
 pub const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
@@ -116,10 +116,9 @@ fn compile(
     create_resource(project)?;
     drop_stale_units(project);
 
-    let mut command = Command::new(bin.join("fpc.exe"));
+    let mut command = fpc_command(&bin)?;
     command
         .current_dir(project.folder())
-        .env("PATH", path_with(&bin)?)
         .args(&project.options)
         .args(&packages.options)
         .arg("-vewnhb")
@@ -207,10 +206,10 @@ fn create_resource(project: &Project) -> Result<(), String> {
     let res = project.main.with_extension("res");
     let source = std::fs::read(&project.main).unwrap_or_default();
     let source = String::from_utf8_lossy(&source).to_lowercase();
-    if !project.manifest || res.exists() || !source.contains("{$r *.res}") {
+    if res.exists() || !source.contains("{$r *.res}") {
         return Ok(());
     }
-    std::fs::write(&res, manifest_resource()).map_err(|e| format!("{}: {e}", res.display()))
+    std::fs::write(&res, project_resource(project.manifest)).map_err(|e| format!("{}: {e}", res.display()))
 }
 
 /// O programa da pessoa, em execução.

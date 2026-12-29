@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::pascraft_host::{Host, HostEvent, Method, Reply};
-use super::pascraft_host_build::lazarus_dir;
+use super::pascraft_lazarus::lazarus_dir;
 use crate::model::pascraft_design::{Component, Design, PaletteItem, Placement};
 use crate::model::pascraft_lfm;
 use crate::model::pascraft_packages::PackageRef;
@@ -58,10 +58,12 @@ pub enum HostStatus {
     Stopped(String),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Form {
     pub lfm: String,
     pub modified: bool,
+    /// O .lfm dos formulários de origem, do primeiro ao pai deste, ou por que faltam.
+    ancestors: Result<Vec<String>, String>,
     components: Vec<Component>,
     /// Métodos que os eventos chamam. Vazio até o formulário ser aberto no designer.
     pub events: Vec<String>,
@@ -71,6 +73,22 @@ pub struct Form {
     redo: Vec<String>,
     /// Arrasto do último passo de desfazer.
     gesture: u64,
+}
+
+impl Form {
+    fn new(lfm: String) -> Self {
+        Self {
+            lfm,
+            modified: false,
+            ancestors: Ok(Vec::new()),
+            components: Vec::new(),
+            events: Vec::new(),
+            saved: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            gesture: 0,
+        }
+    }
 }
 
 /// Um método que precisa existir no código do formulário.
@@ -170,7 +188,7 @@ impl PasCraftDesigner {
     }
 
     pub fn open(&mut self, id: u64, lfm: String) {
-        self.forms.insert(id, Form { lfm, ..Default::default() });
+        self.forms.insert(id, Form::new(lfm));
     }
 
     pub fn close(&mut self, id: u64) {
@@ -216,6 +234,13 @@ impl PasCraftDesigner {
         self.load_error = None;
     }
 
+    /// De onde este formulário herda. Antes de `show`.
+    pub fn set_ancestors(&mut self, id: u64, ancestors: Result<Vec<String>, String>) {
+        if let Some(form) = self.forms.get_mut(&id) {
+            form.ancestors = ancestors;
+        }
+    }
+
     /// Põe um formulário na tela.
     pub fn show(&mut self, id: u64) {
         if self.current != Some(id) {
@@ -228,6 +253,10 @@ impl PasCraftDesigner {
     fn load(&mut self) {
         let Some(id) = self.current else { return };
         let Some(form) = self.forms.get(&id) else { return };
+        if let Err(error) = &form.ancestors {
+            self.load_error = Some(error.clone());
+            return;
+        }
         let command = json!({"cmd": "load", "lfm": form.lfm});
         self.send(command, Request::Load);
     }
@@ -250,6 +279,12 @@ impl PasCraftDesigner {
         let Some(form) = self.current else { return };
         self.next_id += 1;
         command["id"] = self.next_id.into();
+        if command["cmd"] == "load"
+            && let Some(Ok(ancestors)) = self.forms.get(&form).map(|f| &f.ancestors)
+            && !ancestors.is_empty()
+        {
+            command["ancestors"] = json!(ancestors);
+        }
         self.pending.push(Pending { id: self.next_id, sent: Instant::now(), form, request });
         self.host.send(command.to_string());
     }
@@ -480,12 +515,13 @@ impl PasCraftDesigner {
 
 /// Um componente que falta é o erro mais comum, e tem solução.
 fn explain(error: String) -> String {
-    let class = error.split_once("lass \"").and_then(|(_, rest)| rest.split_once("\" not found"));
+    // FPC 3.2.2: Class "TDoce" not found. FPC 3.2.4: No field of class "TDoce" in "TForm1"
+    let class = error.split_once("lass \"").and_then(|(_, rest)| rest.split_once('"'));
     match class {
-        Some((class, _)) => format!(
+        Some((class, rest)) if rest.starts_with(" not found") || rest.starts_with(" in \"") => format!(
             "O componente {class} não está instalado.\nInstale o pacote dele no botão Pacotes."
         ),
-        None => error,
+        _ => error,
     }
 }
 
