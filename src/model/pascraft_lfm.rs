@@ -48,6 +48,56 @@ pub fn inherited_class(lfm: &str) -> Option<&str> {
     line.starts_with("inherited ").then(|| header(line))?.map(|h| h.class)
 }
 
+/// O nome e a classe do formulário.
+pub fn form_name(lfm: &str) -> Option<(&str, &str)> {
+    header(lfm.trim_start_matches('\u{feff}').lines().next()?).map(|h| (h.name, h.class))
+}
+
+/// O nome antigo e o novo de um formulário. A classe é o nome com um T na frente.
+pub struct FormRename<'a> {
+    pub name: (&'a str, &'a str),
+    pub class: (&'a str, &'a str),
+}
+
+/// Troca o nome de um formulário no .lfm dele (`own`) ou em outro que o usa: um frame dentro
+/// do formulário, ou um componente dele, como em `DataSource = Dados.Source1`.
+pub fn rename_form(lfm: &str, rename: &FormRename, own: bool) -> String {
+    let (old, new) = rename.name;
+    let mut result = String::with_capacity(lfm.len());
+    for (index, whole) in lfm.split_inclusive('\n').enumerate() {
+        let line = whole.trim_end_matches(['\r', '\n']);
+        let mark = if line.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+        let changed = if let Some(h) = header(&line[mark..]) {
+            let root = own && index == 0;
+            let class = h.class.eq_ignore_ascii_case(rename.class.0);
+            (root || class).then(|| {
+                let (start, _) = line.split_at(line.find(h.name).unwrap_or(0));
+                let name = if root { new } else { h.name };
+                let class = if class { rename.class.1 } else { h.class };
+                let rest = line.split_once(':').map_or("", |(_, rest)| rest.trim_start());
+                format!("{start}{name}: {class}{}", &rest[h.class.len()..])
+            })
+        } else if let Some((indent, prop, value)) = property(line) {
+            let start = &line[..line.len() - line.split_once(" = ").map_or("", |p| p.1).len()];
+            // O LCL muda o título junto, quando ele ainda é o nome
+            let caption = own && indent == 2 && prop == "Caption" && value == format!("'{old}'");
+            let head = value.get(..old.len()).filter(|h| h.eq_ignore_ascii_case(old));
+            let rest = head.map(|_| &value[old.len()..]);
+            if caption {
+                Some(format!("{start}'{new}'"))
+            } else {
+                let rest = rest.filter(|r| r.is_empty() || r.starts_with('.'));
+                rest.map(|rest| format!("{start}{new}{rest}"))
+            }
+        } else {
+            None
+        };
+        result.push_str(changed.as_deref().unwrap_or(line));
+        result.push_str(&whole[line.len()..]);
+    }
+    result
+}
+
 /// O texto destes componentes, com o que está dentro deles. Um componente que vem do formulário
 /// de origem fica de fora: aqui só está a diferença.
 pub fn copy(lfm: &str, names: &[String]) -> String {
@@ -249,6 +299,25 @@ mod tests {
         let other = "object Form2: TForm2\r\nend\r\n";
         assert_eq!(paste(other, "", &text, icon, &[]).unwrap().1, ["Panel1", "PopupMenu1"]);
         assert!(paste(FORM, "Nada", &text, icon, &[]).is_none());
+    }
+
+    #[test]
+    fn renames_the_form() {
+        let rename = FormRename { name: ("Dados", "Base"), class: ("TDados", "TBase") };
+        let own = "object Dados: TDados\r\n  Caption = 'Dados'\r\n  object A: TEdit\r\n    \
+                   Caption = 'Dados'\r\n    X = Dados\r\n  end\r\nend\r\n";
+        assert_eq!(
+            rename_form(own, &rename, true),
+            "object Base: TBase\r\n  Caption = 'Base'\r\n  object A: TEdit\r\n    \
+             Caption = 'Dados'\r\n    X = Base\r\n  end\r\nend\r\n"
+        );
+        let other = "inherited F: TF\n  Caption = 'Dados'\n  inline Dados1: TDados[2]\n    \
+                     S = Dados.Source1\n    T = Dados2.S\n  end\nend\n";
+        assert_eq!(
+            rename_form(other, &rename, false),
+            other.replace("TDados[2]", "TBase[2]").replace("Dados.S", "Base.S")
+        );
+        assert_eq!(form_name(own), Some(("Dados", "TDados")));
     }
 
     #[test]

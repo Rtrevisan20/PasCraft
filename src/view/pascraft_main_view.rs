@@ -9,11 +9,14 @@ use super::pascraft_debug_view::PasCraftDebugView;
 use super::pascraft_designer_view::PasCraftDesignerView;
 use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
 use super::pascraft_find_view::{PasCraftFindView, show_results};
+use super::pascraft_history_view::PasCraftHistoryView;
 use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
 use super::pascraft_new_unit_view::{Kind as NewKind, PasCraftNewUnitView};
 use super::pascraft_options_view::PasCraftOptionsView;
 use super::pascraft_packages_view::PasCraftPackagesView;
+use super::pascraft_paths_view::PasCraftPathsView;
+use super::pascraft_rename_view::PasCraftRenameView;
 use super::pascraft_shortcuts_view::pressed;
 use super::pascraft_welcome_view::{Choice, PasCraftWelcomeView};
 use super::pascraft_widgets::{
@@ -52,6 +55,13 @@ pub struct PasCraftMainView {
     pub packages: PasCraftPackagesView,
     pub options: PasCraftOptionsView,
     pub new_unit: PasCraftNewUnitView,
+    pub rename: PasCraftRenameView,
+    pub paths: PasCraftPathsView,
+    /// Onde estão as abas dos documentos, no último quadro.
+    pub tab_places: Vec<egui::Rect>,
+    pub history: PasCraftHistoryView,
+    /// O documento que mostra o histórico no lugar do código.
+    history_of: Option<u64>,
     /// As opções que a janela já usa.
     applied: Option<Options>,
     /// Os atalhos apertados neste quadro.
@@ -82,6 +92,14 @@ fn ask(text: &str) -> bool {
         == rfd::MessageDialogResult::Yes
 }
 
+/// Para onde vai a aba arrastada. Só troca quando, já no lugar novo, ela fica debaixo do
+/// mouse: sem isso, duas abas de larguras diferentes trocariam sem parar.
+fn tab_target(places: &[egui::Rect], from: usize, x: f32) -> Option<usize> {
+    let width = places[from].width();
+    let right = (from + 1..places.len()).rev().find(|&to| x > places[to].right() - width);
+    right.or_else(|| (0..from).find(|&to| x < places[to].left() + width))
+}
+
 impl PasCraftMainView {
     pub fn new(ctx: &egui::Context, workspace: PasCraftWorkspace) -> Self {
         // Os atalhos do egui atrapalhariam os da IDE
@@ -102,6 +120,11 @@ impl PasCraftMainView {
             debug: PasCraftDebugView::default(),
             packages: PasCraftPackagesView::default(),
             new_unit: PasCraftNewUnitView::default(),
+            rename: PasCraftRenameView::default(),
+            paths: PasCraftPathsView::default(),
+            tab_places: Vec::new(),
+            history: PasCraftHistoryView::default(),
+            history_of: None,
             options: PasCraftOptionsView::default(),
             applied: None,
             keys: Vec::new(),
@@ -215,7 +238,7 @@ impl PasCraftMainView {
                 commands.extend(self.new_project().map(Command::NewProject));
             }
             let has_project = self.workspace.project.is_some();
-            ui.add_enabled_ui(has_project, |ui| ui.menu_button("+", |ui| self.new_menu(ui)))
+            ui.add_enabled_ui(has_project, |ui| ui.menu_button("+", |ui| self.new_menu(ui, commands)))
                 .inner
                 .response
                 .on_hover_text("Nova unit ou formulário no projeto");
@@ -306,20 +329,6 @@ impl PasCraftMainView {
             if busy {
                 ui.spinner();
             }
-            let form = self.workspace.document().filter(|d| d.form.is_some());
-            if let Some(show_form) = form.map(|d| d.show_form) {
-                ui.separator();
-                let hint = shortcuts.label(Shortcut::ToggleForm);
-                if with_hint(ui.selectable_label(!show_form, "Código"), &hint).clicked() {
-                    commands.push(Command::ShowForm(false));
-                }
-                if with_hint(ui.selectable_label(show_form, "Formulário"), &hint).clicked() {
-                    commands.push(Command::ShowForm(true));
-                }
-                if keys.contains(&Shortcut::ToggleForm) {
-                    commands.push(Command::ShowForm(!show_form));
-                }
-            }
         });
     }
 
@@ -363,11 +372,24 @@ impl PasCraftMainView {
                         self.welcome_tab = false;
                     }
                 }
+                let mut places = Vec::new();
+                let mut dragged = None;
                 for (index, document) in self.workspace.documents.iter().enumerate() {
                     let mark = if self.workspace.is_modified(document) { "*" } else { "" };
                     let title = format!("{mark}{}", document.name());
                     let active = !self.on_welcome && self.workspace.active == Some(index);
-                    let (tab, close) = tab(ui, active, &title, true);
+                    let id = document.id;
+                    // Fixo: um id pela ordem mudaria no meio do arraste
+                    let scope = egui::UiBuilder::new().scope_id(egui::Id::unique(("tab", id)));
+                    let (tab, close) = ui.scope_builder(scope, |ui| tab(ui, active, &title, true)).inner;
+                    places.push(tab.rect);
+                    if tab.drag_started() {
+                        commands.push(Command::Activate(index));
+                    }
+                    if tab.dragged() {
+                        dragged = tab.interact_pointer_pos().map(|pos| (index, pos.x));
+                        tab.scroll_to_me(None);
+                    }
                     let tab = tab.on_hover_text(document.path.display().to_string());
                     if tab.clicked() {
                         commands.push(Command::Activate(index));
@@ -376,6 +398,13 @@ impl PasCraftMainView {
                         self.close(index, commands);
                     }
                 }
+                if let Some((from, x)) = dragged {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    if let Some(to) = tab_target(&places, from, x) {
+                        commands.push(Command::MoveTab { from, to });
+                    }
+                }
+                self.tab_places = places;
             });
         });
     }
@@ -388,7 +417,7 @@ impl PasCraftMainView {
         }
     }
 
-    fn new_menu(&mut self, ui: &mut Ui) {
+    fn new_menu(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
         let shortcuts = self.workspace.options.options.shortcuts.clone();
         let items = [
             ("Unit", NewKind::Unit, shortcuts.label(Shortcut::NewUnit)),
@@ -404,9 +433,19 @@ impl PasCraftMainView {
                 ui.close();
             }
         }
+        ui.separator();
+        if ui.button("Adicionar unit existente...").clicked() {
+            ui.close();
+            let folder = self.workspace.project.as_ref().map(|p| p.folder().to_owned());
+            let files = rfd::FileDialog::new()
+                .add_filter("Units em Pascal", &["pas", "pp"])
+                .set_directory(folder.unwrap_or_default())
+                .pick_files();
+            commands.extend(files.map(Command::AddUnits));
+        }
     }
 
-    fn project(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
+    fn project(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
         let Some(project) = &self.workspace.project else {
             ui.label(RichText::new("Nenhum projeto aberto.").color(theme::weak_text()));
             return;
@@ -415,6 +454,7 @@ impl PasCraftMainView {
         ui.add_space(4.0);
         ui.spacing_mut().item_spacing.y = 2.0;
         let active = self.workspace.document().map(|d| &d.path);
+        let mut rename = None;
         for unit in &project.units {
             let name = unit.file_name().unwrap_or_default().to_string_lossy();
             let form = unit.with_extension("lfm").is_file();
@@ -428,6 +468,28 @@ impl PasCraftMainView {
             if row.clicked() {
                 commands.push(Command::Open(unit.clone()));
             }
+            if *unit == project.main {
+                continue;
+            }
+            row.context_menu(|ui| {
+                if ui.button("Renomear arquivo...").clicked() {
+                    rename = Some(unit.clone());
+                    ui.close();
+                }
+                if ui.button("Remover do projeto...").clicked() {
+                    ui.close();
+                    let text = format!(
+                        "Tirar {name} do projeto?\n\nEla sai do programa principal e fecha no \
+                         editor. Os arquivos continuam no disco."
+                    );
+                    if ask(&text) {
+                        commands.push(Command::RemoveUnit(unit.clone()));
+                    }
+                }
+            });
+        }
+        if let Some(unit) = rename {
+            self.rename.open_unit(unit);
         }
     }
 
@@ -437,7 +499,11 @@ impl PasCraftMainView {
                 section(ui, "Projeto");
                 if self.workspace.project.is_some() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("+ Novo", |ui| self.new_menu(ui));
+                        ui.menu_button("+ Novo", |ui| self.new_menu(ui, commands));
+                        let hint = "Onde procurar units: Library Path e pastas do projeto";
+                        if ui.button("Pastas").on_hover_text(hint).clicked() {
+                            self.paths.open(&self.workspace);
+                        }
                     });
                 }
             });
@@ -688,6 +754,8 @@ impl PasCraftMainView {
             self.active_right = active_right;
         }
         let full = ui.available_rect_before_wrap();
+        let (full, below) = full.split_top_bottom_at_y(full.bottom() - 28.0);
+        self.pages(ui, below, commands);
         let Some(split) = split else {
             self.pane(ui, full, false, Some(active), commands);
             return;
@@ -733,6 +801,42 @@ impl PasCraftMainView {
         }
     }
 
+    /// Formulário, código e histórico do arquivo ativo, embaixo do editor.
+    fn pages(&mut self, ui: &mut Ui, area: egui::Rect, commands: &mut Vec<Command>) {
+        let Some(document) = self.workspace.document() else { return };
+        let (id, has_form, show_form) = (document.id, document.form.is_some(), document.show_form);
+        let history = self.history_of == Some(id);
+        let hint = self.workspace.options.options.shortcuts.label(Shortcut::ToggleForm);
+        ui.painter().rect_filled(area, 0.0, theme::panel());
+        ui.painter().hline(area.x_range(), area.top(), egui::Stroke::new(1.0, theme::border()));
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("pages")
+                .max_rect(area.shrink2(egui::vec2(6.0, 2.0)))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        let ui = &mut child;
+        // Da direita para a esquerda
+        let page = ui.selectable_label(history, "Histórico");
+        if page.on_hover_text("As versões salvas deste arquivo").clicked() {
+            self.history_of = Some(id);
+        }
+        let hint = format!("Trocar entre código e formulário  {hint}");
+        let code = ui.selectable_label(!history && !show_form, "Código");
+        if code.on_hover_text(hint.trim_end()).clicked() {
+            commands.push(Command::ShowForm(false));
+        }
+        if has_form {
+            let form = ui.selectable_label(!history && show_form, "Formulário");
+            if form.on_hover_text(hint.trim_end()).clicked() {
+                commands.push(Command::ShowForm(true));
+            }
+            if self.keys.contains(&Shortcut::ToggleForm) {
+                commands.push(Command::ShowForm(!show_form));
+            }
+        }
+    }
+
     /// Um lado do editor. `index`: o documento, ou None se o lado está vazio.
     fn pane(
         &mut self,
@@ -756,7 +860,9 @@ impl PasCraftMainView {
             return;
         };
         let focused = self.workspace.active == Some(index);
-        if !self.workspace.documents[index].show_form {
+        if focused && self.history_of == Some(self.workspace.documents[index].id) {
+            self.history.show(ui, &self.workspace, commands);
+        } else if !self.workspace.documents[index].show_form {
             self.code(ui, index, focused, commands);
         } else if focused {
             let mut actions = Vec::new();
@@ -872,7 +978,11 @@ impl PasCraftMainView {
         self.on_welcome = self.welcome_tab && (self.on_welcome || active.is_none());
 
         let mut commands = Vec::new();
-        let form = !self.on_welcome && self.workspace.document().is_some_and(|d| d.show_form);
+        // Ir a outro arquivo sai do histórico
+        self.history_of = self.history_of.filter(|id| Some(*id) == active);
+        let form = !self.on_welcome
+            && self.history_of.is_none()
+            && self.workspace.document().is_some_and(|d| d.show_form);
         ui.painter().rect_filled(ui.max_rect(), 0.0, theme::chrome());
         let toolbar = egui::Panel::top("toolbar").frame(bar()).show_separator_line(false);
         toolbar.show(ui, |ui| self.toolbar(ui, &mut commands));
@@ -940,6 +1050,21 @@ impl PasCraftMainView {
         self.packages.show(ui.ctx(), &mut workspace.packages, &workspace.plugins, &mut commands);
 
         self.new_unit.show(ui.ctx(), &self.workspace, &mut commands);
+        self.rename.show(ui.ctx(), &self.workspace, &mut commands);
+        self.paths.show(ui.ctx(), &self.workspace, &mut commands);
+        // O nome do formulário não é só dele: o código e o projeto mudam junto
+        let design = &self.workspace.designer.design;
+        let is_rename = |command: &Command| {
+            matches!(command, Command::Design(Action::SetProperty { name, prop, .. })
+                if prop == "Name" && (name.is_empty() || *name == design.form))
+        };
+        if let Some(index) = commands.iter().position(is_rename)
+            && let Command::Design(Action::SetProperty { value, .. }) = commands.remove(index)
+            && let Some(unit) = self.workspace.document().map(|d| d.path.clone())
+        {
+            self.rename.open_form(&mut self.workspace, unit, Some(value));
+            ui.ctx().request_repaint();
+        }
         self.options.show(ui.ctx(), &mut self.workspace.options.options);
         self.apply_options(ui.ctx());
 
@@ -949,7 +1074,10 @@ impl PasCraftMainView {
                 Command::SearchProject(_) => self.show_results = true,
                 Command::Compile | Command::Run | Command::Debug => self.show_results = false,
                 Command::Activate(_) | Command::Open(_) | Command::NewProject(_) | Command::ShowForm(_)
-                | Command::GoTo { .. } | Command::Select { .. } => self.on_welcome = false,
+                | Command::GoTo { .. } | Command::Select { .. } | Command::RestoreVersion(_) => {
+                    self.on_welcome = false;
+                    self.history_of = None;
+                }
                 _ => {}
             }
             self.workspace.run(command);

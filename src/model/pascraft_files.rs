@@ -2,7 +2,9 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use super::pascraft_highlight::KEYWORDS;
 
 pub fn read_text(path: &Path) -> io::Result<String> {
     let bytes = fs::read(path)?;
@@ -40,6 +42,30 @@ pub fn is_pascal_identifier(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Serve para um nome criado aqui: as palavras da linguagem, como "begin", não servem.
+pub fn is_free_name(name: &str) -> bool {
+    is_pascal_identifier(name)
+        && !KEYWORDS.iter().any(|word| word.eq_ignore_ascii_case(name))
+}
+
+/// Grava vários arquivos. Se um falhar, os anteriores voltam a ser como eram.
+pub fn write_all(files: &[(PathBuf, String)]) -> Result<(), String> {
+    let mut done: Vec<(&Path, Vec<u8>)> = Vec::new();
+    for (path, text) in files {
+        let result = fs::read(path).and_then(|old| write_text(path, text).map(|()| old));
+        match result {
+            Ok(old) => done.push((path, old)),
+            Err(error) => {
+                for (path, old) in done {
+                    let _ = fs::write(path, old);
+                }
+                return Err(format!("Não foi possível gravar {}: {error}", path.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +85,7 @@ mod tests {
     fn validates_unit_names() {
         assert!(is_pascal_identifier("Unit1") && is_pascal_identifier("_a"));
         assert!(!is_pascal_identifier("1a") && !is_pascal_identifier("a b"));
+        assert!(is_free_name("Unit1") && !is_free_name("Begin") && !is_free_name("1a"));
         assert!(!is_pascal_identifier("") && !is_pascal_identifier("ação"));
     }
 }

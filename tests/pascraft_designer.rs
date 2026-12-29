@@ -6,7 +6,7 @@ use std::process::Command as Process;
 use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
-use eframe::egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Shape, vec2};
+use eframe::egui::{self, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Shape, vec2};
 use pascraft::controller::pascraft_designer::{Action, HostStatus};
 use pascraft::controller::pascraft_workspace::Command;
 
@@ -814,4 +814,40 @@ fn the_new_form_window_creates_it() {
     window.settle();
     assert!(window.view.new_unit.draft.is_none());
     assert!(window.document().path.ends_with("unit2.pas") && window.document().show_form);
+}
+
+#[test]
+fn dragging_lines_up_with_the_neighbours() {
+    let mut window = Window::new_project(&temp_dir("guias"));
+    window.add("TButton", 40.0, 40.0);
+    window.set("Left", "43");
+    window.add("TEdit", 160.0, 120.0);
+    let (from, to) = (window.at(170.0, 130.0), window.at(55.0, 130.0));
+    window.button(from, true);
+    for step in 1..=10 {
+        window.frame(vec![Event::PointerMoved(from.lerp(to, step as f32 / 10.0))]);
+        window.settle();
+    }
+    // A guia vai do botão até o campo, e as réguas marcam o mouse
+    let lines = |window: &mut Window| -> Vec<[Pos2; 2]> {
+        let shapes = window.frame_output(vec![Event::PointerMoved(to)]).shapes;
+        let line = |shape: egui::epaint::ClippedShape| match shape.shape {
+            Shape::LineSegment { points, .. } => Some(points),
+            _ => None,
+        };
+        shapes.into_iter().filter_map(line).collect()
+    };
+    let form = window.at(0.0, 0.0);
+    let guide = |[a, b]: &[Pos2; 2]| {
+        a.x == form.x + 43.0 && b.x == a.x && a.y == form.y + 40.0 && b.y > form.y + 120.0
+    };
+    let drawn = lines(&mut window);
+    assert!(drawn.iter().any(guide), "{drawn:?}");
+    assert!(drawn.iter().any(|[a, b]| a.x == to.x && b.x == to.x && b.y < form.y), "régua de cima");
+    assert!(drawn.iter().any(|[a, b]| a.y == to.y && b.y == to.y && b.x < form.x), "régua do lado");
+    window.button(to, false);
+    window.settle();
+    assert!(!lines(&mut window).iter().any(guide), "some ao soltar");
+    // Na grade seria 48 ou 40
+    assert_eq!(window.position("Edit1"), (43, 120));
 }

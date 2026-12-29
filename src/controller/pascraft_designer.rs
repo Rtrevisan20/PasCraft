@@ -227,6 +227,28 @@ impl PasCraftDesigner {
         true
     }
 
+    /// Troca o texto do formulário por outro, com outro nome. Os passos de desfazer trariam o
+    /// nome antigo de volta só aqui, e não no código.
+    pub fn replace(&mut self, id: u64, lfm: String) {
+        if let Some(form) = self.forms.get_mut(&id) {
+            form.modified = true;
+            form.lfm = lfm;
+            form.undo.clear();
+            form.redo.clear();
+            form.gesture = 0;
+        }
+        // O que está carregado pode ser este, ou um que herda dele: o próximo `show` lê de novo
+        self.current = None;
+        self.clear();
+    }
+
+    /// Lê de novo um formulário, já na tela ou não.
+    pub fn reload(&mut self, id: u64) {
+        self.current = Some(id);
+        self.clear();
+        self.load();
+    }
+
     fn clear(&mut self) {
         self.design = Design::default();
         self.image = Vec::new();

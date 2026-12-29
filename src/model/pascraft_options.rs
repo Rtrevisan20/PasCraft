@@ -174,6 +174,8 @@ impl Default for EditorOptions {
 pub struct Options {
     /// Onde está o Lazarus, se a pessoa escolheu. None: a IDE procura.
     pub lazarus: Option<std::path::PathBuf>,
+    /// Pastas onde procurar units em todos os projetos, como o Library Path do Delphi.
+    pub library: Vec<std::path::PathBuf>,
     /// Nome do tema em uso.
     pub theme: String,
     /// Os temas criados ou importados pela pessoa.
@@ -193,6 +195,7 @@ impl Default for Options {
             theme,
             themes: Vec::new(),
             lazarus: None,
+            library: Vec::new(),
             zoom: 1.0,
             reopen: true,
             editor: EditorOptions::default(),

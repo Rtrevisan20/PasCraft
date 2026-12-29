@@ -83,13 +83,17 @@ pub fn severity_color(severity: Severity) -> Color32 {
     }
 }
 
+/// Uma linha que entrou, em uma comparação.
+pub fn added() -> Color32 {
+    if is_dark() { Color32::from_rgb(92, 166, 92) } else { Color32::from_rgb(64, 145, 64) }
+}
+
 /// A barra ao lado de uma linha que mudou.
 pub fn line_change(change: LineChange) -> Option<Color32> {
     match change {
         LineChange::None => None,
         LineChange::Unsaved => Some(warning()),
-        LineChange::Saved if is_dark() => Some(Color32::from_rgb(92, 166, 92)),
-        LineChange::Saved => Some(Color32::from_rgb(64, 145, 64)),
+        LineChange::Saved => Some(added()),
     }
 }
 

@@ -134,6 +134,7 @@ fn compile(
     }
     // Sem barra no fim: o Windows leria \" como aspas dentro do argumento
     path("-Fu", project.folder());
+    // O FPC usa a primeira em que achar: as do projeto ganham das que valem para todos
     for units in project.unit_paths.iter().chain(&packages.unit_paths) {
         path("-Fu", units);
     }

@@ -69,6 +69,10 @@ fn completes_while_typing() {
     assert_eq!(selected(&window).as_deref(), Some("ShowMessage"));
     window.key(Key::Escape);
     assert!(selected(&window).is_none());
+    // Para quem tem outro programa usando o Ctrl+Espaço
+    window.key_with(Key::J, Modifiers::COMMAND);
+    assert_eq!(selected(&window).as_deref(), Some("ShowMessage"));
+    window.key(Key::Escape);
     window.key_with(Key::Space, Modifiers::COMMAND);
     window.key(Key::ArrowDown);
     let second = selected(&window).unwrap();

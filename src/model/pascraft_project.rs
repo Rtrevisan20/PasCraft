@@ -19,6 +19,8 @@ pub struct Project {
     pub unit_output: PathBuf,
     pub unit_paths: Vec<PathBuf>,
     pub include_paths: Vec<PathBuf>,
+    /// As de `unit_paths` que vêm das opções da IDE, e não do projeto.
+    pub library: Vec<PathBuf>,
     /// Janela, sem console.
     pub graphical: bool,
     pub manifest: bool,
@@ -88,6 +90,16 @@ impl Project {
         }
     }
 
+    /// Junta as pastas que valem para todos os projetos.
+    pub fn with_library(mut self, library: &[PathBuf]) -> Self {
+        let new = library.iter().filter(|p| !self.unit_paths.contains(p) && p.is_dir());
+        self.library = new.cloned().collect();
+        self.unit_paths.extend_from_slice(&self.library);
+        // No Delphi a mesma lista serve para os .inc
+        self.include_paths.extend_from_slice(&self.library);
+        self
+    }
+
     pub fn folder(&self) -> &Path {
         self.file.parent().unwrap_or(Path::new(""))
     }
@@ -96,7 +108,7 @@ impl Project {
         self.file.file_stem().unwrap_or_default().to_string_lossy().into_owned()
     }
 
-    fn parse(text: &str, file: &Path, lazarus: &Path) -> Result<Self, String> {
+    pub(super) fn parse(text: &str, file: &Path, lazarus: &Path) -> Result<Self, String> {
         let xml = parse_xml(text)?;
         let root = xml.root_element();
         let folder = file.parent().unwrap_or(Path::new(""));
@@ -195,6 +207,7 @@ impl Project {
 
         let manifest = child(root, &["ProjectOptions", "General", "UseXPManifest"]);
         Ok(Self {
+            library: Vec::new(),
             file: file.to_owned(),
             unit_paths: paths("OtherUnitFiles"),
             include_paths: paths("IncludeFiles"),
@@ -301,7 +314,7 @@ pub fn project_resource(with_manifest: bool) -> Vec<u8> {
 /// Cria um projeto com um formulário vazio. Recusa se algum arquivo já existir.
 pub fn create_project(file: &Path) -> Result<(), String> {
     let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    if !pascraft_files::is_pascal_identifier(&name) {
+    if !pascraft_files::is_free_name(&name) {
         return Err(format!("\"{name}\" não serve como nome de programa em Pascal."));
     }
     if name.eq_ignore_ascii_case("unit1") {
@@ -376,45 +389,6 @@ impl NewUnit {
             None => new_form_lfm(name),
         })
     }
-}
-
-/// Acrescenta a unit à lista do .lpi, sem mexer no resto. None se o arquivo não tem a forma
-/// esperada.
-pub fn add_unit(text: &str, file: &str, new: &NewUnit) -> Option<String> {
-    let parse = |text: &str| Project::parse(text, Path::new("p.lpi"), Path::new("")).ok();
-    let old = parse(text)?.units.len();
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let start = text.find("<Units")?;
-    let end = start + text[start..].find("</Units>")?;
-    let section = &text[start..end];
-    // Os arquivos antigos numeram os itens: <Units Count="1"><Unit0>
-    let count: Option<usize> = section
-        .strip_prefix("<Units Count=\"")
-        .and_then(|rest| rest.split('"').next()?.parse().ok());
-    let tag = count.map_or("Unit".to_owned(), |count| format!("Unit{count}"));
-    let mut lines = vec![
-        format!("      <{tag}>"),
-        format!("        <Filename Value=\"{file}\"/>"),
-        "        <IsPartOfProject Value=\"True\"/>".to_owned(),
-    ];
-    if let Some(form) = &new.form {
-        lines.push(format!("        <ComponentName Value=\"{}\"/>", form.name));
-        lines.push("        <HasResources Value=\"True\"/>".to_owned());
-        lines.push("        <ResourceBaseClass Value=\"Form\"/>".to_owned());
-    }
-    lines.push(format!("        <UnitName Value=\"{}\"/>", new.unit));
-    lines.push(format!("      </{tag}>"));
-    let item: String = lines.iter().map(|line| format!("{line}{newline}")).collect();
-    let at = text[..end].rfind('\n').map_or(end, |line| line + 1);
-    let at = if text[at..end].trim().is_empty() { at } else { end };
-    let mut head = text[start..at].to_owned();
-    if let Some(count) = count {
-        let (from, to) = (format!("Count=\"{count}\""), format!("Count=\"{}\"", count + 1));
-        head = head.replacen(&from, &to, 1);
-    }
-    let result = format!("{}{head}{item}{}", &text[..start], &text[at..]);
-    // Só vale se o resultado for lido como esperado
-    (parse(&result)?.units.len() == old + 1).then_some(result)
 }
 
 pub fn new_form_lfm(form: &str) -> String {
@@ -516,25 +490,6 @@ mod tests {
         let options = Project::parse(&text, Path::new("p.lpi"), Path::new("")).unwrap().options;
         let hidden: Vec<_> = options.iter().filter(|o| o.starts_with("-vm")).collect();
         assert_eq!(hidden, ["-vm5024", "-vm4046"]);
-    }
-
-    #[test]
-    fn adds_a_unit_to_the_project_file() {
-        let form = NewForm { name: "Form2".into(), origin: None, auto_create: true };
-        let new = NewUnit { unit: "Unit2".into(), form: Some(form) };
-        let modern = project_xml("demo");
-        let result = add_unit(&modern, "unit2.pas", &new).unwrap();
-        assert!(result.contains("<ComponentName Value=\"Form2\"/>"));
-        let units = Project::parse(&result, Path::new("p.lpi"), Path::new("")).unwrap().units;
-        assert_eq!(units.last().unwrap(), Path::new("unit2.pas"));
-        assert_eq!(units.len(), 3);
-
-        let old = "<CONFIG><ProjectOptions>\r\n    <Units Count=\"1\">\r\n      <Unit0>\r\n        \
-                   <Filename Value=\"a.lpr\"/>\r\n        <IsPartOfProject Value=\"True\"/>\r\n      \
-                   </Unit0>\r\n    </Units>\r\n</ProjectOptions></CONFIG>";
-        let result = add_unit(old, "unit2.pas", &new).unwrap();
-        assert!(result.contains("Count=\"2\"") && result.contains("      <Unit1>\r\n"), "{result}");
-        assert!(add_unit("<CONFIG/>", "unit2.pas", &new).is_none());
     }
 
     #[test]

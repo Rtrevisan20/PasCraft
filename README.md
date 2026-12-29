@@ -40,7 +40,9 @@ Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, mont
 | Atalho | Ação |
 |---|---|
 | Ctrl+Shift+N, Ctrl+O | Novo projeto, abrir |
-| Ctrl+N, Ctrl+Alt+N | Nova unit, novo formulário; o botão **+ Novo** também cria um herdado |
+| Ctrl+N, Ctrl+Alt+N | Nova unit, novo formulário; o botão **+ Novo** também cria um herdado e adiciona units que já existem |
+| Botão direito em uma unit da lista | Renomear o arquivo e a unit no projeto todo, tirar a unit do projeto |
+| Ctrl+Espaço, Ctrl+J | Autocompletar. O PowerToys Peek usa o Ctrl+Espaço: com ele ligado, use Ctrl+J |
 | Ctrl+S, Ctrl+Shift+S | Salvar, salvar tudo |
 | Ctrl+\ | Dividir o editor em dois, também no botão à direita das abas |
 | Ctrl+F, Ctrl+R, Ctrl+Shift+F | Procurar, substituir, procurar no projeto |
@@ -51,6 +53,8 @@ Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, mont
 | F5, F4 | Ponto de parada, continuar até o cursor |
 | F8, F7, Shift+F8 | Próxima linha, entrar na rotina, sair dela |
 | F12 | Alternar entre código e formulário |
+| Arrastar uma aba | Mudar a ordem dos arquivos abertos |
+| Ctrl, no designer | Mostrar com quem o componente está alinhado |
 
 Clicar em um erro leva até a linha. No designer:
 
@@ -75,6 +79,21 @@ Clicar em um erro leva até a linha. No designer:
 - Ao salvar ou compilar, eventos que ficaram sem código são apagados. Um comentário dentro
   do método basta para mantê-lo.
 - As propriedades ficam à esquerda, embaixo do projeto. Enter confirma, Esc desiste.
+
+## Pastas de busca e Boss
+
+O botão **Pastas**, no painel do projeto, tem três listas: as pastas de units e as de includes do
+projeto, guardadas no `.lpi` como no Lazarus, e as de **todos os projetos**, que fazem o papel do
+Library Path do Delphi e ficam nas opções da IDE.
+
+O [Boss](https://github.com/HashLoad/boss) escreve as dependências no `.lpi`. Se o projeto estiver
+aberto, o PasCraft lê as pastas novas sozinho.
+
+## Histórico
+
+Embaixo do editor ficam **Formulário**, **Código** e **Histórico**. Cada vez que você salva, uma
+versão do `.pas` e do formulário fica guardada: o Histórico mostra o que mudou desde cada uma e
+volta a ela. São até 60 por arquivo, em `%LOCALAPPDATA%\PasCraft\history`, fora do projeto.
 
 ## Depurar
 

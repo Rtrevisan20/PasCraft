@@ -168,6 +168,8 @@ pub enum Style {
 /// Uma segunda tecla para a mesma ação, enquanto ninguém mais a usa.
 const EXTRA: &[(Shortcut, &str)] = &[
     (Shortcut::Counterpart, "Ctrl+Shift+Down"),
+    // O PowerToys Peek fica com o Ctrl+Espaço antes de ele chegar aqui
+    (Shortcut::Complete, "Ctrl+J"),
     // O + sem Shift, em muitos teclados
     (Shortcut::Bigger, "Ctrl+Equals"),
 ];

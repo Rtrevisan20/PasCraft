@@ -170,7 +170,9 @@ pub fn add_to_program(source: &str, unit: &str, form: Option<&str>) -> Result<St
         let at = tokens[head.ok_or("O programa não tem \"uses\".")?].range.end;
         changes.push((at..at, format!("\n\nuses\n  {unit};")));
     }
-    if let Some(form) = form {
+    let class = form.map(|form| format!("T{form}"));
+    let created = |class: &String| tokens.windows(9).any(|w| creates(w, class));
+    if let Some(form) = form.filter(|_| !class.as_ref().is_some_and(created)) {
         let run = tokens
             .windows(3)
             .rposition(|w| w[0].is("Application") && w[1].text == "." && w[2].is("Run"))
@@ -181,6 +183,151 @@ pub fn add_to_program(source: &str, unit: &str, form: Option<&str>) -> Result<St
         changes.push((at..at, format!("Application.CreateForm(T{form}, {form});\n{indent}")));
     }
     Ok(apply(source, changes))
+}
+
+/// Os itens de cada "uses": o nome da unit e onde o item está, com o `in 'arquivo'`.
+fn uses_lists(tokens: &[Token]) -> Vec<Vec<(String, Range<usize>)>> {
+    let mut lists = Vec::new();
+    for start in (0..tokens.len()).filter(|i| tokens[*i].is("uses")) {
+        let rest = &tokens[start + 1..];
+        let Some(end) = rest.iter().position(|t| t.text == ";") else { break };
+        let items = rest[..end].split(|t| t.text == ",").filter(|item| !item.is_empty());
+        let name = |item: &[Token]| -> String {
+            item.iter().take_while(|t| !t.is("in")).map(|t| t.text).collect()
+        };
+        let range = |item: &[Token]| item[0].range.start..item[item.len() - 1].range.end;
+        lists.push(items.map(|item| (name(item), range(item))).collect());
+    }
+    lists
+}
+
+pub fn uses_unit(source: &str, unit: &str) -> bool {
+    uses_lists(&code_tokens(source)).iter().flatten().any(|(u, _)| u.eq_ignore_ascii_case(unit))
+}
+
+/// Tira uma unit do "uses" do programa, e a criação do formulário dela.
+pub fn remove_from_program(source: &str, unit: &str, form_class: Option<&str>) -> String {
+    let tokens = code_tokens(source);
+    let mut changes: Vec<(Range<usize>, String)> = Vec::new();
+    for list in uses_lists(&tokens) {
+        let Some(at) = list.iter().position(|(u, _)| u.eq_ignore_ascii_case(unit)) else { continue };
+        let item = list[at].1.clone();
+        if list.len() == 1 {
+            let uses = tokens.iter().rposition(|t| t.is("uses") && t.range.end <= item.start);
+            let end = tokens.iter().find(|t| t.text == ";" && t.range.start >= item.end);
+            if let (Some(uses), Some(end)) = (uses, end) {
+                changes.push((whole_line(source, &(tokens[uses].range.start..end.range.end)), String::new()));
+            }
+            continue;
+        }
+        // O que vai embora com o item: a vírgula e os espaços até o vizinho
+        let last = at + 1 == list.len();
+        let gap = if last { list[at - 1].1.end..item.start } else { item.end..list[at + 1].1.start };
+        let between = &source[gap.clone()];
+        if between.chars().all(|c| c == ',' || c.is_whitespace()) {
+            let range = if last { gap.start..item.end } else { item.start..gap.end };
+            changes.push((range, String::new()));
+        } else {
+            // Há um comentário ou uma diretiva no meio, que fica
+            let comma = tokens.iter().find(|t| t.text == "," && gap.contains(&t.range.start));
+            changes.extend(comma.map(|t| (t.range.clone(), String::new())));
+            changes.push((item, String::new()));
+        }
+    }
+    if let Some(class) = form_class {
+        for w in tokens.windows(9).filter(|w| creates(w, class) && w[8].text == ";") {
+            let range = whole_line(source, &(w[0].range.start..w[8].range.end));
+            changes.push((range, String::new()));
+        }
+    }
+    apply(source, changes)
+}
+
+/// `Application.CreateForm(TForm1, ...`
+fn creates(tokens: &[Token], class: &str) -> bool {
+    tokens[0].is("Application") && tokens[2].is("CreateForm") && tokens[4].is(class)
+}
+
+/// A unit tem uma variável com esta classe: `Form1: TForm1`.
+pub fn declares(source: &str, name: &str, class: &str) -> bool {
+    code_tokens(source).windows(3).any(|w| w[0].is(name) && w[1].text == ":" && w[2].is(class))
+}
+
+pub fn mentions(source: &str, name: &str) -> bool {
+    code_tokens(source).iter().any(|t| t.is(name))
+}
+
+/// Troca nomes no código. Depois de um ponto, só se antes vier a unit que os declara:
+/// `Unit1.Form1` é o formulário, mas `Outro.Form1` é outra coisa.
+pub fn rename_names(source: &str, unit: &str, names: &[(&str, &str)]) -> String {
+    let tokens = code_tokens(source);
+    let mut changes = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let Some((_, new)) = names.iter().find(|(old, _)| token.is(old)) else { continue };
+        let member = index > 0 && tokens[index - 1].text == ".";
+        if !member || index > 1 && tokens[index - 2].is(unit) {
+            changes.push((token.range.clone(), (*new).to_owned()));
+        }
+    }
+    apply(source, changes)
+}
+
+/// Troca o nome de uma unit onde ele é o nome dela: no cabeçalho, nos "uses" e antes de um
+/// ponto, como em `Unit1.Form1`. `files`: as extensões dos arquivos que mudam de nome junto.
+pub fn rename_unit(source: &str, old: &str, new: &str, files: &[&str]) -> String {
+    let tokens = code_tokens(source);
+    let parts: Vec<&str> = old.split('.').collect();
+    let size = parts.len() * 2 - 1;
+    let mut changes = Vec::new();
+    let mut in_uses = false;
+    for (index, window) in tokens.windows(size).enumerate() {
+        if window[0].is("uses") {
+            in_uses = true;
+        } else if window[0].text == ";" {
+            in_uses = false;
+        }
+        let same = window.iter().enumerate().all(|(at, token)| match at % 2 {
+            0 => token.is(parts[at / 2]),
+            _ => token.text == ".",
+        });
+        let before = index.checked_sub(1).map(|at| &tokens[at]);
+        if !same || before.is_some_and(|t| t.text == ".") {
+            continue;
+        }
+        let after = tokens.get(index + size);
+        let dot = after.is_some_and(|t| t.text == ".");
+        let header = index == 1 && before.is_some_and(|t| t.is("unit"));
+        if (in_uses || header) == dot {
+            continue;
+        }
+        changes.push((window[0].range.start..window[size - 1].range.end, new.to_owned()));
+        // Unit1 in 'pasta\unit1.pas'
+        if let (true, Some(file)) = (in_uses && after.is_some_and(|t| t.is("in")), tokens.get(index + size + 1)) {
+            let inner = file.text.trim_end_matches('\'');
+            let start = inner.rfind(['/', '\\', '\'']).map_or(0, |at| at + 1);
+            if file.text[start..].to_lowercase().starts_with(&format!("{}.", old.to_lowercase())) {
+                let at = file.range.start + start;
+                changes.push((at..at + old.len(), new.to_owned()));
+            }
+        }
+    }
+    // {$R unit1.lfm} e {$I unit1.lrs}
+    let mut from = 0;
+    while let Some(start) = source[from..].find("{$").map(|at| from + at) {
+        let end = source[start..].find('}').map_or(source.len(), |at| start + at);
+        let text = source[start..end].to_ascii_lowercase();
+        for extension in files {
+            let name = format!("{}.{extension}", old.to_ascii_lowercase());
+            if let Some(at) = text.find(&name)
+                && text[..at].ends_with([' ', '\'', '/', '\\'])
+                && text[at + name.len()..].trim_matches([' ', '\'']).is_empty()
+            {
+                changes.push((start + at..start + at + old.len(), new.to_owned()));
+            }
+        }
+        from = end;
+    }
+    apply(source, changes)
 }
 
 /// Leva para o código a diferença entre os componentes de antes e de agora.
@@ -481,6 +628,55 @@ mod tests {
         assert!(text.contains("    A, B: TEdit;\n    Memo1: TMemo;\n    procedure"), "{text}");
         assert!(text.contains("Classes, Forms, StdCtrls;"));
         assert_eq!(sync_fields(&text, "TForm1", &[], &new).unwrap(), text, "não repete");
+    }
+
+    #[test]
+    fn takes_a_unit_out_of_the_program() {
+        let source = "program p;\n\nuses\n  {$IFDEF UNIX}\n  cthreads,\n  {$ENDIF}\n  Interfaces, // LCL\n  \
+                      Forms, Unit1, Unit2 in 'a\\unit2.pas';\n\nbegin\n  Application.Initialize;\n  \
+                      Application.CreateForm(TForm1, Form1);\n  Application.CreateForm(TForm2, Form2);\n  \
+                      Application.Run;\nend.\n";
+        let result = remove_from_program(source, "UNIT2", Some("TForm2"));
+        assert_eq!(result, source.replace(", Unit2 in 'a\\unit2.pas'", "")
+            .replace("  Application.CreateForm(TForm2, Form2);\n", ""));
+        let result = remove_from_program(source, "Unit1", None);
+        assert_eq!(result, source.replace("Unit1, ", ""));
+        // O comentário e as diretivas ficam
+        let result = remove_from_program(source, "Interfaces", None);
+        assert!(result.contains("// LCL") && uses_unit(&result, "Forms"), "{result}");
+        let result = remove_from_program(source, "cthreads", None);
+        assert!(result.contains("{$ENDIF}\n  Interfaces,"), "{result}");
+        assert_eq!(remove_from_program("program p;\nuses A;\nbegin\nend.", "a", None), "program p;\nbegin\nend.");
+        assert_eq!(remove_from_program(source, "Unit9", Some("TForm9")), source);
+        // Volta a entrar uma vez só
+        assert_eq!(add_to_program(source, "Unit1", Some("Form1")).unwrap(), source);
+    }
+
+    #[test]
+    fn renames_the_unit() {
+        let own = "unit Unit1;\ninterface\nuses A;\nvar X: Integer;\nimplementation\n{$R unit1.lfm}\n{$R *.lfm}\n\
+                   begin\n  unit1.X := 1;\nend.";
+        let result = rename_unit(own, "Unit1", "UMain", &["lfm", "lrs"]);
+        assert_eq!(result, "unit UMain;\ninterface\nuses A;\nvar X: Integer;\nimplementation\n{$R UMain.lfm}\n\
+                            {$R *.lfm}\nbegin\n  UMain.X := 1;\nend.");
+        let other = "program p;\nuses Unit1 in 'sub\\unit1.pas', Unit1.Sub, Unit11;\nbegin\n  A.Unit1.B := 'unit1';\n  \
+                     Unit1.Go(Unit1); // Unit1\nend.";
+        assert_eq!(
+            rename_unit(other, "unit1", "UMain", &[]),
+            "program p;\nuses UMain in 'sub\\UMain.pas', Unit1.Sub, Unit11;\nbegin\n  A.Unit1.B := 'unit1';\n  \
+             UMain.Go(Unit1); // Unit1\nend."
+        );
+        assert_eq!(rename_unit("uses A.B, A;\nvar x: A.B.C;", "A.B", "D", &[]), "uses D, A;\nvar x: D.C;");
+    }
+
+    #[test]
+    fn renames_only_the_names() {
+        let source = "uses Unit1;\n// Form1\nvar Form1: TForm1;\nbegin\n  form1.Caption := 'Form1';\n  \
+                      Unit1.Form1.Show;\n  Outro.Form1.Show;\n  Form11.Show;\nend.";
+        let result = rename_names(source, "Unit1", &[("Form1", "FMain"), ("TForm1", "TFMain")]);
+        assert_eq!(result, "uses Unit1;\n// Form1\nvar FMain: TFMain;\nbegin\n  FMain.Caption := 'Form1';\n  \
+                            Unit1.FMain.Show;\n  Outro.Form1.Show;\n  Form11.Show;\nend.");
+        assert!(declares(source, "Form1", "TForm1") && mentions(&result, "form1"));
     }
 
     #[test]

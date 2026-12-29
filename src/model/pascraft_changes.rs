@@ -15,20 +15,73 @@ const MAX_EDITS: usize = 300;
 
 /// Diz, para cada linha de `new`, se ela não veio de `old`.
 fn differing(old: &[String], new: &[String]) -> Vec<bool> {
+    compare(old, new).1
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DiffKind {
+    Same,
+    Removed,
+    Added,
+}
+
+/// Uma linha da comparação de dois textos.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiffLine {
+    pub kind: DiffKind,
+    /// A linha em cada texto, a partir de 1. Zero: não está nele.
+    pub old: usize,
+    pub new: usize,
+    pub text: String,
+}
+
+/// Tudo o que é preciso para ir de um texto ao outro, com as linhas iguais no meio.
+pub fn diff(old: &[String], new: &[String]) -> Vec<DiffLine> {
+    let (removed, added) = compare(old, new);
+    let mut result = Vec::with_capacity(new.len());
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        let (kind, text) = if i < old.len() && removed[i] {
+            (DiffKind::Removed, &old[i])
+        } else if j < new.len() && added[j] {
+            (DiffKind::Added, &new[j])
+        } else if i < old.len() && j < new.len() {
+            (DiffKind::Same, &new[j])
+        } else {
+            debug_assert!(false, "as linhas iguais vêm aos pares");
+            break;
+        };
+        i += usize::from(kind != DiffKind::Added);
+        j += usize::from(kind != DiffKind::Removed);
+        result.push(DiffLine {
+            kind,
+            old: if kind == DiffKind::Added { 0 } else { i },
+            new: if kind == DiffKind::Removed { 0 } else { j },
+            text: text.clone(),
+        });
+    }
+    result
+}
+
+/// As linhas de `old` que saíram e as de `new` que entraram.
+fn compare(old: &[String], new: &[String]) -> (Vec<bool>, Vec<bool>) {
     let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let (old, middle) = (&old[start..], &new[start..]);
     let end = old.iter().rev().zip(middle.iter().rev()).take_while(|(a, b)| a == b).count();
     let (old, middle) = (&old[..old.len() - end], &middle[..middle.len() - end]);
-    let mut result = vec![false; new.len()];
-    if middle.is_empty() {
-        return result;
-    }
-    let changed = &mut result[start..start + middle.len()];
-    if old.is_empty() || !shortest_edit(old, middle, changed) {
+    let mut result = (vec![false; start + old.len() + end], vec![false; new.len()]);
+    let gone = &mut result.0[start..start + old.len()];
+    let changed = &mut result.1[start..start + middle.len()];
+    if old.is_empty() || middle.is_empty() {
+        gone.fill(true);
+        changed.fill(true);
+    } else if !shortest_edit(old, middle, gone, changed) {
+        gone.fill(true);
         changed.fill(true);
         if old.len() == middle.len() {
             for (index, changed) in changed.iter_mut().enumerate() {
                 *changed = old[index] != middle[index];
+                gone[index] = *changed;
             }
         }
     }
@@ -36,7 +89,12 @@ fn differing(old: &[String], new: &[String]) -> Vec<bool> {
 }
 
 /// O algoritmo de Myers. Falso se os textos são diferentes demais.
-fn shortest_edit(old: &[String], new: &[String], changed: &mut [bool]) -> bool {
+fn shortest_edit(
+    old: &[String],
+    new: &[String],
+    gone: &mut [bool],
+    changed: &mut [bool],
+) -> bool {
     let (n, m) = (old.len() as isize, new.len() as isize);
     let limit = MAX_EDITS.min(old.len() + new.len()) as isize;
     // Até onde cada diagonal chegou em `old`, com espaço para as vizinhas
@@ -53,7 +111,7 @@ fn shortest_edit(old: &[String], new: &[String], changed: &mut [bool]) -> bool {
             }
             reach[at(k)] = x;
             if x >= n && x - k >= m {
-                mark_new(&history, k, n, changed);
+                mark(&history, k, n, gone, changed);
                 return true;
             }
         }
@@ -61,8 +119,15 @@ fn shortest_edit(old: &[String], new: &[String], changed: &mut [bool]) -> bool {
     false
 }
 
-/// Refaz o caminho de trás para a frente: cada passo para baixo é uma linha nova.
-fn mark_new(history: &[Vec<isize>], mut k: isize, mut x: isize, changed: &mut [bool]) {
+/// Refaz o caminho de trás para a frente: cada passo para baixo é uma linha nova, e cada um
+/// para o lado é uma que saiu.
+fn mark(
+    history: &[Vec<isize>],
+    mut k: isize,
+    mut x: isize,
+    gone: &mut [bool],
+    changed: &mut [bool],
+) {
     for (d, reach) in history.iter().enumerate().skip(1).rev() {
         let d = d as isize;
         let at = |k: isize| reach[(k + d + 1) as usize];
@@ -76,6 +141,9 @@ fn mark_new(history: &[Vec<isize>], mut k: isize, mut x: isize, changed: &mut [b
         } else {
             x = at(k - 1);
             k -= 1;
+            if let Some(line) = gone.get_mut(x as usize) {
+                *line = true;
+            }
         }
     }
     debug_assert!(x >= 0);
@@ -132,6 +200,35 @@ mod tests {
     fn new_lines(old: &str, new: &str) -> String {
         let result = differing(&lines(old), &lines(new));
         new.chars().zip(result).map(|(c, new)| if new { c } else { '.' }).collect()
+    }
+
+    #[test]
+    fn a_diff_rebuilds_both_texts() {
+        let mut seed = 7u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) % n
+        };
+        for size in [0, 1, 5, 40, 900] {
+            for _ in 0..40 {
+                let old: Vec<String> = (0..size).map(|_| next(6).to_string()).collect();
+                let mut new = old.clone();
+                for _ in 0..next(size + 2) {
+                    let at = next(new.len() as u32 + 1) as usize;
+                    if next(2) == 0 || at == new.len() {
+                        new.insert(at, next(6).to_string());
+                    } else {
+                        new.remove(at);
+                    }
+                }
+                let lines = diff(&old, &new);
+                let without = |kind| -> Vec<String> {
+                    lines.iter().filter(|l| l.kind != kind).map(|l| l.text.clone()).collect()
+                };
+                assert_eq!(without(DiffKind::Added), old);
+                assert_eq!(without(DiffKind::Removed), new);
+            }
+        }
     }
 
     #[test]

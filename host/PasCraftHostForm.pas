@@ -1072,7 +1072,7 @@ begin
   Resolve(AName, AProp, Instance, Info);
   // A classe no .pas teria que mudar junto
   if (Instance = FForm) and SameText(AProp, 'Name') then
-    raise EPasCraftHost.Create('O nome do formulário ainda não pode ser mudado.');
+    raise EPasCraftHost.Create('O nome do formulário muda com "Renomear formulário".');
   if (Instance is TComponent) and (csAncestor in TComponent(Instance).ComponentState)
     and SameText(AProp, 'Name') then
     raise EPasCraftHost.CreateFmt('%s vem do formulário de origem: mude o nome lá.',

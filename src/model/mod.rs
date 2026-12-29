@@ -13,6 +13,7 @@ pub mod pascraft_packages;
 pub mod pascraft_parser;
 pub mod pascraft_plugin_api;
 pub mod pascraft_project;
+pub mod pascraft_project_list;
 pub mod pascraft_search;
 pub mod pascraft_session;
 pub mod pascraft_shortcuts;

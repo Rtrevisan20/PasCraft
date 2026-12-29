@@ -54,7 +54,7 @@ fn read(file: &Path) -> Recent {
     Recent { file: file.to_owned(), forms: forms.len(), changed }
 }
 
-fn ago(time: Duration) -> String {
+pub fn ago(time: Duration) -> String {
     let minutes = time.as_secs() / 60;
     let count = |n: u64, one: &str, many: &str| format!("há {n} {}", if n == 1 { one } else { many });
     match minutes {
@@ -151,6 +151,7 @@ impl PasCraftWelcomeView {
                 ("Código ou formulário", Shortcut::ToggleForm),
                 ("Novo formulário", Shortcut::NewForm),
                 ("Dividir o editor", Shortcut::Split),
+                ("Autocompletar", Shortcut::Complete),
             ] {
                 let keys = shortcuts.label(shortcut);
                 if !keys.is_empty() {

@@ -144,6 +144,30 @@ impl Window {
         self.settle();
     }
 
+    pub fn right_click(&mut self, pos: Pos2) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let (button, modifiers) = (PointerButton::Secondary, Modifiers::NONE);
+            self.frame(vec![Event::PointerButton { pos, button, pressed, modifiers }]);
+        }
+        self.settle();
+    }
+
+    /// Onde um texto aparece na tela. O primeiro, se houver mais de um.
+    pub fn find_text(&mut self, text: &str) -> Option<Pos2> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                egui::Shape::Vec(list) => list.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        let output = self.frame_output(vec![]);
+        output.shapes.iter().find_map(|s| find(&s.shape, text))
+    }
+
     pub fn double_click(&mut self, pos: Pos2) {
         self.time += 5.0; // longe de qualquer clique anterior
         self.frame(vec![Event::PointerMoved(pos)]);

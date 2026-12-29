@@ -13,6 +13,8 @@ const MARGIN: f32 = 24.0;
 const TITLE_HEIGHT: f32 = 28.0;
 const GRID: f32 = 8.0;
 const RULER: f32 = 18.0;
+/// A que distância um lado encosta no alinhamento de um vizinho.
+const MAGNET: i32 = 5;
 /// Altura da barra e de cada linha dos menus.
 const MENU: f32 = 22.0;
 const NEW_ITEM: &str = "Novo item";
@@ -94,27 +96,81 @@ fn handles(frame: Rect, form: bool) -> Vec<(Pos2, Edges)> {
     result
 }
 
-fn drag_target(drag: &Drag, delta: Vec2, free: bool) -> [i32; 4] {
+/// O alinhamento mais perto, se algum estiver ao alcance.
+fn magnet(value: f32, free: bool, places: impl Iterator<Item = i32>) -> Option<i32> {
+    let value = value.round() as i32;
+    let near = places.filter(|place| !free && (place - value).abs() <= MAGNET);
+    near.min_by_key(|place| (place - value).abs())
+}
+
+/// `others`: os vizinhos, que atraem os lados do que está sendo arrastado. Sem nenhum por
+/// perto vale a grade.
+fn drag_target(drag: &Drag, delta: Vec2, free: bool, others: &[[i32; 4]]) -> [i32; 4] {
     let [left, top, width, height] = drag.start;
     let edges = drag.edges;
     if edges == Edges::default() {
-        let x = snap(left as f32 + delta.x, free);
-        return [x, snap(top as f32 + delta.y, free), width, height];
+        let place = |start: i32, size: i32, delta: f32, axis: usize| {
+            let to = start as f32 + delta;
+            // Os dois lados procuram o lado igual do vizinho
+            let sides = others.iter().flat_map(|o| [o[axis], o[axis] + o[axis + 2] - size]);
+            magnet(to, free, sides).unwrap_or_else(|| snap(to, free))
+        };
+        return [place(left, width, delta.x, 0), place(top, height, delta.y, 1), width, height];
     }
     // Cada lado encaixa na grade; o oposto fica parado
-    let side = |start: i32, size: i32, first: bool, last: bool, delta: f32| {
+    let side = |start: i32, size: i32, first: bool, last: bool, delta: f32, axis: usize| {
         let (mut from, mut to) = (start, start + size);
         if first {
-            from = snap(from as f32 + delta, free).min(to - 1);
+            let place = from as f32 + delta;
+            let near = magnet(place, free, others.iter().map(|o| o[axis]));
+            from = near.unwrap_or_else(|| snap(place, free)).min(to - 1);
         }
         if last {
-            to = snap(to as f32 + delta, free).max(from + 1);
+            let place = to as f32 + delta;
+            let near = magnet(place, free, others.iter().map(|o| o[axis] + o[axis + 2]));
+            to = near.unwrap_or_else(|| snap(place, free)).max(from + 1);
         }
         (from, to - from)
     };
-    let (left, width) = side(left, width, edges.left, edges.right, delta.x);
-    let (top, height) = side(top, height, edges.top, edges.bottom, delta.y);
+    let (left, width) = side(left, width, edges.left, edges.right, delta.x, 0);
+    let (top, height) = side(top, height, edges.top, edges.bottom, delta.y, 1);
     [left, top, width, height]
+}
+
+/// Os que estão no mesmo lugar que `item` e não se movem com ele.
+fn neighbours<'a>(design: &'a Design, item: &'a Component) -> impl Iterator<Item = &'a Component> {
+    let still = |c: &&Component| c.name != item.name && !design.selection.contains(&c.name);
+    let siblings = design.components.iter().filter(|c| c.parent == item.parent);
+    siblings.filter(|c| c.shown && !c.icon && !item.icon).filter(still)
+}
+
+/// As linhas que mostram com quem `item` está alinhado, na imagem do formulário. Cada uma vai
+/// de um componente ao outro.
+fn guides(item: [i32; 4], others: &[[i32; 4]], edges: Edges) -> Vec<[Pos2; 2]> {
+    let all = edges == Edges::default();
+    let mut lines = Vec::new();
+    for other in others {
+        for (axis, first, last) in [(0, edges.left, edges.right), (1, edges.top, edges.bottom)] {
+            let across = 1 - axis;
+            let from = item[across].min(other[across]) as f32;
+            let to = (item[across] + item[across + 2]).max(other[across] + other[across + 2]) as f32;
+            let ends = |r: &[i32; 4]| [r[axis], r[axis] + r[axis + 2]];
+            for (mine, its, on) in [
+                (ends(&item)[0], ends(other)[0], all || first),
+                (ends(&item)[1], ends(other)[1], all || last),
+            ] {
+                if on && mine == its {
+                    let at = mine as f32;
+                    lines.push(if axis == 0 {
+                        [pos2(at, from), pos2(at, to)]
+                    } else {
+                        [pos2(from, at), pos2(to, at)]
+                    });
+                }
+            }
+        }
+    }
+    lines
 }
 
 /// O formulário com a grade de pontos nas áreas livres.
@@ -395,6 +451,14 @@ impl PasCraftDesignerView {
         });
         if let Some(origin) = self.origin {
             rulers(ui, whole, origin, vec2(design.width as f32, design.height as f32));
+            // Onde o mouse está, nas duas réguas
+            if let Some(pos) = ui.input(|i| i.pointer.latest_pos())
+                && ui.rect_contains_pointer(inner)
+            {
+                let mark = Stroke::new(1.5, theme::accent());
+                ui.painter().vline(pos.x, whole.top()..=inner.top(), mark);
+                ui.painter().hline(whole.left()..=inner.left(), pos.y, mark);
+            }
         }
         ui.advance_cursor_after_rect(whole);
     }
@@ -563,7 +627,10 @@ impl PasCraftDesignerView {
             if (response.dragged() || response.drag_stopped())
                 && let (Some(start), Some(now)) = (press, response.interact_pointer_pos())
             {
-                let target = drag_target(drag, now - start, free);
+                let item = design.find(&drag.name);
+                let others: Vec<_> =
+                    item.into_iter().flat_map(|c| neighbours(design, c)).map(rect_of).collect();
+                let target = drag_target(drag, now - start, free, &others);
                 // Um passo por vez: o próximo parte de onde o mouse estiver
                 if target != drag.sent && (released || !controller.busy()) {
                     drag.sent = target;
@@ -632,6 +699,22 @@ impl PasCraftDesignerView {
             let first = c.name == design.selected;
             let stroke = Stroke::new(if first { 1.5 } else { 1.0 }, theme::accent());
             painter.rect_stroke(frame, 0.0, stroke, StrokeKind::Outside);
+        }
+        // Com quem ele está alinhado: ao arrastar, logo depois de uma seta, ou segurando Ctrl
+        let (since, ctrl) = ui.input(|i| (i.time - self.last_key, i.modifiers.ctrl));
+        let nudged = self.last_key > 0.0 && since < 1.0;
+        if nudged {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        let moving = self.drag.as_ref().filter(|drag| !drag.picks_one || drag.sent != drag.start);
+        if let Some(c) = selected.filter(|c| c.shown && (moving.is_some() || nudged || ctrl)) {
+            let place = |c: &Component| [c.x, c.y, c.width, c.height];
+            let others: Vec<_> = neighbours(design, c).map(place).collect();
+            let edges = moving.map_or(Edges::default(), |drag| drag.edges);
+            for line in guides(place(c), &others, edges) {
+                let line = line.map(|p| form.min + p.to_vec2());
+                painter.line_segment(line, Stroke::new(1.0, theme::accent()));
+            }
         }
         for (at, _) in handles {
             painter.rect_filled(Rect::from_center_size(at, Vec2::splat(6.0)), 0.0, theme::accent());
@@ -846,6 +929,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sides_stick_to_the_neighbours() {
+        let drag = |edges| Drag {
+            name: String::new(),
+            edges,
+            gesture: 0,
+            start: [40, 40, 75, 25],
+            sent: [0; 4],
+            group: Vec::new(),
+            picks_one: false,
+        };
+        let other = [[101, 200, 90, 30]];
+        let go = |edges, delta, free| drag_target(&drag(edges), delta, free, &other);
+        // À esquerda, à direita (101 + 90 - 75) e longe dos dois
+        assert_eq!(go(Edges::default(), vec2(57.0, 0.0), false), [101, 40, 75, 25]);
+        assert_eq!(go(Edges::default(), vec2(78.0, 0.0), false), [116, 40, 75, 25]);
+        assert_eq!(go(Edges::default(), vec2(8.0, 162.0), false), [48, 200, 75, 25]);
+        assert_eq!(go(Edges::default(), vec2(57.0, 0.0), true), [97, 40, 75, 25]);
+        let right = Edges { right: true, ..Default::default() };
+        assert_eq!(go(right, vec2(74.0, 0.0), false), [40, 40, 151, 25]);
+
+        assert_eq!(guides([101, 40, 75, 25], &other, Edges::default()), [[
+            pos2(101.0, 40.0),
+            pos2(101.0, 230.0)
+        ]]);
+        assert!(guides([101, 40, 75, 25], &other, right).is_empty());
+        assert!(guides([99, 40, 75, 25], &other, Edges::default()).is_empty());
+    }
+
+    #[test]
     fn resizing_keeps_the_other_side() {
         let drag = |edges| Drag {
             name: String::new(),
@@ -857,11 +969,11 @@ mod tests {
             picks_one: false,
         };
         let right = Edges { right: true, ..Default::default() };
-        assert_eq!(drag_target(&drag(right), vec2(20.0, 50.0), false), [10, 10, 94, 25]);
+        assert_eq!(drag_target(&drag(right), vec2(20.0, 50.0), false, &[]), [10, 10, 94, 25]);
         let corner = Edges { left: true, top: true, ..Default::default() };
-        assert_eq!(drag_target(&drag(corner), vec2(-5.0, 4.0), true), [5, 14, 80, 21]);
+        assert_eq!(drag_target(&drag(corner), vec2(-5.0, 4.0), true, &[]), [5, 14, 80, 21]);
         // Passar do outro lado não inverte o componente
-        assert_eq!(drag_target(&drag(corner), vec2(500.0, 500.0), true), [84, 34, 1, 1]);
-        assert_eq!(drag_target(&drag(right), vec2(-500.0, 0.0), true), [10, 10, 1, 25]);
+        assert_eq!(drag_target(&drag(corner), vec2(500.0, 500.0), true, &[]), [84, 34, 1, 1]);
+        assert_eq!(drag_target(&drag(right), vec2(-500.0, 0.0), true, &[]), [10, 10, 1, 25]);
     }
 }

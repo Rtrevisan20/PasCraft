@@ -74,7 +74,9 @@ pub fn tab(ui: &mut Ui, active: bool, title: &str, close: bool) -> (Response, bo
     let color = if active { theme::text() } else { theme::weak_text() };
     let galley = ui.painter().layout_no_wrap(title.to_owned(), font, color);
     let extra = if close { 40.0 } else { 20.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + extra, 28.0), Sense::click());
+    // As que fecham também mudam de lugar
+    let sense = if close { Sense::click_and_drag() } else { Sense::click() };
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + extra, 28.0), sense);
     response.widget_info(|| {
         WidgetInfo::selected(Role::Tab, ui.is_enabled(), active, title)
     });
