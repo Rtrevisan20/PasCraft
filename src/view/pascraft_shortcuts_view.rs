@@ -91,7 +91,7 @@ impl PasCraftShortcutsView {
     pub fn show(&mut self, ui: &mut Ui, shortcuts: &mut Shortcuts) {
         ui.horizontal(|ui| {
             ui.label("Estilo");
-            for (style, text) in [(Style::Lazarus, "Lazarus"), (Style::VsCode, "VS Code")] {
+            for (style, text) in Style::ALL {
                 let selected = shortcuts.style == style;
                 let hint = "Troca todos os atalhos por este conjunto";
                 if ui.selectable_label(selected, text).on_hover_text(hint).clicked() && !selected {
@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn every_default_key_exists() {
-        for style in [Style::Lazarus, Style::VsCode] {
+        for (style, _) in Style::ALL {
             let shortcuts = Shortcuts::styled(style);
             for chord in Shortcut::ALL.iter().filter_map(|s| shortcuts.chord(*s)) {
                 let key = Key::from_name(&chord.key);

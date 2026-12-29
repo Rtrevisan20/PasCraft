@@ -317,6 +317,37 @@ impl TextBuffer {
     }
 
     /// Recua ou avança as linhas selecionadas em `size` espaços.
+    /// Troca as linhas da seleção, inteiras. Uma com só o começo selecionado fica de fora.
+    fn change_lines(&mut self, change: impl FnOnce(&mut Vec<String>)) {
+        let Some((start, end)) = self.selection() else { return };
+        let last = if end.byte == 0 && end.line > start.line { end.line - 1 } else { end.line };
+        let mut lines = self.lines[start.line..=last].to_vec();
+        change(&mut lines);
+        let from = Pos::new(start.line, 0);
+        self.replace(from, Pos::new(last, self.lines[last].len()), &lines.join("\n"));
+        self.select(from, Pos::new(last, self.lines[last].len()));
+    }
+
+    /// Na ordem do dicionário: sem diferença entre maiúsculas, nem entre letras com e sem acento.
+    pub fn sort_lines(&mut self) {
+        self.change_lines(|lines| lines.sort_by_cached_key(|line| (sort_key(line), line.clone())));
+    }
+
+    /// Põe os `:=` da seleção na mesma coluna.
+    pub fn align_assignments(&mut self) {
+        self.change_lines(|lines| {
+            let left = |line: &str| line.find(":=").map(|at| line[..at].trim_end().to_owned());
+            let widest = lines.iter().filter_map(|l| left(l)).map(|l| l.chars().count()).max();
+            for line in lines.iter_mut() {
+                if let (Some(text), Some(widest)) = (left(line), widest) {
+                    let spaces = " ".repeat(widest - text.chars().count() + 1);
+                    let rest = &line[line.find(":=").unwrap_or(0)..];
+                    *line = format!("{text}{spaces}{rest}");
+                }
+            }
+        });
+    }
+
     pub fn indent(&mut self, back: bool, size: usize) {
         let spaces = " ".repeat(size);
         let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
@@ -444,9 +475,37 @@ impl TextBuffer {
     }
 }
 
+fn sort_key(line: &str) -> String {
+    let plain = |c: char| match c {
+        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        'ñ' => 'n',
+        c => c,
+    };
+    line.to_lowercase().chars().map(plain).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorts_and_aligns_the_selected_lines() {
+        let mut buffer = TextBuffer::new("fim\nzebra\nÁgua\nbola\nagora\nfim");
+        buffer.select(Pos::new(1, 2), Pos::new(5, 0));
+        buffer.sort_lines();
+        assert_eq!(buffer.text(), "fim\nagora\nÁgua\nbola\nzebra\nfim");
+        buffer.undo();
+        assert_eq!(buffer.text(), "fim\nzebra\nÁgua\nbola\nagora\nfim", "um passo só");
+        let mut buffer = TextBuffer::new("  a := 1;\n  Ação   := 2;\n  x;");
+        buffer.select_all();
+        buffer.align_assignments();
+        assert_eq!(buffer.text(), "  a    := 1;\n  Ação := 2;\n  x;");
+    }
 
     #[test]
     fn keeps_the_file_exactly() {

@@ -16,10 +16,9 @@ use std::thread;
 use super::pascraft_designer::Wake;
 use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, run_fpc};
 use super::pascraft_lazarus::lazarus_dir;
+use crate::model::pascraft_extension::PLUGIN_LIBRARY as LIBRARY;
 use crate::model::pascraft_plugin_api::{API_VERSION, Event, Manifest, MenuItem, PluginRequest};
 
-/// A unit que os plugins em Pascal usam.
-const LIBRARY: &str = include_str!("../../plugins/PasCraftPlugin.pas");
 /// Pedidos à espera. Um plugin que manda sem parar espera a IDE, e não enche a memória.
 const MAX_PENDING: usize = 64;
 const MAX_LINE: u64 = 64 * 1024 * 1024;

@@ -50,9 +50,12 @@ Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, mont
 | F9, Ctrl+Shift+F9 | Depurar, executar sem o depurador |
 | Ctrl+roda, Ctrl+ e Ctrl-, Ctrl+0 | Tamanho da letra do editor |
 | Ctrl+F9, Ctrl+F2 | Compilar, parar |
+| Ctrl+F4, Ctrl+Shift+F11 | Fechar o arquivo, opções do projeto |
+| Esc | Fechar a janela de opções que está na frente |
 | F5, F4 | Ponto de parada, continuar até o cursor |
 | F8, F7, Shift+F8 | Próxima linha, entrar na rotina, sair dela |
 | F12 | Alternar entre código e formulário |
+| Botão direito no código | Recortar, copiar, colar, ordenar linhas, alinhar os `:=`, procurar |
 | Arrastar uma aba | Mudar a ordem dos arquivos abertos |
 | Ctrl, no designer | Mostrar com quem o componente está alinhado |
 
@@ -80,11 +83,45 @@ Clicar em um erro leva até a linha. No designer:
   do método basta para mantê-lo.
 - As propriedades ficam à esquerda, embaixo do projeto. Enter confirma, Esc desiste.
 
+## Novo projeto
+
+**Arquivo > Novo projeto** pergunta o tipo, o nome e o local: um aplicativo com janelas ou um programa
+de console, por enquanto só para Windows. O projeto ganha uma pasta com o nome dele e o ícone do
+PasCraft, que pode ser trocado nas opções.
+
+Também dá para criar o que estende a própria IDE:
+
+- **Pacote de componentes**: o `.lpk`, um componente de exemplo, o registro na paleta e, na pasta
+  `teste`, um programa que o experimenta com F9. Uma unit nova sem formulário entra no pacote.
+- **Plugin da IDE**: um programa com dois comandos de exemplo. F9 compila e instala.
+
+**Projeto > Instalar na IDE** instala o pacote ou o plugin aberto, ou atualiza o já instalado.
+
+## Tirar uma unit do projeto
+
+Botão direito na unit, **Remover do projeto...**. Os arquivos ficam no disco, a menos que você marque
+para mandá-los para a Lixeira. Se algum arquivo do projeto ainda usa a unit, a linha do `uses` passa a
+ter um erro, mesmo que o Free Pascal ainda a ache na pasta. Uma unit da pasta que nunca esteve na lista
+do projeto só gera um aviso.
+
+## Opções do projeto
+
+Em **Projeto > Opções do projeto** ficam:
+
+- **Aplicativo:** título, ícone (de um `.ico`, `.png` ou `.bmp`), nome do `.exe`, janelas ou
+  console, telas com zoom e executar como administrador.
+- **Versão:** o número e os textos que o Windows mostra nas propriedades do arquivo. Se você
+  quiser, a compilação soma 1 a cada **Compilar**.
+- **Compilador:** otimização, depuração, conferências ao executar e opções extras.
+- **Pastas:** onde procurar units e includes.
+
+Tudo é guardado no `.lpi`, do jeito do Lazarus.
+
 ## Pastas de busca e Boss
 
-O botão **Pastas**, no painel do projeto, tem três listas: as pastas de units e as de includes do
-projeto, guardadas no `.lpi` como no Lazarus, e as de **todos os projetos**, que fazem o papel do
-Library Path do Delphi e ficam nas opções da IDE.
+As pastas de units e de includes do projeto ficam em **Projeto > Opções do projeto**, e são
+guardadas no `.lpi`, como no Lazarus. O **Library Path**, que vale para todos os projetos como no
+Delphi, fica em **Ferramentas > Opções da IDE**.
 
 O [Boss](https://github.com/HashLoad/boss) escreve as dependências no `.lpi`. Se o projeto estiver
 aberto, o PasCraft lê as pastas novas sozinho.
@@ -109,13 +146,18 @@ expressões do depurador. Para começar sempre vazia, desmarque isso nas Opçõe
 Abrir mostra os projetos recentes e volta à página de boas-vindas, onde o × tira um projeto da
 lista sem apagar nada do disco. Essa lista fica em `%LOCALAPPDATA%\PasCraft\session.json`.
 
-Os atalhos podem ser trocados nas Opções, página Atalhos, uma tecla por vez ou todos para o estilo do
-VS Code.
+Os atalhos começam como os do Delphi. Em **Ferramentas > Opções da IDE**, página Atalhos, dá para
+trocar todos para o estilo do Lazarus ou do VS Code, ou uma tecla por vez.
+
+## Código que não será compilado
+
+O que um `{$IFDEF}` deixa de fora aparece mais apagado, conforme as opções do projeto, como `-dMEU`.
+Nos arquivos `.inc` nada é apagado, porque depende da unit que os inclui.
 
 ## Personalizar
 
-O botão de controles deslizantes, depois de Pacotes, abre as Opções. Há três temas: Escuro, Claro e
-Azul clássico. Copie um deles para mudar cada cor, e exporte o seu para compartilhar em um arquivo.
+Em **Ferramentas > Opções da IDE** há nove temas: Escuro, Claro, Azul clássico, Omni, Dracula,
+One Dark, Monokai, Nord e GitHub claro. Os seis últimos se inspiram nos do VS Code. Copie um deles para mudar cada cor, e exporte o seu para compartilhar em um arquivo.
 Na página Editor ficam a fonte, o tamanho, a altura da linha, os espaços do Tab e a margem direita.
 A quebra na margem direita é só visual: o arquivo não muda. O minimapa mostra o arquivo em miniatura,
 com os erros e os pontos de parada; clique para ir a um trecho ou arraste para rolar.

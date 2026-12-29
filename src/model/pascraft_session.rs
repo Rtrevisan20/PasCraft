@@ -32,6 +32,8 @@ pub struct ProjectState {
     /// O arquivo e a linha, a partir de 1.
     pub breakpoints: Vec<(PathBuf, usize)>,
     pub watches: Vec<String>,
+    /// As units tiradas do projeto e que podem ter ficado na pasta.
+    pub removed: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

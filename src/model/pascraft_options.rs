@@ -111,6 +111,47 @@ impl Palette {
     }
 }
 
+macro_rules! more_palettes {
+    ($($name:ident $omni:literal $dracula:literal $one_dark:literal $monokai:literal $nord:literal $github:literal)*) => {
+        impl Palette {
+            pub const OMNI: Self = Self { $($name: Rgb($omni),)* };
+            pub const DRACULA: Self = Self { $($name: Rgb($dracula),)* };
+            pub const ONE_DARK: Self = Self { $($name: Rgb($one_dark),)* };
+            pub const MONOKAI: Self = Self { $($name: Rgb($monokai),)* };
+            pub const NORD: Self = Self { $($name: Rgb($nord),)* };
+            pub const GITHUB_LIGHT: Self = Self { $($name: Rgb($github),)* };
+        }
+    };
+}
+
+// Inspirados em temas do VS Code. As cores com pouco contraste foram clareadas ou escurecidas.
+more_palettes! {
+    //                  Omni     Dracula  One Dark Monokai  Nord     GitHub
+    background          0x191622 0x282A36 0x282C34 0x272822 0x2E3440 0xFFFFFF
+    current_line        0x201B2D 0x323543 0x2F343E 0x32332B 0x363D4B 0xF6F8FA
+    selection           0x41414D 0x44475A 0x3E4451 0x49483E 0x434C5E 0xBBDFFF
+    caret               0xE1E1E6 0xF8F8F2 0x61AFEF 0xF8F8F0 0xD8DEE9 0x044289
+    line_number         0x6C5E93 0x6D77A0 0x737C8D 0x7E7D6E 0x717F9C 0x858C94
+    current_line_number 0xE1E1E6 0xF8F8F2 0xC8CDD6 0xF8F8F2 0xE5E9F0 0x1F2328
+    execution           0x4F4426 0x57512F 0x534A2C 0x5A5226 0x57503A 0xFFF1B8
+    code                0xE1E1E6 0xF8F8F2 0xC8CDD6 0xF8F8F2 0xE5E9F0 0x1F2328
+    keyword             0xFF79C6 0xFF79C6 0xC678DD 0xF9508A 0x81A1C1 0xCF222E
+    number              0x78D1E1 0xBD93F9 0xD19A66 0xAE81FF 0xC295BA 0x0550AE
+    string              0xE7DE79 0xF1FA8C 0x98C379 0xE6DB74 0xA3BE8C 0x0A3069
+    comment             0x7F70A9 0x7A8BC0 0x7F8899 0x8D8973 0x8391AD 0x66707B
+    directive           0x988BC7 0x8BE9FD 0x56B6C2 0x66D9EF 0x8FBCBB 0x8250DF
+    routine             0x67E480 0x50FA7B 0x61AFEF 0xA6E22E 0x88C0D0 0x8250DF
+    panel               0x15121E 0x21222C 0x21252B 0x1F201B 0x2A2F3A 0xF6F8FA
+    field               0x0F0D15 0x191A21 0x1B1D23 0x171813 0x232831 0xFFFFFF
+    border              0x332D41 0x424559 0x3A3F4B 0x3E3F37 0x434C5E 0xD0D7DE
+    text                0xE1E1E6 0xF8F8F2 0xD7DAE0 0xF8F8F2 0xECEFF4 0x1F2328
+    weak_text           0xA29BB5 0xA9AFCB 0x9DA5B4 0xABA998 0xAEB8CA 0x57606A
+    accent              0x78D1E1 0x8BE9FD 0x61AFEF 0x66D9EF 0x88C0D0 0x0969DA
+    primary             0xFF79C6 0xBD93F9 0x98C379 0xA6E22E 0xEBCB8B 0x1F883D
+    warning             0xE7DE79 0xF1FA8C 0xE5C07B 0xE6DB74 0xEBCB8B 0x855D00
+    error               0xE96379 0xFF6E6E 0xE8757E 0xFF6B8F 0xE58B94 0xC6222D
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Theme {
     pub name: String,
@@ -118,8 +159,17 @@ pub struct Theme {
 }
 
 /// Os temas que vêm com a IDE. O primeiro é o padrão.
-pub const THEMES: [(&str, Palette); 3] =
-    [("Escuro", Palette::DARK), ("Claro", Palette::LIGHT), ("Azul clássico", Palette::CLASSIC)];
+pub const THEMES: [(&str, Palette); 9] = [
+    ("Escuro", Palette::DARK),
+    ("Claro", Palette::LIGHT),
+    ("Azul clássico", Palette::CLASSIC),
+    ("Omni", Palette::OMNI),
+    ("Dracula", Palette::DRACULA),
+    ("One Dark", Palette::ONE_DARK),
+    ("Monokai", Palette::MONOKAI),
+    ("Nord", Palette::NORD),
+    ("GitHub claro", Palette::GITHUB_LIGHT),
+];
 
 pub const ZOOM: std::ops::RangeInclusive<f32> = 0.75..=2.0;
 pub const FONT_SIZE: std::ops::RangeInclusive<f32> = 8.0..=36.0;
@@ -176,6 +226,8 @@ pub struct Options {
     pub lazarus: Option<std::path::PathBuf>,
     /// Pastas onde procurar units em todos os projetos, como o Library Path do Delphi.
     pub library: Vec<std::path::PathBuf>,
+    /// Onde o último projeto foi criado, para sugerir no próximo.
+    pub projects: Option<std::path::PathBuf>,
     /// Nome do tema em uso.
     pub theme: String,
     /// Os temas criados ou importados pela pessoa.
@@ -196,6 +248,7 @@ impl Default for Options {
             themes: Vec::new(),
             lazarus: None,
             library: Vec::new(),
+            projects: None,
             zoom: 1.0,
             reopen: true,
             editor: EditorOptions::default(),
@@ -296,7 +349,7 @@ mod tests {
             }
         }
         assert!(Palette::DARK.is_dark() && Palette::CLASSIC.is_dark());
-        assert!(!Palette::LIGHT.is_dark());
+        assert!(!Palette::LIGHT.is_dark() && !Palette::GITHUB_LIGHT.is_dark());
     }
 
     #[test]

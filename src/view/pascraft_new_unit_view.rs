@@ -5,6 +5,7 @@ use eframe::egui::{self, RichText};
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::primary_button;
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
+use crate::model::pascraft_extension::Extension;
 use crate::model::pascraft_project::{FormOrigin, NewForm, NewUnit};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,7 +85,12 @@ impl PasCraftNewUnitView {
                 let text = match &problem {
                     Some(problem) => RichText::new(problem).color(theme::error()),
                     None => {
-                        let file = format!("Arquivo: {}.pas, na pasta do projeto", draft.unit.to_lowercase());
+                        let file = match workspace.extension() {
+                            Some(Extension::Package(_)) if draft.form.is_none() => {
+                                format!("Arquivo: {}.pas, no pacote", draft.unit.to_lowercase())
+                            }
+                            _ => format!("Arquivo: {}.pas, na pasta do projeto", draft.unit.to_lowercase()),
+                        };
                         RichText::new(file).color(theme::weak_text())
                     }
                 };
@@ -101,7 +107,6 @@ impl PasCraftNewUnitView {
                         done = true;
                     }
                     done |= ui.button("Cancelar").clicked();
-                    done |= ui.input(|i| i.key_pressed(egui::Key::Escape));
                 });
             });
         if done || !open {

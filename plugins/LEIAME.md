@@ -5,7 +5,10 @@ funcionando. Pode ser escrito em qualquer linguagem; em Pascal, a própria IDE o
 
 ## Um plugin em Pascal
 
-Crie uma pasta com dois arquivos. `plugin.json`:
+O caminho mais curto é **Arquivo > Novo projeto > Plugin da IDE**: o PasCraft cria tudo o que está
+abaixo, e F9 compila e instala.
+
+Para fazer à mão, crie uma pasta com dois arquivos. `plugin.json`:
 
 ```json
 {
@@ -64,7 +67,7 @@ Do plugin para a IDE:
 | `cmd` | Outros campos |
 |---|---|
 | `menu` | `items`: lista de `{"id", "title"}` |
-| `replace` | `text`; com `"selection": true`, troca só a seleção |
+| `replace` | `text`; com `"selection": true`, troca só a seleção ou, sem uma, escreve no cursor |
 | `status` | `text` |
 | `message` | `text`; opcionais: `severity` (`info`, `warning`, `error`), `file`, `line`, `column` |
 | `open` | `file`; opcionais: `line`, `column` |

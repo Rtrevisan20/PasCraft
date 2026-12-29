@@ -185,6 +185,54 @@ pub fn add_to_program(source: &str, unit: &str, form: Option<&str>) -> Result<St
     Ok(apply(source, changes))
 }
 
+/// Põe o título do projeto no programa, antes do Application.Initialize. Vazio: tira.
+pub fn set_program_title(source: &str, title: &str) -> String {
+    let tokens = code_tokens(source);
+    let find = |member: &str| {
+        let call = |w: &[Token]| w[0].is("Application") && w[1].text == "." && w[2].is(member);
+        tokens.windows(3).position(call)
+    };
+    let text = format!("Application.Title:='{}';", title.replace('\'', "''"));
+    if let Some(at) = find("Title") {
+        let Some(end) = tokens[at..].iter().position(|t| t.text == ";") else { return source.to_owned() };
+        let range = tokens[at].range.start..tokens[at + end].range.end;
+        return apply(source, vec![(range, if title.is_empty() { String::new() } else { text })]);
+    }
+    let Some(at) = find("Initialize").filter(|_| !title.is_empty()) else { return source.to_owned() };
+    let at = tokens[at].range.start;
+    let line = source[..at].rfind('\n').map_or(0, |line| line + 1);
+    let indent: String = source[line..at].chars().take_while(|c| c.is_whitespace()).collect();
+    apply(source, vec![(at..at, format!("{text}\n{indent}"))])
+}
+
+/// O programa leva o .res do projeto dentro dele. `name`: o do programa, sem a extensão.
+pub fn has_resource(source: &str, name: &str) -> bool {
+    let source = source.to_lowercase();
+    let name = format!("{}.res", name.to_lowercase());
+    source.split("{$r ").skip(1).filter_map(|rest| rest.split('}').next()).any(|file| {
+        let file = file.trim().trim_matches('\'');
+        file == "*.res" || file == name
+    })
+}
+
+/// Garante o `{$R *.res}`, que leva o ícone e a versão para dentro do programa.
+pub fn add_resource(source: &str, name: &str) -> String {
+    if has_resource(source, name) {
+        return source.to_owned();
+    }
+    let tokens = code_tokens(source);
+    let begin = tokens.iter().position(|t| t.is("begin")).unwrap_or(tokens.len());
+    // Depois do "uses", ou do cabeçalho se não houver um
+    let uses = tokens[..begin].iter().position(|t| t.is("uses")).unwrap_or(0);
+    match tokens[uses..].iter().position(|t| t.text == ";") {
+        Some(end) => {
+            let at = tokens[uses + end].range.end;
+            apply(source, vec![(at..at, "\n\n{$R *.res}".to_owned())])
+        }
+        None => source.to_owned(),
+    }
+}
+
 /// Os itens de cada "uses": o nome da unit e onde o item está, com o `in 'arquivo'`.
 fn uses_lists(tokens: &[Token]) -> Vec<Vec<(String, Range<usize>)>> {
     let mut lists = Vec::new();
@@ -199,6 +247,12 @@ fn uses_lists(tokens: &[Token]) -> Vec<Vec<(String, Range<usize>)>> {
         lists.push(items.map(|item| (name(item), range(item))).collect());
     }
     lists
+}
+
+/// O que o arquivo usa: o nome da unit e onde ele está.
+pub fn used_units(source: &str) -> Vec<(String, usize)> {
+    let lists = uses_lists(&code_tokens(source));
+    lists.into_iter().flatten().map(|(name, range)| (name, range.start)).collect()
 }
 
 pub fn uses_unit(source: &str, unit: &str) -> bool {
@@ -650,6 +704,21 @@ mod tests {
         assert_eq!(remove_from_program(source, "Unit9", Some("TForm9")), source);
         // Volta a entrar uma vez só
         assert_eq!(add_to_program(source, "Unit1", Some("Form1")).unwrap(), source);
+    }
+
+    #[test]
+    fn writes_the_title_in_the_program() {
+        let old = "program p;\nuses Forms;\nbegin\n  Application.Initialize;\n  Application.Run;\nend.\n";
+        let new = set_program_title(old, "Loja d'Água");
+        assert!(new.contains("begin\n  Application.Title:='Loja d''Água';\n  Application.Initialize;"), "{new}");
+        let again = set_program_title(&new, "Outro; nome");
+        assert!(again.contains("begin\n  Application.Title:='Outro; nome';\n  Application.Init"), "{again}");
+        assert!(!set_program_title(&again, "").contains("Title"));
+        assert_eq!(set_program_title("begin\nend.", "x"), "begin\nend.");
+        assert!(has_resource("{$R 'P.res'}", "p") && !has_resource("{$R q.res} {$R *.lfm}", "p"));
+        let with = add_resource(old, "p");
+        assert!(with.starts_with("program p;\nuses Forms;\n\n{$R *.res}\nbegin"), "{with}");
+        assert_eq!(add_resource(&with, "p"), with);
     }
 
     #[test]

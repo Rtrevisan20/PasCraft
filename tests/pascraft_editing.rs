@@ -167,3 +167,60 @@ fn continues_where_it_stopped() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// O menu do botão direito, com o que foi copiado para o Windows.
+#[test]
+fn the_right_button_edits_the_text() {
+    let dir = temp_dir("menu do editor");
+    let file = dir.join("a.pas");
+    std::fs::write(&file, "unit a;\nzebra\n\u{e1}gua\nbola\nend.\n").unwrap();
+    let mut window = Window::open(file);
+    window.settle();
+    let choose = |window: &mut Window, line: usize, text: &str| {
+        let at = window.code_at(line, 1);
+        window.right_click(at);
+        window.settle();
+        let item = window.find_text(text).unwrap_or_else(|| panic!("{text}"));
+        window.button(item, true);
+        window.button(item, false);
+    };
+    let select = |window: &mut Window, from: Pos, to: Pos| {
+        let index = window.view.workspace.active.unwrap();
+        window.view.workspace.documents[index].buffer.select(from, to);
+    };
+    select(&mut window, Pos::new(1, 0), Pos::new(4, 0));
+    choose(&mut window, 2, "Ordenar linhas");
+    assert_eq!(window.code(), "unit a;\n\u{e1}gua\nbola\nzebra\nend.\n");
+
+    // Colar pede o texto ao Windows, que chega no quadro seguinte
+    choose(&mut window, 0, "Colar");
+    window.frame(vec![eframe::egui::Event::Paste("X".into())]);
+    assert!(window.code().starts_with("uXnit a;"), "{}", window.code());
+    window.key_with(Key::Z, Modifiers::COMMAND);
+
+    // Fora da seleção, o cursor vai para onde está o mouse
+    choose(&mut window, 0, "Procurar...");
+    window.settle();
+    assert_eq!(window.document().buffer.cursor(), Pos::new(0, 1));
+    assert!(window.view.find.open);
+    window.key(Key::Escape);
+
+    let at = window.code_at(1, 1);
+    window.click(at);
+    select(&mut window, Pos::new(1, 0), Pos::new(2, 0));
+    let output = window.frame_output(vec![eframe::egui::Event::Copy]);
+    let texts = output.platform_output.commands.iter().filter_map(|c| match c {
+        eframe::egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+        _ => None,
+    });
+    assert_eq!(texts.collect::<Vec<_>>(), ["\u{e1}gua\r\n"]);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Sem este recurso do egui, copiar e colar só funciona dentro da IDE.
+#[test]
+fn talks_to_the_clipboard_of_windows() {
+    let lock = include_str!("../Cargo.lock");
+    assert!(lock.contains("name = \"arboard\"") && lock.contains("name = \"webbrowser\""));
+}

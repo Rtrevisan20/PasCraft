@@ -21,6 +21,8 @@ pub enum Question {
     Declaration,
     /// Da declaração para o corpo da rotina, ou o contrário.
     Counterpart,
+    /// O que um `{$IFDEF}` deixa fora do programa.
+    Inactive,
 }
 
 pub struct Request {
@@ -37,6 +39,7 @@ pub enum Answer {
     Nothing,
     Completion { document: u64, completion: Completion },
     Target(Result<Target, String>),
+    Inactive { document: u64, parts: Vec<(Pos, Pos)> },
 }
 
 pub struct PasCraftAssistant {
@@ -89,6 +92,8 @@ impl PasCraftAssistant {
 #[derive(PartialEq)]
 struct Setup {
     folders: Vec<PathBuf>,
+    /// As units do projeto: uma nova pode ter o nome de outra do FPC.
+    files: Vec<PathBuf>,
     packages: Vec<(String, Option<PathBuf>)>,
     defines: Vec<String>,
 }
@@ -96,11 +101,12 @@ struct Setup {
 impl Setup {
     fn new(request: &Request) -> Self {
         let mut folders = vec![request.path.parent().unwrap_or(Path::new("")).to_owned()];
-        let (mut packages, mut defines) = (Vec::new(), Vec::new());
+        let (mut files, mut packages, mut defines) = (Vec::new(), Vec::new(), Vec::new());
         if let Some(project) = &request.project {
             folders.insert(0, project.folder().to_owned());
             folders.extend(project.units.iter().filter_map(|u| Some(u.parent()?.to_owned())));
             folders.extend(project.unit_paths.iter().chain(&project.include_paths).cloned());
+            files.clone_from(&project.units);
             packages.clone_from(&project.packages);
             let options = project.options.iter();
             defines = options.filter_map(|o| o.strip_prefix("-d")).map(str::to_owned).collect();
@@ -111,7 +117,7 @@ impl Setup {
                 unique.push(folder);
             }
         }
-        Self { folders: unique, packages, defines }
+        Self { folders: unique, files, packages, defines }
     }
 
     fn library(&self, lazarus: &Path) -> Library {
@@ -145,7 +151,7 @@ fn work(lazarus: &Path, requests: &Receiver<Request>, answers: &Sender<Answer>, 
         let answer = answer.unwrap_or_else(|_| {
             current = None;
             match request.question {
-                Question::WarmUp | Question::Complete => Answer::Nothing,
+                Question::WarmUp | Question::Complete | Question::Inactive => Answer::Nothing,
                 _ => Answer::Target(Err("Não foi possível analisar este código.".into())),
             }
         });
@@ -158,9 +164,13 @@ fn work(lazarus: &Path, requests: &Receiver<Request>, answers: &Sender<Answer>, 
 
 fn answer(library: &mut Library, request: &Request) -> Answer {
     library.start(request.overlays.clone());
+    if request.question == Question::Inactive {
+        let parts = library.inactive(&request.path, &request.text);
+        return Answer::Inactive { document: request.document, parts };
+    }
     let mut analysis = Analysis::new(library, &request.path, &request.text);
     match request.question {
-        Question::WarmUp => {
+        Question::WarmUp | Question::Inactive => {
             analysis.warm_up();
             Answer::Nothing
         }

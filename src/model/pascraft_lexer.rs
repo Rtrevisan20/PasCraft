@@ -44,6 +44,8 @@ impl Token {
 pub struct Source {
     pub files: Vec<PathBuf>,
     pub tokens: Vec<Token>,
+    /// O que um `{$IFDEF}` deixa de fora, só no próprio arquivo.
+    pub inactive: Vec<(Place, Place)>,
 }
 
 /// Acha um include: o nome escrito e o arquivo que o pede.
@@ -58,11 +60,15 @@ const DEFINES: &[&str] = &[
     "fpc_has_winlike_resources", "fpc_currency_is_int64", "lclwin32",
 ];
 const MAX_INCLUDES: usize = 16;
+/// O fim de um trecho que ainda não acabou.
+const OPEN: Place = Place { file: 0, line: usize::MAX, byte: 0 };
 
 struct Condition {
     outer: bool,
     active: bool,
     taken: bool,
+    /// Depende do que a IDE não sabe, como `{$IFOPT}`.
+    unknown: bool,
 }
 
 struct Lexer<'a> {
@@ -85,7 +91,7 @@ pub fn read(
 ) -> Source {
     let all = DEFINES.iter().map(|d| (*d).to_owned());
     let mut lexer = Lexer {
-        source: Source { files: vec![path.to_owned()], tokens: Vec::new() },
+        source: Source { files: vec![path.to_owned()], tokens: Vec::new(), inactive: Vec::new() },
         defines: all.chain(defines.iter().map(|d| d.to_lowercase())).collect(),
         conditions: Vec::new(),
         nested_comments: true,
@@ -94,6 +100,11 @@ pub fn read(
         find,
     };
     lexer.scan(text, 0, 0);
+    if lexer.source.inactive.last().is_some_and(|(_, end)| *end == OPEN) {
+        let line = text.matches('\n').count();
+        let byte = text.len() - text.rfind('\n').map_or(0, |at| at + 1);
+        lexer.source.inactive.last_mut().unwrap().1 = Place { file: 0, line, byte };
+    }
     lexer.source
 }
 
@@ -104,6 +115,11 @@ fn is_word_byte(b: u8) -> bool {
 impl Lexer<'_> {
     fn active(&self) -> bool {
         self.conditions.last().is_none_or(|c| c.active)
+    }
+
+    /// Com certeza não será compilado.
+    fn is_left_out(&self) -> bool {
+        self.conditions.last().is_some_and(|c| !c.active && !c.unknown)
     }
 
     /// O último número da versão do FPC: 4 em 3.2.4.
@@ -176,7 +192,19 @@ impl Lexer<'_> {
                     }
                     // Os limites são sempre bytes ASCII, então o corte é válido
                     if directive && let Some(directive) = text.get(content + 1..end) {
+                        let before = self.is_left_out();
                         self.directive(directive, file, depth);
+                        let end = Place { file, line, byte: at - line_start };
+                        match (before, self.is_left_out()) {
+                            _ if file != 0 => {}
+                            (false, true) => self.source.inactive.push((end, OPEN)),
+                            (true, false) => {
+                                if let Some(last) = self.source.inactive.last_mut() {
+                                    last.1 = place;
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                     continue;
                 }
@@ -243,15 +271,16 @@ impl Lexer<'_> {
         let word = argument.split(|c: char| !(c.is_alphanumeric() || c == '_')).next();
         let word = word.unwrap_or_default().to_lowercase();
         let active = self.active();
+        let unknown = self.conditions.last().is_some_and(|c| c.unknown);
         let condition = |test: bool| {
             let on = active && test;
-            Condition { outer: active, active: on, taken: on }
+            Condition { outer: active, active: on, taken: on, unknown }
         };
         match name.to_ascii_lowercase().as_str() {
             "ifdef" => self.conditions.push(condition(self.defined(&word))),
             "ifndef" => self.conditions.push(condition(!self.defined(&word))),
             "if" => self.conditions.push(condition(self.evaluate(argument))),
-            "ifopt" => self.conditions.push(condition(false)),
+            "ifopt" => self.conditions.push(Condition { unknown: true, ..condition(false) }),
             "elseif" | "elifdef" | "elif" => {
                 let test = self.evaluate(argument);
                 if let Some(last) = self.conditions.last_mut() {
@@ -409,6 +438,23 @@ mod tests {
         };
         let source = read(Path::new("u.pas"), text, &["Meu".into()], false, &mut find);
         source.tokens.iter().map(|t| &*t.text).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn marks_what_is_left_out() {
+        let left_out = |text: &str| {
+            let mut find = |_: &str, _: &Path| None;
+            let source = read(Path::new("u.pas"), text, &["MEU".into()], false, &mut find);
+            let lines: Vec<&str> = text.split('\n').collect();
+            let at = |p: Place| lines[..p.line].iter().map(|l| l.len() + 1).sum::<usize>() + p.byte;
+            let parts = source.inactive.iter().map(|(from, to)| text[at(*from)..at(*to)].trim());
+            parts.collect::<Vec<_>>().join("|")
+        };
+        assert_eq!(left_out("a {$IFDEF UNIX}\n b\n{$ELSE} c {$ENDIF} d"), "b");
+        assert_eq!(left_out("{$ifdef meu} a {$else} b {$ifdef unix} c {$endif} d\n{$endif} e"), "b {$ifdef unix} c {$endif} d");
+        assert_eq!(left_out("{$ifdef unix}\n a"), "a");
+        assert_eq!(left_out("{$ifopt D+} a {$ifdef unix} b {$endif} {$else} c {$endif}"), "");
+        assert_eq!(left_out("{$ifndef unix} a {$endif}"), "");
     }
 
     #[test]

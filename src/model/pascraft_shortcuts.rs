@@ -87,7 +87,7 @@ impl Chord {
 }
 
 macro_rules! shortcuts {
-    ($($name:ident $group:literal $label:literal $lazarus:literal $code:literal)*) => {
+    ($($name:ident $group:literal $label:literal $delphi:literal $lazarus:literal $code:literal)*) => {
         /// O que se pode fazer pelo teclado.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum Shortcut {
@@ -112,7 +112,8 @@ macro_rules! shortcuts {
 
             fn default_chord(self, style: Style) -> &'static str {
                 match (self, style) {
-                    $((Self::$name, Style::Lazarus) => $lazarus,
+                    $((Self::$name, Style::Delphi) => $delphi,
+                    (Self::$name, Style::Lazarus) => $lazarus,
                     (Self::$name, Style::VsCode) => $code,)*
                 }
             }
@@ -121,48 +122,56 @@ macro_rules! shortcuts {
 }
 
 shortcuts! {
-    //            grupo        nome                                   Lazarus           VS Code
-    NewProject    "Arquivo"    "Novo projeto"                         "Ctrl+Shift+N"    "Ctrl+Shift+N"
-    NewUnit       "Arquivo"    "Nova unit"                            "Ctrl+N"          "Ctrl+N"
-    NewForm       "Arquivo"    "Novo formulário"                      "Ctrl+Alt+N"      "Ctrl+Alt+N"
-    Open          "Arquivo"    "Abrir"                                "Ctrl+O"          "Ctrl+O"
-    Save          "Arquivo"    "Salvar"                               "Ctrl+S"          "Ctrl+S"
-    SaveAll       "Arquivo"    "Salvar tudo"                          "Ctrl+Shift+S"    "Ctrl+Shift+S"
-    Close         "Arquivo"    "Fechar o arquivo"                     "Ctrl+W"          "Ctrl+W"
-    ToggleForm    "Arquivo"    "Trocar entre código e formulário"     "F12"             "Shift+F12"
-    Split         "Arquivo"    "Dividir o editor"                     "Ctrl+Backslash"  "Ctrl+Backslash"
-    Packages      "Arquivo"    "Pacotes"                              ""                ""
-    Options       "Arquivo"    "Opções"                               ""                "Ctrl+Comma"
-    Compile       "Executar"   "Compilar"                             "Ctrl+F9"         "Ctrl+Shift+B"
-    Debug         "Executar"   "Depurar ou continuar"                 "F9"              "F5"
-    Run           "Executar"   "Executar sem o depurador"             "Ctrl+Shift+F9"   "Ctrl+F5"
-    Stop          "Executar"   "Parar"                                "Ctrl+F2"         "Shift+F5"
-    Pause         "Executar"   "Pausar"                               ""                "F6"
-    StepOver      "Executar"   "Próxima linha"                        "F8"              "F10"
-    StepInto      "Executar"   "Entrar na rotina"                     "F7"              "F11"
-    StepOut       "Executar"   "Sair da rotina"                       "Shift+F8"        "Shift+F11"
-    RunToCursor   "Executar"   "Continuar até o cursor"               "F4"              "Ctrl+F10"
-    Breakpoint    "Executar"   "Ponto de parada"                      "F5"              "F9"
-    Find          "Código"     "Procurar"                             "Ctrl+F"          "Ctrl+F"
-    FindNext      "Código"     "Procurar o próximo"                   "F3"              "F3"
-    FindPrevious  "Código"     "Procurar o anterior"                  "Shift+F3"        "Shift+F3"
-    Replace       "Código"     "Substituir"                           "Ctrl+R"          "Ctrl+H"
-    FindInProject "Código"     "Procurar no projeto"                  "Ctrl+Shift+F"    "Ctrl+Shift+F"
-    Complete      "Código"     "Autocompletar"                        "Ctrl+Space"      "Ctrl+Space"
-    Declaration   "Código"     "Ir para a declaração"                 "Alt+Up"          "F12"
-    Counterpart   "Código"     "Ir entre a declaração e o corpo"      "Ctrl+Shift+Up"   "Ctrl+Shift+Up"
-    Back          "Código"     "Voltar"                               "Alt+Left"        "Alt+Left"
-    Bigger        "Código"     "Aumentar a letra"                     "Ctrl+Plus"       "Ctrl+Plus"
-    Smaller       "Código"     "Diminuir a letra"                     "Ctrl+Minus"      "Ctrl+Minus"
-    NormalSize    "Código"     "Tamanho normal da letra"              "Ctrl+0"          "Ctrl+0"
+    //             grupo        nome                                  Delphi            Lazarus           VS Code
+    NewProject     "Arquivo"    "Novo projeto"                         "Ctrl+Shift+N"    "Ctrl+Shift+N"    "Ctrl+Shift+N"
+    NewUnit        "Arquivo"    "Nova unit"                            "Ctrl+N"          "Ctrl+N"          "Ctrl+N"
+    NewForm        "Arquivo"    "Novo formulário"                      "Ctrl+Alt+N"      "Ctrl+Alt+N"      "Ctrl+Alt+N"
+    Open           "Arquivo"    "Abrir"                                "Ctrl+O"          "Ctrl+O"          "Ctrl+O"
+    Save           "Arquivo"    "Salvar"                               "Ctrl+S"          "Ctrl+S"          "Ctrl+S"
+    SaveAll        "Arquivo"    "Salvar tudo"                          "Ctrl+Shift+S"    "Ctrl+Shift+S"    "Ctrl+Shift+S"
+    Close          "Arquivo"    "Fechar o arquivo"                     "Ctrl+F4"         "Ctrl+W"          "Ctrl+W"
+    ToggleForm     "Arquivo"    "Trocar entre código e formulário"     "F12"             "F12"             "Shift+F12"
+    Split          "Arquivo"    "Dividir o editor"                     "Ctrl+Backslash"  "Ctrl+Backslash"  "Ctrl+Backslash"
+    Packages       "Arquivo"    "Pacotes"                              ""                ""                ""
+    Options        "Arquivo"    "Opções"                               ""                ""                "Ctrl+Comma"
+    ProjectOptions "Arquivo"    "Opções do projeto"                    "Ctrl+Shift+F11"  "Ctrl+Shift+F11"  ""
+    Compile        "Executar"   "Compilar"                             "Ctrl+F9"         "Ctrl+F9"         "Ctrl+Shift+B"
+    Debug          "Executar"   "Depurar ou continuar"                 "F9"              "F9"              "F5"
+    Run            "Executar"   "Executar sem o depurador"             "Ctrl+Shift+F9"   "Ctrl+Shift+F9"   "Ctrl+F5"
+    Stop           "Executar"   "Parar"                                "Ctrl+F2"         "Ctrl+F2"         "Shift+F5"
+    Pause          "Executar"   "Pausar"                               ""                ""                "F6"
+    StepOver       "Executar"   "Próxima linha"                        "F8"              "F8"              "F10"
+    StepInto       "Executar"   "Entrar na rotina"                     "F7"              "F7"              "F11"
+    StepOut        "Executar"   "Sair da rotina"                       "Shift+F8"        "Shift+F8"        "Shift+F11"
+    RunToCursor    "Executar"   "Continuar até o cursor"               "F4"              "F4"              "Ctrl+F10"
+    Breakpoint     "Executar"   "Ponto de parada"                      "F5"              "F5"              "F9"
+    Find           "Código"     "Procurar"                             "Ctrl+F"          "Ctrl+F"          "Ctrl+F"
+    FindNext       "Código"     "Procurar o próximo"                   "F3"              "F3"              "F3"
+    FindPrevious   "Código"     "Procurar o anterior"                  "Shift+F3"        "Shift+F3"        "Shift+F3"
+    Replace        "Código"     "Substituir"                           "Ctrl+R"          "Ctrl+R"          "Ctrl+H"
+    FindInProject  "Código"     "Procurar no projeto"                  "Ctrl+Shift+F"    "Ctrl+Shift+F"    "Ctrl+Shift+F"
+    Complete       "Código"     "Autocompletar"                        "Ctrl+Space"      "Ctrl+Space"      "Ctrl+Space"
+    Declaration    "Código"     "Ir para a declaração"                 "Alt+Up"          "Alt+Up"          "F12"
+    Counterpart    "Código"     "Ir entre a declaração e o corpo"      "Ctrl+Shift+Up"   "Ctrl+Shift+Up"   "Ctrl+Shift+Up"
+    Back           "Código"     "Voltar"                               "Alt+Left"        "Alt+Left"        "Alt+Left"
+    Bigger         "Código"     "Aumentar a letra"                     "Ctrl+Plus"       "Ctrl+Plus"       "Ctrl+Plus"
+    Smaller        "Código"     "Diminuir a letra"                     "Ctrl+Minus"      "Ctrl+Minus"      "Ctrl+Minus"
+    NormalSize     "Código"     "Tamanho normal da letra"              "Ctrl+0"          "Ctrl+0"          "Ctrl+0"
 }
 
 /// Os conjuntos prontos.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Style {
     #[default]
+    Delphi,
     Lazarus,
     VsCode,
+}
+
+impl Style {
+    /// Os conjuntos e o nome deles na tela.
+    pub const ALL: [(Self, &str); 3] =
+        [(Self::Delphi, "Delphi"), (Self::Lazarus, "Lazarus"), (Self::VsCode, "VS Code")];
 }
 
 /// Uma segunda tecla para a mesma ação, enquanto ninguém mais a usa.
@@ -170,6 +179,10 @@ const EXTRA: &[(Shortcut, &str)] = &[
     (Shortcut::Counterpart, "Ctrl+Shift+Down"),
     // O PowerToys Peek fica com o Ctrl+Espaço antes de ele chegar aqui
     (Shortcut::Complete, "Ctrl+J"),
+    // No Delphi e no Lazarus: compilar tudo e abrir um projeto
+    (Shortcut::Compile, "Shift+F9"),
+    (Shortcut::Open, "Ctrl+F11"),
+    (Shortcut::Close, "Ctrl+W"),
     // O + sem Shift, em muitos teclados
     (Shortcut::Bigger, "Ctrl+Equals"),
 ];
@@ -245,7 +258,7 @@ mod tests {
 
     #[test]
     fn defaults_are_valid_and_unique() {
-        for style in [Style::Lazarus, Style::VsCode] {
+        for (style, _) in Style::ALL {
             let shortcuts = Shortcuts::styled(style);
             for shortcut in Shortcut::ALL {
                 let text = shortcut.default_chord(style);

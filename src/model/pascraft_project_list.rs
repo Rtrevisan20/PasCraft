@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use roxmltree::Node;
 
+use super::pascraft_lpi::{escape, set_value, value};
 use super::pascraft_project::{attribute, items, parse_xml};
 
 /// Uma unit na lista do projeto.
@@ -19,10 +20,6 @@ pub struct ListedUnit {
 }
 
 const UNITS: [&str; 2] = ["ProjectOptions", "Units"];
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
-}
 
 fn newline(text: &str) -> &'static str {
     if text.contains("\r\n") { "\r\n" } else { "\n" }
@@ -183,58 +180,11 @@ pub fn rename_unit_file(
     Some(result)
 }
 
-/// O que está escrito em uma das listas de pastas: "OtherUnitFiles" ou "IncludeFiles".
-pub fn search_paths(text: &str, tag: &str) -> String {
-    let value = |xml: &roxmltree::Document| {
-        let mut node = xml.root_element();
-        for name in ["CompilerOptions", "SearchPaths", tag] {
-            node = node.children().find(|n| n.has_tag_name(name))?;
-        }
-        node.attribute("Value").map(str::to_owned)
-    };
-    parse_xml(text).ok().and_then(|xml| value(&xml)).unwrap_or_default()
-}
-
 /// Acrescenta uma pasta às que o compilador procura.
 pub fn add_unit_path(text: &str, dir: &str) -> Option<String> {
-    let old = search_paths(text, "OtherUnitFiles");
-    let new = if old.is_empty() { dir.to_owned() } else { format!("{old};{dir}") };
-    set_search_paths(text, "OtherUnitFiles", &new)
-}
-
-/// Troca uma das listas de pastas.
-pub fn set_search_paths(text: &str, tag: &str, value: &str) -> Option<String> {
-    if search_paths(text, tag) == value {
-        return Some(text.to_owned());
-    }
-    let line = newline(text);
-    let xml = parse_xml(text).ok()?;
-    let find = |node: Node<'_, '_>, tag: &str| node.children().find(|n| n.has_tag_name(tag)).map(|n| n.id());
-    let node = |id| xml.get_node(id);
-    // Onde termina a etiqueta de abertura. None se ela já se fecha: <SearchPaths/>
-    let inside = |node: Node| {
-        let range = node.range();
-        let first = node.first_child()?;
-        (first.range().start > range.start).then_some(first.range().start)
-    };
-    let options = node(find(xml.root_element(), "CompilerOptions")?)?;
-    let item = format!("<{tag} Value=\"{}\"/>", escape(value));
-    let mut result = text.to_owned();
-    let Some(paths) = find(options, "SearchPaths").and_then(node) else {
-        let block = format!("{line}    <SearchPaths>{line}      {item}{line}    </SearchPaths>");
-        result.insert_str(inside(options)?, &block);
-        return Some(result);
-    };
-    let old = find(paths, tag).and_then(node).and_then(|n| n.attribute_node("Value"));
-    match (old, inside(paths)) {
-        (Some(old), _) => result.replace_range(old.range_value(), &escape(value)),
-        (None, Some(at)) => result.insert_str(at, &format!("{line}      {item}")),
-        (None, None) => {
-            let block = format!("<SearchPaths>{line}      {item}{line}    </SearchPaths>");
-            result.replace_range(paths.range(), &block);
-        }
-    }
-    Some(result)
+    let path = ["CompilerOptions", "SearchPaths", "OtherUnitFiles"];
+    let old = value(text, &path).filter(|old| !old.is_empty());
+    set_value(text, &path, &old.map_or(dir.to_owned(), |old| format!("{old};{dir}")))
 }
 
 /// Esta pasta e as de dentro que têm código em Pascal.
@@ -337,19 +287,6 @@ mod tests {
     }
 
     #[test]
-    fn changes_the_search_paths() {
-        assert_eq!(search_paths(OLD, "IncludeFiles"), "");
-        let text = set_search_paths(OLD, "IncludeFiles", "a&b;$(ProjOutDir)").unwrap();
-        let text = set_search_paths(&text, "OtherUnitFiles", r"modules\horse\src").unwrap();
-        assert_eq!(search_paths(&text, "IncludeFiles"), "a&b;$(ProjOutDir)");
-        let text = add_unit_path(&text, "x").unwrap();
-        assert_eq!(search_paths(&text, "OtherUnitFiles"), r"modules\horse\src;x");
-        assert_eq!(read(&text).unit_paths, [folder().join(r"modules\horse\src"), folder().join("x")]);
-        let text = set_search_paths(&text, "OtherUnitFiles", "").unwrap();
-        assert!(read(&text).unit_paths.is_empty());
-    }
-
-    #[test]
     fn renames_the_file_in_its_folder() {
         let util = Path::new(r"C:\dev\comum\util.pas");
         let old = OLD.replace("util.pas\"/>", "util.pas\"/><UnitName Value=\"util\"/>");
@@ -377,6 +314,6 @@ mod tests {
             let text = OLD.replace("<Version Value=\"11\"/>", empty);
             assert_eq!(paths(&add_unit_path(&text, "x").unwrap()), [folder().join("x")], "{empty}");
         }
-        assert!(add_unit_path("<CONFIG/>", "x").is_none());
+        assert!(add_unit_path("nada", "x").is_none());
     }
 }

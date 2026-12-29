@@ -7,15 +7,18 @@ use eframe::egui::{self, Key, RichText, Ui};
 
 use super::pascraft_debug_view::PasCraftDebugView;
 use super::pascraft_designer_view::PasCraftDesignerView;
+use super::pascraft_edit_menu::text_items;
 use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
 use super::pascraft_find_view::{PasCraftFindView, show_results};
 use super::pascraft_history_view::PasCraftHistoryView;
 use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
+use super::pascraft_new_project_view::PasCraftNewProjectView;
 use super::pascraft_new_unit_view::{Kind as NewKind, PasCraftNewUnitView};
-use super::pascraft_options_view::PasCraftOptionsView;
+use super::pascraft_options_view::{PasCraftOptionsView, Page as OptionsPage};
 use super::pascraft_packages_view::PasCraftPackagesView;
-use super::pascraft_paths_view::PasCraftPathsView;
+use super::pascraft_project_view::PasCraftProjectView;
+use super::pascraft_remove_view::PasCraftRemoveView;
 use super::pascraft_rename_view::PasCraftRenameView;
 use super::pascraft_shortcuts_view::pressed;
 use super::pascraft_welcome_view::{Choice, PasCraftWelcomeView};
@@ -28,6 +31,7 @@ use crate::controller::pascraft_debugger::Step;
 use crate::controller::pascraft_designer::{Action, HostStatus};
 use crate::controller::pascraft_lazarus::use_lazarus;
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
+use crate::model::pascraft_extension::Extension;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_options::{EditorOptions, Options};
 use crate::model::pascraft_session::WindowState;
@@ -54,9 +58,13 @@ pub struct PasCraftMainView {
     debug: PasCraftDebugView,
     pub packages: PasCraftPackagesView,
     pub options: PasCraftOptionsView,
+    pub new_project: PasCraftNewProjectView,
     pub new_unit: PasCraftNewUnitView,
     pub rename: PasCraftRenameView,
-    pub paths: PasCraftPathsView,
+    pub remove: PasCraftRemoveView,
+    pub project_options: PasCraftProjectView,
+    /// O projeto do último quadro.
+    last_project: Option<PathBuf>,
     /// Onde estão as abas dos documentos, no último quadro.
     pub tab_places: Vec<egui::Rect>,
     pub history: PasCraftHistoryView,
@@ -66,6 +74,8 @@ pub struct PasCraftMainView {
     applied: Option<Options>,
     /// Os atalhos apertados neste quadro.
     keys: Vec<Shortcut>,
+    /// Os escolhidos no menu do botão direito do editor, para o próximo quadro.
+    menu_keys: Vec<Shortcut>,
     /// Quadros até refazer a moldura da janela, depois de trocar o tema.
     refresh_frame: u8,
     tool: Option<String>,
@@ -119,15 +129,19 @@ impl PasCraftMainView {
             inspector: PasCraftInspectorView::default(),
             debug: PasCraftDebugView::default(),
             packages: PasCraftPackagesView::default(),
+            new_project: PasCraftNewProjectView::default(),
             new_unit: PasCraftNewUnitView::default(),
             rename: PasCraftRenameView::default(),
-            paths: PasCraftPathsView::default(),
+            remove: PasCraftRemoveView::default(),
+            project_options: PasCraftProjectView::default(),
+            last_project: None,
             tab_places: Vec::new(),
             history: PasCraftHistoryView::default(),
             history_of: None,
             options: PasCraftOptionsView::default(),
             applied: None,
             keys: Vec::new(),
+            menu_keys: Vec::new(),
             refresh_frame: 0,
             tool: None,
             palette_filter: String::new(),
@@ -193,16 +207,6 @@ impl PasCraftMainView {
             || ask("Há mudanças que não foram salvas. Descartar todas?")
     }
 
-    fn new_project(&self) -> Option<PathBuf> {
-        self.can_discard().then(|| {
-            rfd::FileDialog::new()
-                .set_title("Novo projeto: escolha uma pasta vazia")
-                .add_filter("Projeto do Lazarus", &["lpi"])
-                .set_file_name("project1.lpi")
-                .save_file()
-        })?
-    }
-
     fn open(&self) -> Option<PathBuf> {
         let file = rfd::FileDialog::new()
             .add_filter("Projetos e código", &["lpi", "lpr", "pas", "pp", "inc", "lfm"])
@@ -214,13 +218,216 @@ impl PasCraftMainView {
         (!replaces || self.can_discard()).then_some(file)
     }
 
+    /// Esc fecha a janela que está na frente, uma por vez, e não chega ao que está atrás.
+    fn escape(&mut self, ctx: &egui::Context) {
+        // Uma lista aberta dentro da janela fecha antes dela
+        if !ctx.input(|i| i.key_pressed(Key::Escape)) || egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        if self.new_project.draft.is_some() {
+            self.new_project.draft = None;
+        } else if self.packages.open {
+            self.packages.open = false;
+        } else if self.remove.draft.is_some() {
+            self.remove.draft = None;
+        } else if self.rename.draft.is_some() {
+            self.rename.draft = None;
+        } else if self.new_unit.draft.is_some() {
+            self.new_unit.draft = None;
+        } else if self.project_options.draft.is_some() {
+            self.project_options.draft = None;
+        } else if self.options.open {
+            self.options.close();
+        } else {
+            self.tool = None;
+            return;
+        }
+        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+    }
+
+    /// A maioria dos itens faz o mesmo que um atalho: o clique vale como a tecla.
+    fn menu_bar(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        let shortcuts = self.workspace.options.options.shortcuts.clone();
+        let mut keys = Vec::new();
+        let mut item = |ui: &mut Ui, text: &str, enabled: bool, shortcut: Shortcut| {
+            let button = egui::Button::new(text).shortcut_text(shortcuts.label(shortcut));
+            if ui.add_enabled(enabled, button).clicked() {
+                keys.push(shortcut);
+                ui.close();
+            }
+        };
+        let plain = |ui: &mut Ui, text: &str, enabled: bool| {
+            let clicked = ui.add_enabled(enabled, egui::Button::new(text)).clicked();
+            if clicked {
+                ui.close();
+            }
+            clicked
+        };
+        let document = self.workspace.document().filter(|_| !self.on_welcome);
+        let has_document = document.is_some();
+        let has_form = document.is_some_and(|d| d.form.is_some());
+        let on_form = document.is_some_and(|d| d.show_form);
+        let code = has_document && !on_form;
+        let has_project = self.workspace.project.is_some();
+        let has_lpi = self.workspace.project.as_ref().is_some_and(|p| {
+            p.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("lpi"))
+        });
+        let busy = self.workspace.is_building();
+        let running = self.workspace.is_running();
+        let paused = self.workspace.debugger.as_ref().is_some_and(|d| d.is_paused());
+        let debugging = self.workspace.debugger.is_some();
+        let can_build = self.workspace.document().is_some() && !busy && !running;
+        let any = has_project || !self.workspace.documents.is_empty();
+
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("Arquivo", |ui| {
+                item(ui, "Novo projeto...", true, Shortcut::NewProject);
+                ui.add_enabled_ui(has_project, |ui| {
+                    ui.menu_button("Novo", |ui| self.new_menu(ui, commands));
+                });
+                item(ui, "Abrir...", true, Shortcut::Open);
+                ui.menu_button("Projetos recentes", |ui| self.recent(ui, commands));
+                ui.separator();
+                item(ui, "Salvar", has_document, Shortcut::Save);
+                item(ui, "Salvar tudo", has_document, Shortcut::SaveAll);
+                ui.separator();
+                item(ui, "Fechar arquivo", has_document, Shortcut::Close);
+                if plain(ui, "Fechar projeto", any && !busy) && self.can_discard() {
+                    commands.push(Command::CloseProject);
+                }
+                ui.separator();
+                if plain(ui, "Sair", true) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("Editar", |ui| {
+                for (text, key, undo) in [("Desfazer", "Ctrl+Z", true), ("Refazer", "Ctrl+Y", false)] {
+                    let button = egui::Button::new(text).shortcut_text(key);
+                    if ui.add_enabled(has_document, button).clicked() {
+                        ui.close();
+                        if on_form {
+                            commands.push(Command::Design(if undo { Action::Undo } else { Action::Redo }));
+                        } else if let Some(index) = self.workspace.active {
+                            let buffer = &mut self.workspace.documents[index].buffer;
+                            if undo { buffer.undo() } else { buffer.redo() }
+                        }
+                    }
+                }
+                ui.separator();
+                if code && let Some(index) = self.workspace.active {
+                    let used = text_items(ui, &mut self.workspace.documents[index].buffer);
+                    self.workspace.reveal_cursor |= used;
+                    ui.separator();
+                }
+                item(ui, "Procurar...", code, Shortcut::Find);
+                item(ui, "Procurar o próximo", code, Shortcut::FindNext);
+                item(ui, "Procurar o anterior", code, Shortcut::FindPrevious);
+                item(ui, "Substituir...", code, Shortcut::Replace);
+                item(ui, "Procurar no projeto...", has_document, Shortcut::FindInProject);
+                ui.separator();
+                item(ui, "Autocompletar", code, Shortcut::Complete);
+                item(ui, "Ir para a declaração", code, Shortcut::Declaration);
+                item(ui, "Ir entre a declaração e o corpo", code, Shortcut::Counterpart);
+                item(ui, "Voltar", code, Shortcut::Back);
+            });
+            ui.menu_button("Exibir", |ui| {
+                item(ui, if on_form { "Código" } else { "Formulário" }, has_form, Shortcut::ToggleForm);
+                if plain(ui, "Histórico do arquivo", has_document) {
+                    self.history_of = self.workspace.document().map(|d| d.id);
+                }
+                item(ui, "Dividir o editor", has_document, Shortcut::Split);
+                ui.separator();
+                item(ui, "Aumentar a letra", code, Shortcut::Bigger);
+                item(ui, "Diminuir a letra", code, Shortcut::Smaller);
+                item(ui, "Tamanho normal da letra", code, Shortcut::NormalSize);
+                ui.separator();
+                if plain(ui, "Página de boas-vindas", true) {
+                    self.show_welcome();
+                }
+            });
+            ui.menu_button("Projeto", |ui| {
+                ui.add_enabled_ui(has_project, |ui| {
+                    ui.menu_button("Adicionar ao projeto", |ui| self.new_menu(ui, commands));
+                });
+                item(ui, "Compilar", can_build, Shortcut::Compile);
+                ui.separator();
+                if let Some(extension) = self.workspace.extension() {
+                    let package = matches!(extension, Extension::Package(_));
+                    let text = if package { "Instalar este pacote na IDE" } else { "Instalar este plugin na IDE" };
+                    if plain(ui, text, !busy) {
+                        commands.push(Command::InstallExtension);
+                        // A janela mostra o andamento e o que entrou na paleta
+                        self.packages.open |= package;
+                    }
+                    ui.separator();
+                }
+                item(ui, "Opções do projeto...", has_lpi, Shortcut::ProjectOptions);
+            });
+            ui.menu_button("Executar", |ui| {
+                item(ui, "Executar", can_build, Shortcut::Run);
+                let text = if debugging { "Continuar" } else { "Depurar" };
+                item(ui, text, can_build || paused, Shortcut::Debug);
+                item(ui, "Pausar", debugging && !paused, Shortcut::Pause);
+                item(ui, "Parar", busy || running, Shortcut::Stop);
+                ui.separator();
+                item(ui, "Próxima linha", paused, Shortcut::StepOver);
+                item(ui, "Entrar na rotina", paused, Shortcut::StepInto);
+                item(ui, "Sair da rotina", paused, Shortcut::StepOut);
+                item(ui, "Continuar até o cursor", paused, Shortcut::RunToCursor);
+                ui.separator();
+                item(ui, "Ponto de parada", code, Shortcut::Breakpoint);
+            });
+            ui.menu_button("Ferramentas", |ui| {
+                item(ui, "Pacotes e plugins...", true, Shortcut::Packages);
+                for plugin in self.workspace.plugins.plugins.iter().filter(|p| !p.menu.is_empty()) {
+                    ui.menu_button(&plugin.manifest.name, |ui| {
+                        for item in &plugin.menu {
+                            if ui.button(&item.title).clicked() {
+                                ui.close();
+                                commands.push(Command::PluginMenu {
+                                    plugin: plugin.file.clone(),
+                                    id: item.id.clone(),
+                                });
+                            }
+                        }
+                    });
+                }
+                ui.separator();
+                item(ui, "Opções da IDE...", true, Shortcut::Options);
+            });
+            ui.menu_button("Ajuda", |ui| {
+                if plain(ui, "Atalhos do teclado", true) {
+                    self.options.page = OptionsPage::Shortcuts;
+                    self.options.open = true;
+                }
+                if plain(ui, "Código e novas versões", true) {
+                    let url = "https://github.com/Rtrevisan20/PasCraft";
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+                ui.separator();
+                let version = concat!("PasCraft ", env!("CARGO_PKG_VERSION"));
+                ui.label(RichText::new(version).color(theme::weak_text()));
+            });
+        });
+        self.keys.extend(keys);
+        if self.keys.contains(&Shortcut::Packages) {
+            self.packages.open = true;
+        }
+        if self.keys.contains(&Shortcut::Options) {
+            self.options.open = !self.options.open;
+        }
+        // Já aberta, continua com o que foi preenchido
+        if self.keys.contains(&Shortcut::ProjectOptions) && self.project_options.draft.is_none() {
+            self.project_options.open(ui.ctx(), &self.workspace);
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
         let keys = self.keys.clone();
         let shortcuts = self.workspace.options.options.shortcuts.clone();
         // Sem espaço para tudo, os botões de arquivo ficam só com o ícone; depois, quase todos
-        let menus = self.workspace.plugins.plugins.iter().any(|p| !p.menu.is_empty());
-        let room = ui.available_width() - if menus { 80.0 } else { 0.0 };
-        let (narrow, tiny) = (room < 1120.0, room < 920.0);
+        let room = ui.available_width();
+        let (narrow, tiny) = (room < 980.0, room < 780.0);
         ui.horizontal(|ui| {
             ui.add_space(4.0);
             let button = |ui: &mut Ui, icon: Tool, text: &str, enabled: bool, shortcut| {
@@ -235,7 +442,7 @@ impl PasCraftMainView {
             };
             let has_document = self.workspace.document().is_some();
             if button(ui, Tool::New, "Novo projeto", true, Shortcut::NewProject) {
-                commands.extend(self.new_project().map(Command::NewProject));
+                self.new_project.open(&self.workspace);
             }
             let has_project = self.workspace.project.is_some();
             ui.add_enabled_ui(has_project, |ui| ui.menu_button("+", |ui| self.new_menu(ui, commands)))
@@ -292,39 +499,6 @@ impl PasCraftMainView {
             }
             if button(ui, Tool::Stop, "Parar", busy || running, Shortcut::Stop) {
                 commands.push(Command::Stop);
-            }
-            ui.separator();
-            let packages = icon_button(ui, false, if tiny { "" } else { "Pacotes" }, |painter, rect| {
-                icons::tool(painter, rect, Tool::Packages);
-            });
-            if packages.on_hover_text("Instalar componentes e plugins").clicked()
-                || keys.contains(&Shortcut::Packages)
-            {
-                self.packages.open = true;
-            }
-            let options = icon_button(ui, false, "", |painter, rect| {
-                icons::tool(painter, rect, Tool::Options);
-            });
-            if options.on_hover_text("Opções: temas, cores, fonte, atalhos").clicked()
-                || keys.contains(&Shortcut::Options)
-            {
-                self.options.open = !self.options.open;
-            }
-            let plugins = &self.workspace.plugins.plugins;
-            if plugins.iter().any(|p| !p.menu.is_empty()) {
-                ui.menu_button("Plugins", |ui| {
-                    for plugin in plugins.iter().filter(|p| !p.menu.is_empty()) {
-                        ui.label(RichText::new(&plugin.manifest.name).small().color(theme::weak_text()));
-                        for item in &plugin.menu {
-                            if ui.button(&item.title).clicked() {
-                                commands.push(Command::PluginMenu {
-                                    plugin: plugin.file.clone(),
-                                    id: item.id.clone(),
-                                });
-                            }
-                        }
-                    }
-                });
             }
             if busy {
                 ui.spinner();
@@ -450,11 +624,19 @@ impl PasCraftMainView {
             ui.label(RichText::new("Nenhum projeto aberto.").color(theme::weak_text()));
             return;
         };
-        ui.label(RichText::new(project.name()).font(bold(14.0)));
+        let (mut options, mut close) = (false, false);
+        let title = egui::Label::new(RichText::new(project.name()).font(bold(14.0)));
+        ui.add(title.sense(egui::Sense::click())).context_menu(|ui| {
+            options |= ui.button("Opções do projeto...").clicked();
+            close |= ui.button("Fechar projeto").clicked();
+            if options || close {
+                ui.close();
+            }
+        });
         ui.add_space(4.0);
         ui.spacing_mut().item_spacing.y = 2.0;
         let active = self.workspace.document().map(|d| &d.path);
-        let mut rename = None;
+        let (mut rename, mut remove) = (None, None);
         for unit in &project.units {
             let name = unit.file_name().unwrap_or_default().to_string_lossy();
             let form = unit.with_extension("lfm").is_file();
@@ -478,18 +660,21 @@ impl PasCraftMainView {
                 }
                 if ui.button("Remover do projeto...").clicked() {
                     ui.close();
-                    let text = format!(
-                        "Tirar {name} do projeto?\n\nEla sai do programa principal e fecha no \
-                         editor. Os arquivos continuam no disco."
-                    );
-                    if ask(&text) {
-                        commands.push(Command::RemoveUnit(unit.clone()));
-                    }
+                    remove = Some(unit.clone());
                 }
             });
         }
+        if let Some(unit) = remove {
+            self.remove.open(&self.workspace, unit);
+        }
         if let Some(unit) = rename {
             self.rename.open_unit(unit);
+        }
+        if options {
+            self.project_options.open(ui.ctx(), &self.workspace);
+        }
+        if close && self.can_discard() {
+            commands.push(Command::CloseProject);
         }
     }
 
@@ -500,10 +685,6 @@ impl PasCraftMainView {
                 if self.workspace.project.is_some() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.menu_button("+ Novo", |ui| self.new_menu(ui, commands));
-                        let hint = "Onde procurar units: Library Path e pastas do projeto";
-                        if ui.button("Pastas").on_hover_text(hint).clicked() {
-                            self.paths.open(&self.workspace);
-                        }
                     });
                 }
             });
@@ -729,7 +910,7 @@ impl PasCraftMainView {
 
     fn welcome(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
         match self.welcome.show(ui, &mut self.workspace) {
-            Some(Choice::New) => commands.extend(self.new_project().map(Command::NewProject)),
+            Some(Choice::New) => self.new_project.open(&self.workspace),
             Some(Choice::Open) => commands.extend(self.open().map(Command::Open)),
             Some(Choice::Recent(file)) => {
                 if self.can_discard() {
@@ -908,6 +1089,7 @@ impl PasCraftMainView {
             execution: execution.as_ref().filter(|e| e.0 == document.path).map(|e| e.1),
             line_changes: options.options.editor.line_changes,
             search: self.find.highlight(),
+            shortcuts: Some(&options.options.shortcuts),
             values: debugger.as_ref().filter(|d| d.is_paused()).map(|d| &d.values),
         };
         let options = &mut options.options.editor;
@@ -927,6 +1109,7 @@ impl PasCraftMainView {
         let requests = editor.show(ui, document, answer, reveal, &marks, options);
         options.font_size += step + requests.font_step;
         commands.extend(requests.question.map(Command::Ask));
+        self.menu_keys.extend(requests.shortcut);
         commands.extend(requests.breakpoint.map(|l| Command::ToggleBreakpoint(Some(l))));
         commands.extend(requests.evaluate.map(Command::Evaluate));
     }
@@ -960,19 +1143,26 @@ impl PasCraftMainView {
         if ui.input(|i| i.viewport().close_requested()) && !self.can_discard() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            self.tool = None;
-        }
 
         let shortcuts = &mut self.workspace.options.options.shortcuts;
         self.options.shortcuts.capture(ui.ctx(), shortcuts);
+        self.escape(ui.ctx());
+        let shortcuts = &self.workspace.options.options.shortcuts;
         self.keys = pressed(ui.ctx(), shortcuts);
+        self.keys.append(&mut self.menu_keys);
 
         let active = self.workspace.document().map(|d| d.id);
         // Ir a um arquivo sai das boas-vindas; sem nenhum aberto, só resta ela
         if active != self.last_active {
             self.last_active = active;
             self.on_welcome = false;
+        }
+        // Um projeto que acabou de abrir fecha as boas-vindas; pelo menu ela volta
+        let project = self.workspace.project.as_ref().map(|p| p.file.clone());
+        if project != self.last_project {
+            self.welcome_tab &= project.is_none();
+            self.project_options.draft = None;
+            self.last_project = project;
         }
         self.welcome_tab |= active.is_none();
         self.on_welcome = self.welcome_tab && (self.on_welcome || active.is_none());
@@ -984,6 +1174,8 @@ impl PasCraftMainView {
             && self.history_of.is_none()
             && self.workspace.document().is_some_and(|d| d.show_form);
         ui.painter().rect_filled(ui.max_rect(), 0.0, theme::chrome());
+        let menus = egui::Panel::top("menus").frame(bar()).show_separator_line(false);
+        menus.show(ui, |ui| self.menu_bar(ui, &mut commands));
         let toolbar = egui::Panel::top("toolbar").frame(bar()).show_separator_line(false);
         toolbar.show(ui, |ui| self.toolbar(ui, &mut commands));
         let status = egui::Panel::bottom("status").frame(bar()).show_separator_line(false);
@@ -1049,9 +1241,17 @@ impl PasCraftMainView {
         let workspace = &mut self.workspace;
         self.packages.show(ui.ctx(), &mut workspace.packages, &workspace.plugins, &mut commands);
 
+        if let Some((folder, name, kind)) = self.new_project.show(ui.ctx())
+            && self.can_discard()
+        {
+            commands.push(Command::NewProject(folder.join(&name).join(name), kind));
+            self.workspace.options.options.projects = Some(folder);
+            self.new_project.draft = None;
+        }
         self.new_unit.show(ui.ctx(), &self.workspace, &mut commands);
         self.rename.show(ui.ctx(), &self.workspace, &mut commands);
-        self.paths.show(ui.ctx(), &self.workspace, &mut commands);
+        self.remove.show(ui.ctx(), &mut commands);
+        self.project_options.show(ui.ctx(), &self.workspace, &mut commands);
         // O nome do formulário não é só dele: o código e o projeto mudam junto
         let design = &self.workspace.designer.design;
         let is_rename = |command: &Command| {
@@ -1073,7 +1273,7 @@ impl PasCraftMainView {
             match command {
                 Command::SearchProject(_) => self.show_results = true,
                 Command::Compile | Command::Run | Command::Debug => self.show_results = false,
-                Command::Activate(_) | Command::Open(_) | Command::NewProject(_) | Command::ShowForm(_)
+                Command::Activate(_) | Command::Open(_) | Command::NewProject(..) | Command::ShowForm(_)
                 | Command::GoTo { .. } | Command::Select { .. } | Command::RestoreVersion(_) => {
                     self.on_welcome = false;
                     self.history_of = None;

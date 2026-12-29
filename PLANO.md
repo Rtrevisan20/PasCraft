@@ -28,7 +28,7 @@
 8. **Edição do dia a dia. Feita.** Substituir, procurar no projeto, reabrir o que estava aberto, linhas modificadas.
 9. **Designer completo. Feito.** Vários de uma vez, copiar e colar, alinhar, menu no formulário, coleções, nós e itens.
 10. **Componentes personalizáveis, protótipo. Feito.** Um botão e um painel: 0,16 ms por botão e 20 ms por um painel de 1920x1080 com sombra.
-11. **Primeira versão para baixar. Em teste.** Instalador, `.zip`, README em inglês, o Free Pascal e a LCL junto com a IDE, pacotes já instalados, formulários herdados, página de boas-vindas editor dividido em dois, adicionar, remover e renomear no projeto, histórico de versões de cada arquivo, pastas de busca (projeto e globais, compatíveis com o Boss), guias de alinhamento e abas que mudam de lugar. O instalador fica por último, com a versão já robusta.
+11. **Primeira versão para baixar. Em teste.** Instalador, `.zip`, README em inglês, o Free Pascal e a LCL junto com a IDE, pacotes já instalados, formulários herdados, projetos de console, página de boas-vindas editor dividido em dois, adicionar, remover e renomear no projeto, menus, opções do projeto (ícone, versão, compilador), histórico de versões de cada arquivo, pastas de busca (projeto e globais, compatíveis com o Boss), guias de alinhamento e abas que mudam de lugar. O instalador fica por último, com a versão já robusta.
 12. **Painéis encaixáveis.** Arrastar, agrupar em abas, esconder na borda e soltar em janela própria, com o comportamento do HDDock.
 
 ## Como vamos trabalhar

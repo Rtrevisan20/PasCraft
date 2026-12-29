@@ -1,6 +1,7 @@
 //! Model: encontra os pacotes do Lazarus que um projeto usa. Só lê.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::pascraft_project::{attribute, expand_macros, items, parse_xml, split_paths};
@@ -185,8 +186,10 @@ impl PackageFinder {
         for tag in ["OtherUnitFiles", "IncludeFiles"] {
             sources.extend(split_paths(&value(tag).unwrap_or_default(), folder, &self.lazarus, ""));
         }
+        let mut units = Vec::new();
         for item in files {
             if let Some(file) = attribute(item, "Filename") {
+                units.push(PathBuf::from(&file));
                 sources.push(folder.join(file).parent().unwrap_or(folder).to_owned());
             }
         }
@@ -195,6 +198,12 @@ impl PackageFinder {
         let compiled = compiled.into_iter().any(|e| {
             e.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("ppu"))
         });
+        // O do Lazarus vem pronto. O de outro lugar pode ter mudado, ou ser de outro FPC
+        let stale = !file.starts_with(&self.lazarus) && self.is_stale(folder, &output, &units);
+        let compiled = compiled && !stale;
+        if stale {
+            result.unit_paths.retain(|path| *path != output);
+        }
         for source in sources {
             if !compiled && source.is_dir() {
                 for list in [&mut result.unit_paths, &mut result.include_paths] {
@@ -220,6 +229,28 @@ impl PackageFinder {
             }
         }
         Ok(())
+    }
+
+    /// As units prontas de um pacote não servem, e há o código delas para compilar.
+    fn is_stale(&self, folder: &Path, output: &Path, units: &[PathBuf]) -> bool {
+        let time = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        // O começo de um .ppu traz o formato e a versão do FPC
+        let version = |path: &Path| {
+            let mut start = [0; 8];
+            std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut start)).ok().map(|()| start)
+        };
+        let forms = self.lazarus.join("lcl").join("units").join(TARGET).join("forms.ppu");
+        let current = version(&forms);
+        units.iter().any(|unit| {
+            let source = folder.join(unit);
+            if !source.extension().is_some_and(|e| e.eq_ignore_ascii_case("pas") || e.eq_ignore_ascii_case("pp")) {
+                return false;
+            }
+            let ready = output.join(unit.file_name().unwrap_or_default()).with_extension("ppu");
+            // Sem o código, só resta usar o que está pronto
+            let (Some(written), Some(built)) = (time(&source), time(&ready)) else { return false };
+            written > built || current.is_some() && version(&ready) != current
+        })
     }
 }
 

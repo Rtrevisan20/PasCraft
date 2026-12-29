@@ -4,6 +4,7 @@ mod common;
 
 use common::{Window, temp_dir};
 use eframe::egui::{Key, Modifiers, Pos2};
+use pascraft::model::pascraft_project::ProjectKind;
 use pascraft::controller::pascraft_workspace::{Command, Split};
 
 fn name(window: &Window, id: Option<u64>) -> String {
@@ -114,7 +115,7 @@ fn the_welcome_tab_does_not_get_in_the_way() {
     let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
     window.key_with(Key::W, ctrl);
     window.settle();
-    window.run(Command::NewProject(dir.join("demo.lpi")));
+    window.run(Command::NewProject(dir.join("demo.lpi"), ProjectKind::Window));
     assert!(window.view.workspace.documents.len() == 1 && window.designer().load_error.is_none());
     // Com ela na tela, fechar fecha a aba, e não o arquivo que está atrás
     window.view.show_welcome();

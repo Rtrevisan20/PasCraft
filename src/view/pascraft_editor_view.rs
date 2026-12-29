@@ -9,14 +9,16 @@ use eframe::egui::{
 };
 
 use super::pascraft_completion_view::PasCraftCompletionView;
+use super::pascraft_edit_menu as menu;
 use super::{pascraft_minimap_view as minimap, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_workspace::Document;
 use crate::model::pascraft_analysis::Completion;
-use crate::model::pascraft_highlight::{State, tokens};
+use crate::model::pascraft_highlight::{Kind, State, tokens};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_options::EditorOptions;
 use crate::model::pascraft_search::Query;
+use crate::model::pascraft_shortcuts::{Shortcut, Shortcuts};
 use crate::model::pascraft_text::{Pos, TextBuffer};
 use crate::model::pascraft_wrap::{Rows, Segment, segment_of, segments};
 
@@ -34,6 +36,8 @@ pub struct EditorMarks<'a> {
     /// Os valores do que já esteve sob o mouse, com o programa parado.
     pub values: Option<&'a HashMap<String, Option<Result<String, String>>>>,
     pub line_changes: bool,
+    /// Para mostrar as teclas no menu do botão direito.
+    pub shortcuts: Option<&'a Shortcuts>,
     /// O texto procurado, para destacar.
     pub search: Option<&'a Query>,
 }
@@ -42,6 +46,8 @@ pub struct EditorMarks<'a> {
 #[derive(Debug, Default)]
 pub struct EditorRequests {
     pub question: Option<Question>,
+    /// Escolhido no menu do botão direito: vale como a tecla.
+    pub shortcut: Option<Shortcut>,
     /// Clique na margem.
     pub breakpoint: Option<usize>,
     /// Expressão sob o mouse, ainda sem valor.
@@ -71,9 +77,19 @@ pub struct PasCraftEditorView {
     wheel: f32,
 }
 
+/// A cor de um trecho. Mais apagada, se um `{$IFDEF}` o deixa fora do programa.
+pub fn code_color(document: &Document, line: usize, byte: usize, kind: Kind) -> egui::Color32 {
+    let (color, at) = (theme::code_color(kind), Pos::new(line, byte));
+    match document.inactive.iter().any(|(from, to)| *from <= at && at < *to) {
+        true => color.lerp_to_gamma(theme::background(), 0.6),
+        false => color,
+    }
+}
+
 fn layout(
     ui: &Ui,
     font: &FontId,
+    index: usize,
     line: &str,
     state: State,
     document: &Document,
@@ -83,7 +99,7 @@ fn layout(
     let mut at = 0;
     for (range, kind) in tokens(line, state, document.language).0 {
         job.append(&line[at..range.start], 0.0, plain.clone());
-        let color = theme::code_color(kind);
+        let color = code_color(document, index, range.start, kind);
         job.append(&line[range.clone()], 0.0, TextFormat::simple(font.clone(), color));
         at = range.end;
     }
@@ -129,7 +145,7 @@ impl PasCraftEditorView {
     /// Distância do começo do texto e linha da tela em que uma posição aparece.
     fn place(&self, ui: &Ui, document: &Document, pos: Pos) -> (f32, usize) {
         let line = &document.buffer.lines()[pos.line];
-        let galley = layout(ui, &self.font, line, State::Code, document);
+        let galley = layout(ui, &self.font, pos.line, line, State::Code, document);
         let parts = segments(line, self.rows.limit());
         let part = segment_of(&parts, pos.byte);
         let x = self.shift(&galley, line, &parts[part]) + x_of(&galley, line, pos.byte);
@@ -140,7 +156,7 @@ impl PasCraftEditorView {
     fn hit(&self, ui: &Ui, document: &Document, x: f32, row: usize) -> Hit {
         let (index, part) = self.rows.line_at(row);
         let line = &document.buffer.lines()[index];
-        let galley = layout(ui, &self.font, line, State::Code, document);
+        let galley = layout(ui, &self.font, index, line, State::Code, document);
         let parts = segments(line, self.rows.limit());
         let last = part + 1 >= parts.len();
         let part = parts[part.min(parts.len() - 1)];
@@ -240,6 +256,16 @@ impl PasCraftEditorView {
                 }
                 moved |= std::mem::take(&mut self.scroll);
                 moved |= !on_gutter && self.mouse(ui, &response, document, text, row);
+                if let Some(shortcuts) = marks.shortcuts {
+                    response.context_menu(|ui| {
+                        let (shortcut, used) = menu::context(ui, &mut document.buffer, shortcuts);
+                        self.requests.shortcut = shortcut;
+                        if used {
+                            response.request_focus();
+                            moved = true;
+                        }
+                    });
+                }
                 if response.has_focus() {
                     ui.memory_mut(|m| {
                         m.set_focus_lock_filter(
@@ -366,6 +392,16 @@ impl PasCraftEditorView {
         let at = ((pointer.y - text.y) / row).max(0.0) as usize;
         let pos = self.hit(ui, document, pointer.x - text.x, at).pos;
         let line = pos.line;
+        if response.secondary_clicked() {
+            response.request_focus();
+            self.completion = None;
+            // Sobre a seleção, o menu vale para ela
+            let inside = |(from, to): (Pos, Pos)| from <= pos && pos <= to;
+            if !document.buffer.selection().is_some_and(inside) {
+                document.buffer.move_to(pos, false);
+            }
+            return false;
+        }
         if response.triple_clicked() {
             let next = Pos::new(line + 1, 0);
             let end = if line + 1 < lines.len() { next } else { document.buffer.end() };
@@ -428,14 +464,12 @@ impl PasCraftEditorView {
                     true
                 }
                 Event::Copy => {
-                    if buffer.selection().is_some() {
-                        ui.ctx().copy_text(buffer.selected_text().replace('\n', "\r\n"));
-                    }
+                    menu::copy(ui, buffer);
                     false
                 }
                 Event::Cut => {
                     if buffer.selection().is_some() {
-                        ui.ctx().copy_text(buffer.selected_text().replace('\n', "\r\n"));
+                        menu::copy(ui, buffer);
                         buffer.insert("");
                     }
                     true
@@ -527,7 +561,7 @@ impl PasCraftEditorView {
                 shapes.push(egui::Shape::rect_filled(band, 0.0, theme::current_line()));
             }
 
-            let galley = layout(ui, &self.font, line, state, document);
+            let galley = layout(ui, &self.font, index, line, state, document);
             let offset = (row - galley.size().y) / 2.0;
             let found = search.as_ref().map(|s| s.matches(line)).unwrap_or_default();
             let cursor_part = segment_of(&parts, cursor.byte);

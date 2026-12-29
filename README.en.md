@@ -32,7 +32,7 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
   whole project, visual line wrap, minimap, changed-line marks and two files side by side.
 - Debugger with breakpoints, stepping, variables, expressions and the call stack.
 - Component packages (`.lpk`) and plugins, which can be written in Pascal.
-- Themes, colors, fonts and keyboard shortcuts, in Lazarus or VS Code style.
+- Themes, colors, fonts and keyboard shortcuts, in Delphi, Lazarus or VS Code style.
 
 ## Build
 

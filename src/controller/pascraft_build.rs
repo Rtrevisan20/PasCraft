@@ -13,7 +13,11 @@ use std::time::{Duration, SystemTime};
 use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc, fpc_command};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::PackageFinder;
-use crate::model::pascraft_project::{Project, project_resource};
+use crate::model::pascraft_project::Project;
+use crate::model::pascraft_resource::{self, project_resource};
+use crate::model::pascraft_settings::Settings;
+use crate::model::pascraft_unit_sync::has_resource;
+use crate::model::pascraft_files::read_text;
 
 pub const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
@@ -202,15 +206,42 @@ fn drop_stale_units(project: &Project) {
     }
 }
 
-/// O Lazarus gera este arquivo ao compilar, então um projeto baixado pode vir sem ele.
+/// Refaz o .res quando o .lpi ou o ícone mudou, como o Lazarus. Os recursos que a pessoa pôs
+/// nele ficam.
 fn create_resource(project: &Project) -> Result<(), String> {
     let res = project.main.with_extension("res");
     let source = std::fs::read(&project.main).unwrap_or_default();
-    let source = String::from_utf8_lossy(&source).to_lowercase();
-    if res.exists() || !source.contains("{$r *.res}") {
+    let name = project.main.file_stem().unwrap_or_default().to_string_lossy();
+    if !has_resource(&String::from_utf8_lossy(&source), &name) {
         return Ok(());
     }
-    std::fs::write(&res, project_resource(project.manifest)).map_err(|e| format!("{}: {e}", res.display()))
+    let failed = |e: std::io::Error| format!("{}: {e}", res.display());
+    let is_project = project.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("lpi"));
+    let lpi = is_project.then(|| read_text(&project.file).ok()).flatten();
+    let Some(lpi) = lpi else {
+        if res.exists() {
+            return Ok(());
+        }
+        return std::fs::write(&res, project_resource(project.manifest)).map_err(failed);
+    };
+    let ico = project.main.with_extension("ico");
+    let time = |path: &Path| path.metadata().and_then(|m| m.modified()).ok();
+    if time(&res).is_some_and(|made| Some(made) > time(&project.file) && Some(made) > time(&ico)) {
+        return Ok(());
+    }
+    let old = std::fs::read(&res).ok();
+    let entries = match &old {
+        // Um arquivo que não entendemos não é nosso para trocar
+        Some(data) => match pascraft_resource::parse(data) {
+            Some(entries) => entries,
+            None => return Ok(()),
+        },
+        None => Vec::new(),
+    };
+    let settings = Settings::read(&lpi);
+    let icon = std::fs::read(&ico).ok();
+    let new = pascraft_resource::update(entries, &settings, &lpi, icon.as_deref());
+    std::fs::write(&res, pascraft_resource::write(&new)).map_err(failed)
 }
 
 /// O programa da pessoa, em execução.

@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::pascraft_files::read_text;
-use super::pascraft_lexer::{TokenKind, read};
+use super::pascraft_lexer::{Place, Source, TokenKind, read};
 use super::pascraft_parser::{Unit, parse};
+use super::pascraft_text::Pos;
 
 /// Pastas do FPC que valem para o Windows de 64 bits, na ordem em que ele procura.
 const RTL: &[&str] = &[
@@ -30,10 +31,11 @@ pub struct Overlay {
     pub text: Arc<str>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Version {
     Disk(SystemTime),
-    Open(u64),
+    /// O texto, e não a revisão: um arquivo reaberto começa a contar de novo.
+    Open(Arc<str>),
 }
 
 #[derive(Default)]
@@ -41,18 +43,22 @@ pub struct Library {
     /// Nome em minúsculas e arquivo.
     units: HashMap<String, PathBuf>,
     includes: HashMap<String, PathBuf>,
+    /// As do projeto e dos pacotes, onde arquivos aparecem e somem.
+    folders: Vec<PathBuf>,
     defines: Vec<String>,
     read: HashMap<PathBuf, (Version, u64, Arc<Unit>)>,
     overlays: Vec<Overlay>,
     /// Muda a cada pergunta, para conferir cada arquivo uma vez só.
     round: u64,
+    /// A última pergunta em que as pastas foram lidas de novo.
+    refreshed: u64,
     names: Option<Vec<String>>,
 }
 
 impl Library {
     /// `folders`: as do projeto e dos pacotes, que têm prioridade sobre o FPC.
     pub fn new(folders: &[PathBuf], fpc_source: &Path, defines: Vec<String>) -> Self {
-        let mut library = Self { defines, ..Default::default() };
+        let mut library = Self { defines, folders: folders.to_vec(), ..Default::default() };
         for folder in folders {
             library.add_folder(folder);
         }
@@ -110,12 +116,34 @@ impl Library {
     /// Começa uma pergunta nova, com os arquivos abertos neste momento.
     pub fn start(&mut self, overlays: Vec<Overlay>) {
         self.round += 1;
-        for overlay in &overlays {
+        self.overlays = overlays;
+        self.add_overlays();
+    }
+
+    fn add_overlays(&mut self) {
+        for overlay in &self.overlays {
             // Um arquivo novo do projeto pode não estar no disco quando o índice foi feito
             let stem = overlay.path.file_stem().unwrap_or_default().to_string_lossy();
             self.units.entry(stem.to_lowercase()).or_insert_with(|| overlay.path.clone());
         }
-        self.overlays = overlays;
+    }
+
+    /// Uma unit pode ter sido criada, renomeada ou apagada depois que o índice foi feito.
+    fn refresh(&mut self) -> bool {
+        if self.refreshed == self.round {
+            return false;
+        }
+        self.refreshed = self.round;
+        let (folders, before) = (self.folders.clone(), self.units.len());
+        self.units.retain(|_, path| !folders.iter().any(|f| path.parent() == Some(f)));
+        for folder in &folders {
+            self.add_folder(folder);
+        }
+        self.add_overlays();
+        if self.units.len() != before {
+            self.names = None;
+        }
+        true
     }
 
     pub fn path(&self, unit: &str) -> Option<&PathBuf> {
@@ -124,6 +152,14 @@ impl Library {
 
     /// O que a unit mostra para as outras.
     pub fn unit(&mut self, name: &str) -> Option<Arc<Unit>> {
+        let found = self.read_unit(name);
+        if found.is_none() && self.refresh() {
+            return self.read_unit(name);
+        }
+        found
+    }
+
+    fn read_unit(&mut self, name: &str) -> Option<Arc<Unit>> {
         let path = self.path(name)?.clone();
         if let Some((_, round, unit)) = self.read.get(&path)
             && *round == self.round
@@ -132,7 +168,7 @@ impl Library {
         }
         let overlay = self.overlays.iter().find(|o| o.path == path).cloned();
         let version = match &overlay {
-            Some(overlay) => Version::Open(overlay.revision),
+            Some(overlay) => Version::Open(overlay.text.clone()),
             None => Version::Disk(std::fs::metadata(&path).and_then(|m| m.modified()).ok()?),
         };
         if let Some((old, round, unit)) = self.read.get_mut(&path)
@@ -156,6 +192,17 @@ impl Library {
         text: &str,
         interface_only: bool,
     ) -> (Unit, Vec<super::pascraft_lexer::Token>) {
+        parse(self.source(path, text, interface_only))
+    }
+
+    /// Os trechos que um `{$IFDEF}` deixa fora do programa.
+    pub fn inactive(&self, path: &Path, text: &str) -> Vec<(Pos, Pos)> {
+        let pos = |place: Place| Pos::new(place.line, place.byte);
+        let parts = self.source(path, text, false).inactive.into_iter();
+        parts.map(|(from, to)| (pos(from), pos(to))).collect()
+    }
+
+    fn source(&self, path: &Path, text: &str, interface_only: bool) -> Source {
         let mut find = |name: &str, from: &Path| {
             let name = name.replace('\\', "/");
             let folder = from.parent().unwrap_or(Path::new(""));
@@ -168,7 +215,7 @@ impl Library {
             let text = read_text(&path).ok()?;
             Some((path, text))
         };
-        parse(read(path, text, &self.defines, interface_only, &mut find))
+        read(path, text, &self.defines, interface_only, &mut find)
     }
 
     /// Os nomes das units, como cada uma se declara. Abre os arquivos só na primeira vez.

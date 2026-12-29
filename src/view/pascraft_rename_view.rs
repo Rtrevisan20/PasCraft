@@ -127,7 +127,6 @@ impl PasCraftRenameView {
                         done = true;
                     }
                     done |= ui.button("Cancelar").clicked();
-                    done |= ui.input(|i| i.key_pressed(egui::Key::Escape));
                 });
             });
         if done || !open {

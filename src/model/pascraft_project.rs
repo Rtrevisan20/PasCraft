@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 use roxmltree::{Document, Node};
 
+use super::pascraft_extension as extension;
+use super::pascraft_icon::default_icon;
+use super::pascraft_resource::{self, update};
+use super::pascraft_settings::Settings;
 use super::pascraft_files;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -288,56 +292,170 @@ pub fn add_packages(text: &str, packages: &[(String, Option<PathBuf>)]) -> Optio
     (new.len() == old.len() + missing.len()).then_some(result)
 }
 
-/// Um .res vazio ou com o manifesto que liga os controles modernos do Windows.
-pub fn project_resource(with_manifest: bool) -> Vec<u8> {
-    let manifest = include_bytes!("../../host/PasCraftHost.manifest");
-    let mut res = Vec::new();
-    let mut entry = |data: &[u8], kind: u16, name: u16, flags: u16| {
-        res.extend((data.len() as u32).to_le_bytes());
-        res.extend(32u32.to_le_bytes());
-        for id in [0xFFFF, kind, 0xFFFF, name] {
-            res.extend(id.to_le_bytes());
-        }
-        res.extend(0u32.to_le_bytes());
-        res.extend(flags.to_le_bytes());
-        res.extend([0; 10]); // idioma, versão e características
-        res.extend(data);
-        res.resize(res.len().next_multiple_of(4), 0);
-    };
-    entry(&[], 0, 0, 0); // todo .res de 32 bits começa com uma entrada vazia
-    if with_manifest {
-        entry(manifest, 24, 1, 0x1030);
-    }
-    res
+/// O que um projeto novo é.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum ProjectKind {
+    /// Um programa com janelas, da LCL.
+    #[default]
+    Window,
+    Console,
+    /// Componentes para a paleta, com um programa que os experimenta.
+    Package,
+    /// Um programa que acrescenta comandos à IDE.
+    Plugin,
 }
 
-/// Cria um projeto com um formulário vazio. Recusa se algum arquivo já existir.
-pub fn create_project(file: &Path) -> Result<(), String> {
-    let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+/// Os arquivos de um projeto novo, na ordem em que são mostrados.
+pub fn project_files(name: &str, kind: ProjectKind) -> Vec<(String, Vec<u8>)> {
+    let text = |text: String| text.replace("\r\n", "\n").replace('\n', "\r\n").into_bytes();
+    match kind {
+        ProjectKind::Window | ProjectKind::Console => program_files(name, kind),
+        ProjectKind::Plugin => {
+            // A biblioteca faz parte do projeto: dá para abrir e ver o que ela oferece
+            let library = listed_unit("PasCraftPlugin.pas", "PasCraftPlugin");
+            let lpi = project_xml(name, ProjectKind::Console)
+                .replacen("    </Units>", &format!("{library}    </Units>"), 1);
+            vec![
+                (format!("{name}.lpi"), text(lpi)),
+                (format!("{name}.lpr"), text(extension::plugin_source(name))),
+                ("plugin.json".into(), text(extension::plugin_manifest(name))),
+                ("PasCraftPlugin.pas".into(), text(extension::PLUGIN_LIBRARY.into())),
+            ]
+        }
+        ProjectKind::Package => {
+            let (controls, register) = (extension::control_unit(name), extension::register_unit(name));
+            let mut files = vec![
+                (format!("{name}.lpk"), text(extension::package_xml(name))),
+                (format!("{controls}.pas"), text(extension::control_source(name))),
+                (format!("{register}.pas"), text(extension::register_source(name))),
+            ];
+            let units = [&controls, &register].map(|u| listed_unit(&format!("../{u}.pas"), u)).concat();
+            let package = format!(
+                "      <Item>\n        <DefaultFilename Value=\"../{name}.lpk\"/>\n        \
+                 <PackageName Value=\"{name}\"/>\n      </Item>\n    </RequiredPackages>"
+            );
+            for (file, data) in program_files(&test_name(name), ProjectKind::Window) {
+                let plain = || String::from_utf8_lossy(&data).replace("\r\n", "\n");
+                let data = match file.rsplit_once('.').map_or("", |(_, e)| e) {
+                    "lpi" => text(
+                        plain()
+                            .replacen("    </RequiredPackages>", &package, 1)
+                            .replacen("    </Units>", &format!("{units}    </Units>"), 1),
+                    ),
+                    "lpr" => text(plain().replacen(
+                        "Forms, Unit1;",
+                        &format!("Forms, Unit1, {controls}, {register};"),
+                        1,
+                    )),
+                    "pas" => text(extension::test_form_source(name)),
+                    "lfm" => text(plain().replacen("\nend", "\n  OnCreate = FormCreate\nend", 1)),
+                    _ => data,
+                };
+                files.push((format!("{}/{file}", extension::TEST_FOLDER), data));
+            }
+            files
+        }
+    }
+}
+
+fn test_name(package: &str) -> String {
+    format!("Teste{package}")
+}
+
+/// O arquivo que a IDE abre depois de criar `file`.
+pub fn project_to_open(file: &Path, kind: ProjectKind) -> PathBuf {
+    if kind != ProjectKind::Package {
+        return file.with_extension("lpi");
+    }
+    let name = test_name(&file.file_stem().unwrap_or_default().to_string_lossy());
+    file.with_file_name(extension::TEST_FOLDER).join(name).with_added_extension("lpi")
+}
+
+fn listed_unit(file: &str, unit: &str) -> String {
+    format!(
+        "      <Unit>\n        <Filename Value=\"{file}\"/>\n        <IsPartOfProject Value=\"True\"/>\n        \
+         <UnitName Value=\"{unit}\"/>\n      </Unit>\n"
+    )
+}
+
+fn program_files(name: &str, kind: ProjectKind) -> Vec<(String, Vec<u8>)> {
+    let lpi = project_xml(name, kind);
+    let resource = {
+        let settings = Settings::read(&lpi);
+        pascraft_resource::write(&update(Vec::new(), &settings, &lpi, Some(default_icon())))
+    };
+    let text = |text: String| text.replace('\n', "\r\n").into_bytes();
+    let mut files = vec![
+        (format!("{name}.lpi"), text(lpi)),
+        (format!("{name}.lpr"), text(program_source(name, kind))),
+        (format!("{name}.ico"), default_icon().to_vec()),
+        (format!("{name}.res"), resource),
+    ];
+    if kind == ProjectKind::Window {
+        files.push(("unit1.pas".into(), text(new_form_unit("Unit1", "Form1"))));
+        files.push(("unit1.lfm".into(), text(new_form_lfm("Form1"))));
+    }
+    files
+}
+
+/// Por que não dá para criar este projeto.
+pub fn check_new_project(file: &Path, kind: ProjectKind) -> Result<(), String> {
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    if name.is_empty() {
+        return Err("Dê um nome ao projeto.".into());
+    }
     if !pascraft_files::is_free_name(&name) {
         return Err(format!("\"{name}\" não serve como nome de programa em Pascal."));
     }
-    if name.eq_ignore_ascii_case("unit1") {
+    if kind == ProjectKind::Window && name.eq_ignore_ascii_case("unit1") {
         return Err("Unit1 já é o nome do primeiro formulário. Escolha outro.".into());
     }
+    if kind == ProjectKind::Plugin && name.eq_ignore_ascii_case("PasCraftPlugin") {
+        return Err("PasCraftPlugin já é o nome da biblioteca dos plugins. Escolha outro.".into());
+    }
     let folder = file.parent().unwrap_or(Path::new(""));
-    let files = [
-        (file.with_extension("lpi"), project_xml(&name)),
-        (file.with_extension("lpr"), program_source(&name)),
-        (folder.join("unit1.pas"), new_form_unit("Unit1", "Form1")),
-        (folder.join("unit1.lfm"), new_form_lfm("Form1")),
-    ];
-    let res = file.with_extension("res");
-    if let Some(existing) =
-        files.iter().map(|(path, _)| path).chain([&res]).find(|path| path.exists())
-    {
-        return Err(format!("{} já existe. Escolha uma pasta vazia.", existing.display()));
+    if !folder.is_absolute() {
+        return Err("Escolha a pasta onde o projeto vai ficar.".into());
     }
+    let mut names = match kind {
+        ProjectKind::Window | ProjectKind::Console => {
+            ["lpi", "lpr", "ico", "res"].map(|e| file.with_extension(e)).to_vec()
+        }
+        ProjectKind::Plugin => {
+            let own = ["lpi", "lpr"].map(|e| file.with_extension(e));
+            let fixed = ["plugin.json", "PasCraftPlugin.pas"].map(|n| folder.join(n));
+            own.into_iter().chain(fixed).collect()
+        }
+        ProjectKind::Package => {
+            let units = [extension::control_unit(&name), extension::register_unit(&name)];
+            let units = units.map(|u| folder.join(u).with_added_extension("pas"));
+            let own = [file.with_extension("lpk"), folder.join(extension::TEST_FOLDER)];
+            own.into_iter().chain(units).collect()
+        }
+    };
+    if kind == ProjectKind::Window {
+        names.extend(["unit1.pas", "unit1.lfm"].map(|n| folder.join(n)));
+    }
+    match names.iter().find(|path| path.exists()) {
+        Some(path) => Err(format!("{} já existe. Escolha outro nome ou outra pasta.", path.display())),
+        None => Ok(()),
+    }
+}
+
+/// Cria um projeto, e a pasta dele. Recusa se algum arquivo já existir.
+pub fn create_project(file: &Path, kind: ProjectKind) -> Result<(), String> {
+    check_new_project(file, kind)?;
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    let folder = file.parent().unwrap_or(Path::new(""));
     let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
-    for (path, text) in &files {
-        std::fs::write(path, text.replace('\n', "\r\n")).map_err(|e| failed(path, e))?;
+    std::fs::create_dir_all(folder).map_err(|e| failed(folder, e))?;
+    for (name, data) in project_files(&name, kind) {
+        let path = folder.join(name);
+        let parent = path.parent().unwrap_or(folder);
+        std::fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
+        std::fs::write(&path, data).map_err(|e| failed(&path, e))?;
     }
-    std::fs::write(&res, project_resource(true)).map_err(|e| failed(&res, e))
+    Ok(())
 }
 
 /// Um formulário do projeto de que outro pode herdar.
@@ -406,7 +524,13 @@ pub fn new_form_unit(unit: &str, form: &str) -> String {
     )
 }
 
-fn program_source(name: &str) -> String {
+fn program_source(name: &str, kind: ProjectKind) -> String {
+    if kind == ProjectKind::Console {
+        return format!(
+            "program {name};\n\n{{$mode objfpc}}{{$H+}}\n\nuses\n  {{$IFDEF UNIX}}\n  cthreads,\n  \
+             {{$ENDIF}}\n  Classes, SysUtils;\n\n{{$R *.res}}\n\nbegin\n  WriteLn('Meu primeiro programa.');\nend.\n"
+        );
+    }
     format!(
         "program {name};\n\n{{$mode objfpc}}{{$H+}}\n\nuses\n  {{$IFDEF UNIX}}\n  cthreads,\n  \
          {{$ENDIF}}\n  Interfaces, // widgetset da LCL\n  Forms, Unit1;\n\n{{$R *.res}}\n\nbegin\n  \
@@ -415,7 +539,31 @@ fn program_source(name: &str) -> String {
     )
 }
 
-fn project_xml(name: &str) -> String {
+const LCL_PACKAGE: &str = r#"    <RequiredPackages>
+      <Item>
+        <PackageName Value="LCL"/>
+      </Item>
+    </RequiredPackages>
+"#;
+
+const FORM_UNIT: &str = r#"      <Unit>
+        <Filename Value="unit1.pas"/>
+        <IsPartOfProject Value="True"/>
+        <ComponentName Value="Form1"/>
+        <HasResources Value="True"/>
+        <ResourceBaseClass Value="Form"/>
+        <UnitName Value="Unit1"/>
+      </Unit>
+"#;
+
+fn project_xml(name: &str, kind: ProjectKind) -> String {
+    let window = kind == ProjectKind::Window;
+    let (graphical, packages, form) = if window {
+        ("True", LCL_PACKAGE, FORM_UNIT)
+    } else {
+        ("False", "", "")
+    };
+    let manifest = if window { "\n      <UseXPManifest Value=\"True\"/>" } else { "" };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <CONFIG>
@@ -424,8 +572,8 @@ fn project_xml(name: &str) -> String {
     <General>
       <SessionStorage Value="InProjectDir"/>
       <Title Value="{name}"/>
-      <ResourceType Value="res"/>
-      <UseXPManifest Value="True"/>
+      <ResourceType Value="res"/>{manifest}
+      <Icon Value="0"/>
     </General>
     <BuildModes>
       <Item Name="Default" Default="True"/>
@@ -436,25 +584,12 @@ fn project_xml(name: &str) -> String {
     <RunParams>
       <FormatVersion Value="2"/>
     </RunParams>
-    <RequiredPackages>
-      <Item>
-        <PackageName Value="LCL"/>
-      </Item>
-    </RequiredPackages>
-    <Units>
+{packages}    <Units>
       <Unit>
         <Filename Value="{name}.lpr"/>
         <IsPartOfProject Value="True"/>
       </Unit>
-      <Unit>
-        <Filename Value="unit1.pas"/>
-        <IsPartOfProject Value="True"/>
-        <ComponentName Value="Form1"/>
-        <HasResources Value="True"/>
-        <ResourceBaseClass Value="Form"/>
-        <UnitName Value="Unit1"/>
-      </Unit>
-    </Units>
+{form}    </Units>
   </ProjectOptions>
   <CompilerOptions>
     <Version Value="11"/>
@@ -468,7 +603,7 @@ fn project_xml(name: &str) -> String {
     <Linking>
       <Options>
         <Win32>
-          <GraphicApplication Value="True"/>
+          <GraphicApplication Value="{graphical}"/>
         </Win32>
       </Options>
     </Linking>
@@ -486,7 +621,7 @@ mod tests {
     fn reads_the_hidden_messages() {
         let other = "  <CompilerOptions>\n    <Other><CompilerMessages><IgnoredMessages idx5024=\"True\" \
                      idx5028=\"False\" idx4046=\"True\"/></CompilerMessages></Other>";
-        let text = project_xml("demo").replacen("  <CompilerOptions>", other, 1);
+        let text = project_xml("demo", ProjectKind::Window).replacen("  <CompilerOptions>", other, 1);
         let options = Project::parse(&text, Path::new("p.lpi"), Path::new("")).unwrap().options;
         let hidden: Vec<_> = options.iter().filter(|o| o.starts_with("-vm")).collect();
         assert_eq!(hidden, ["-vm5024", "-vm4046"]);
@@ -495,7 +630,7 @@ mod tests {
     #[test]
     fn reads_its_own_project() {
         let file = Path::new(r"C:\x\demo.lpi");
-        let p = Project::parse(&project_xml("demo"), file, Path::new(r"C:\lazarus")).unwrap();
+        let p = Project::parse(&project_xml("demo", ProjectKind::Window), file, Path::new(r"C:\lazarus")).unwrap();
         assert_eq!(p.main, Path::new(r"C:\x\demo.lpr"));
         assert_eq!(p.units.len(), 2);
         assert_eq!(p.executable, Path::new(r"C:\x\demo.exe"));
@@ -509,7 +644,7 @@ mod tests {
     fn turns_optimization_off() {
         let level = r#"<CodeGeneration><Optimizations><OptimizationLevel Value="0"/></Optimizations></CodeGeneration>"#;
         let old = "</CompilerOptions>";
-        let xml = project_xml("demo").replacen(old, &format!("{level}{old}"), 1);
+        let xml = project_xml("demo", ProjectKind::Window).replacen(old, &format!("{level}{old}"), 1);
         assert!(xml.contains(level));
         let p = Project::parse(&xml, Path::new("demo.lpi"), Path::new("")).unwrap();
         assert!(p.options.contains(&"-O-".to_owned()), "{:?}", p.options);
@@ -521,7 +656,7 @@ mod tests {
         let read = |text: &str| {
             Project::parse(text, Path::new(r"C:\p.lpi"), Path::new("")).unwrap().packages
         };
-        let modern = project_xml("demo");
+        let modern = project_xml("demo", ProjectKind::Window);
         let result = add_packages(&modern, &new).unwrap();
         assert_eq!(read(&result)[1], ("A&B".to_owned(), Some(PathBuf::from(r"D:\x.lpk"))));
         assert!(add_packages(&result, &new).is_none(), "uma vez só");

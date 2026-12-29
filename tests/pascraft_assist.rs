@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
 use eframe::egui::{Key, Modifiers};
+use pascraft::controller::pascraft_assistant::Question;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
 use pascraft::model::pascraft_text::Pos;
@@ -194,6 +195,9 @@ fn shows_errors_while_typing() {
     assert_eq!(check(&mut window)[0].0, line + 1);
 
     // Corrigido: some
+    let line = find(&window, "Captio").line + 1;
+    window.view.workspace.run(Command::GoTo { file: dir.join("unit1.pas"), line, column: 1 });
+    window.settle();
     click_on(&mut window, "Captio");
     window.double_click({
         let pos = find(&window, "Captio");
@@ -226,5 +230,104 @@ fn shows_errors_while_typing() {
         e.file_name().to_string_lossy().starts_with(&mark) && e.path().join("src/demo.lpr").exists()
     });
     assert!(!left, "a pasta temporária foi apagada");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// O que Ctrl+Espaço traz depois de `text`, escrito no fim de `Form1Create`.
+fn completes(window: &mut Window, file: &std::path::Path, text: &str) -> usize {
+    window.run(Command::Open(file.to_owned()));
+    let line = window.code().lines().position(|l| l.contains("begin")).unwrap() + 2;
+    window.run(Command::GoTo { file: file.to_owned(), line, column: 1 });
+    let index = window.view.workspace.active.unwrap();
+    window.view.workspace.documents[index].buffer.insert(text);
+    window.view.workspace.run(Command::Ask(Question::Complete));
+    let start = Instant::now();
+    let found = loop {
+        window.view.workspace.poll();
+        if let Some((_, completion)) = window.view.workspace.completion.take() {
+            break completion.items.len();
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "sem resposta");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    window.view.workspace.documents[index].buffer.undo();
+    found
+}
+
+/// Units que mudam de nome, aparecem no disco ou são reabertas não deixam a lista vazia.
+#[test]
+fn completion_follows_the_units_of_the_project() {
+    let dir = temp_dir("assist-units");
+    let mut window = Window::new_project(&dir);
+    let main = dir.join("unit1.pas");
+    let unit = |name: &str, field: &str| {
+        format!("unit {name};\n{{$mode objfpc}}{{$H+}}\ninterface\ntype\n  TLoja = class\n    {field}: TObject;\n  \
+                 end;\nvar\n  Loja: TLoja;\nimplementation\nend.\n")
+    };
+    let edit = |window: &mut Window, old: &str, new: &str| {
+        let index = window.view.workspace.active.unwrap();
+        let text = window.code().replacen(old, new, 1);
+        let buffer = &mut window.view.workspace.documents[index].buffer;
+        buffer.select_all();
+        buffer.insert(&text);
+    };
+    window.run(Command::Open(main.clone()));
+    edit(&mut window, "{$R *.lfm}", "{$R *.lfm}\n\nprocedure Teste;\nbegin\n\nend;");
+    edit(&mut window, "Dialogs;", "Dialogs, ULoja;");
+    assert_eq!(completes(&mut window, &main, "Loja."), 0, "a unit ainda não existe");
+
+    // Copiada para a pasta por fora da IDE
+    std::fs::write(dir.join("uloja.pas"), unit("ULoja", "Dono")).unwrap();
+    assert!(completes(&mut window, &main, "Loja.") > 1);
+
+    // Reaberta e mudada: a contagem das mudanças recomeça
+    for field in ["Primeiro", "Segundo"] {
+        window.run(Command::Open(dir.join("uloja.pas")));
+        edit(&mut window, "Dono", field);
+        assert!(completes(&mut window, &main, &format!("Loja.{field}.")) > 1, "{field}");
+        let documents = &window.view.workspace.documents;
+        let index = documents.iter().position(|d| d.name() == "uloja.pas").unwrap();
+        window.run(Command::Close(index));
+    }
+
+    // Trocou de nome, e está fechada
+    std::fs::rename(dir.join("uloja.pas"), dir.join("umercado.pas")).unwrap();
+    std::fs::write(dir.join("umercado.pas"), unit("UMercado", "Dono")).unwrap();
+    window.run(Command::Open(main.clone()));
+    edit(&mut window, "ULoja", "UMercado");
+    assert!(completes(&mut window, &main, "Loja.") > 1);
+    drop(window);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// O bloco apagado usa as definições do projeto, e acompanha o que é escrito.
+#[test]
+fn dims_what_will_not_be_compiled() {
+    let dir = temp_dir("ifdef");
+    let mut window = Window::new_project(&dir);
+    let main = dir.join("unit1.pas");
+    window.run(Command::Open(main.clone()));
+    let index = window.view.workspace.active.unwrap();
+    let text = window.code().replace(
+        "{$R *.lfm}",
+        "{$R *.lfm}\n{$IFDEF LCL}\n// um\n{$ELSE}\n// dois\n{$ENDIF}\n{$IFDEF MEU}\n// tres\n{$ENDIF}",
+    );
+    window.view.workspace.documents[index].buffer.select_all();
+    window.view.workspace.documents[index].buffer.insert(&text);
+    let dimmed = |window: &mut Window| {
+        window.settle();
+        let document = window.document();
+        let lines = document.buffer.lines().iter().enumerate();
+        let inside = |line: usize| document.inactive.iter().any(|(a, b)| a.line < line && line < b.line);
+        lines.filter(|(i, l)| l.starts_with("//") && inside(*i)).map(|(_, l)| l.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(dimmed(&mut window), ["// dois", "// tres"]);
+
+    window.run(Command::SaveAll { overwrite: true });
+    let mut settings = window.view.workspace.settings().unwrap();
+    settings.custom = "-dMEU".into();
+    window.run(Command::SetProject(Box::new(settings), Default::default()));
+    assert_eq!(dimmed(&mut window), ["// dois"], "a opção do projeto vale");
+    drop(window);
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -192,6 +192,7 @@ fn changes_the_shortcuts() {
     // Esc desiste
     window.view.options.shortcuts.wait_for(Shortcut::Find);
     window.key(Key::Escape);
+    assert!(window.view.options.open, "só a espera acaba");
     window.key_with(Key::K, Modifiers::COMMAND);
     assert_eq!(options(&mut window).shortcuts.label(Shortcut::Find), "Ctrl+F");
     drop(window);
@@ -218,6 +219,53 @@ fn fonts_have_every_symbol() {
             assert!(window.ctx.fonts_mut(|f| f.has_glyph(&font, symbol)), "{symbol} {font:?}");
         }
     }
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Esc fecha as janelas de configuração, uma por vez, mesmo com o cursor em um campo.
+#[test]
+fn escape_closes_the_windows() {
+    use pascraft::model::pascraft_project::ProjectKind;
+    use pascraft::view::pascraft_new_unit_view::Kind;
+    let dir = temp_dir("esc");
+    let mut window = open(&dir);
+    window.run(Command::NewProject(dir.join("app").join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+
+    window.view.options.open = true;
+    window.settle();
+    window.key_with(Key::F11, Modifiers::COMMAND | Modifiers::SHIFT);
+    assert!(window.view.project_options.draft.is_some());
+    window.settle();
+    let title = window.find_text("Título").unwrap();
+    window.click(title + eframe::egui::vec2(200.0, 0.0));
+    window.key(Key::Escape);
+    assert!(window.view.project_options.draft.is_none());
+    assert!(window.view.options.open, "uma por vez");
+    // A lista aberta fecha antes da janela
+    window.settle();
+    let theme = window.find_text("Tema").unwrap();
+    window.click(theme + eframe::egui::vec2(200.0, 0.0));
+    window.settle();
+    window.key(Key::Escape);
+    assert!(window.view.options.open);
+    window.settle();
+    window.key(Key::Escape);
+    assert!(!window.view.options.open);
+
+    window.view.packages.open = true;
+    window.settle();
+    window.key(Key::Escape);
+    assert!(!window.view.packages.open);
+    window.view.new_project.open(&window.view.workspace);
+    window.settle();
+    window.key(Key::Escape);
+    assert!(window.view.new_project.draft.is_none());
+    window.view.new_unit.open(Kind::Unit, &window.view.workspace);
+    window.settle();
+    window.key(Key::Escape);
+    assert!(window.view.new_unit.draft.is_none());
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -8,7 +8,8 @@ use super::pascraft_build::{Build, BuildEvent};
 use super::pascraft_designer::Wake;
 use crate::model::pascraft_files::write_text;
 use crate::model::pascraft_messages::{Message, Severity};
-use crate::model::pascraft_project::{Project, project_resource};
+use crate::model::pascraft_project::Project;
+use crate::model::pascraft_resource::project_resource;
 
 /// Um arquivo como está na tela.
 pub struct OpenFile {
@@ -39,6 +40,13 @@ pub struct Checked {
     pub messages: Vec<Message>,
 }
 
+/// Apaga o que o FPC gerou para uma unit. O código não é tocado.
+pub fn remove_compiled(folder: &Path, unit: &str) {
+    for extension in ["ppu", "o", "or", "obj", "rst", "rsj", "lfm", "res"] {
+        let _ = std::fs::remove_file(folder.join(format!("{unit}.{extension}")));
+    }
+}
+
 fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
     if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
         return Ok(());
@@ -57,6 +65,14 @@ impl PasCraftCheck {
 
     pub fn cancel(&mut self) {
         self.running = None;
+    }
+
+    /// Esquece uma unit que foi compilada aqui: o FPC a usaria mesmo sem o código.
+    pub fn forget(&mut self, unit: &str) {
+        self.cancel();
+        if let Some(folder) = &self.folder {
+            remove_compiled(&folder.join("units"), unit);
+        }
     }
 
     /// `main`: o arquivo a verificar. `others`: os outros que têm mudanças não salvas.

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use common::{Window, temp_dir};
 use pascraft::controller::pascraft_designer::Action;
 use pascraft::controller::pascraft_lazarus::lazarus_dir;
+use pascraft::model::pascraft_project::ProjectKind;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
 
@@ -69,7 +70,7 @@ fn window(dir: &Path) -> Window {
     let project = dir.join("projeto");
     std::fs::create_dir_all(&project).unwrap();
     let mut window = Window::with_config(&dir.join("config"));
-    window.run(Command::NewProject(project));
+    window.run(Command::NewProject(project, ProjectKind::Window));
     window.settle();
     window
 }

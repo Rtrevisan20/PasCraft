@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 use pascraft::controller::pascraft_designer::{Action, PasCraftDesigner};
+use pascraft::model::pascraft_project::ProjectKind;
 use pascraft::controller::pascraft_workspace::{Command, Document, PasCraftWorkspace};
 use pascraft::view::pascraft_main_view::PasCraftMainView;
 
@@ -26,7 +27,7 @@ impl Window {
 
     pub fn new_project(folder: &std::path::Path) -> Self {
         let mut window = Self::empty();
-        window.run(Command::NewProject(folder.join("demo.lpi")));
+        window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
         assert_eq!(window.view.workspace.status, "");
         window
     }

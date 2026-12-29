@@ -71,6 +71,8 @@ pub struct Completion {
     /// Começo da palavra que está sendo escrita.
     pub start: Pos,
     pub items: Vec<Item>,
+    /// Por que não há o que mostrar. Vazio: há.
+    pub reason: String,
 }
 
 /// Onde uma declaração está.
@@ -158,9 +160,10 @@ impl<'a> Analysis<'a> {
         let Some(line) = self.lines.get(cursor.line).copied() else { return Completion::default() };
         let Some(before) = line.get(..cursor.byte) else { return Completion::default() };
         let start = Pos::new(cursor.line, before.trim_end_matches(is_word).len());
-        let mut result = Completion { start, items: Vec::new() };
+        let mut result = Completion { start, ..Default::default() };
         if self.in_comment(cursor) || before[start.byte..].starts_with(|c: char| c.is_ascii_digit())
         {
+            result.reason = "Em comentários, textos e números não há o que completar.".into();
             return result;
         }
         // As partes antes da palavra
@@ -168,7 +171,17 @@ impl<'a> Analysis<'a> {
         let mut list = List::default();
         let previous = end.checked_sub(1).map(|i| self.tokens[i].clone());
         if previous.as_ref().is_some_and(|t| t.is(".")) {
-            self.after_dot(end - 1, &mut list);
+            let dot = end - 1;
+            self.after_dot(dot, &mut list);
+            // O ponto ficou em uma linha pela metade: aqui pode começar outra coisa
+            if self.tokens[dot].place.line != cursor.line {
+                self.visible(end, cursor, false, &mut list);
+            }
+            if list.items.is_empty() {
+                let start = self.chain_start(dot);
+                let text: String = self.tokens[start..dot].iter().map(|t| &*t.text).collect();
+                result.reason = format!("Não encontrei o que é \"{text}\" aqui.");
+            }
         } else if self.in_uses(end) {
             for name in self.library.unit_names() {
                 list.add(name, "", SymbolKind::Unit, 0);
@@ -181,6 +194,11 @@ impl<'a> Analysis<'a> {
         }
         result.items = list.items;
         result.items.sort_by_cached_key(|i| (i.rank, i.name.to_lowercase()));
+        let typed = &before[start.byte..];
+        let fits = |item: &Item| item.name.to_lowercase().contains(&typed.to_lowercase());
+        if result.reason.is_empty() && !result.items.iter().any(fits) {
+            result.reason = format!("Nenhum nome daqui contém \"{typed}\".");
+        }
         result
     }
 
@@ -968,12 +986,23 @@ impl<'a> Analysis<'a> {
     // ---- listas ----
 
     fn after_dot(&mut self, dot: usize, list: &mut List) {
-        let start = self.chain_start(dot);
+        let mut start = self.chain_start(dot);
         if start == dot {
             return;
         }
         let routine = self.routine_at(pos(self.tokens[dot].place));
-        match self.evaluate(start, dot).0 {
+        let mut value = self.evaluate(start, dot).0;
+        // Uma linha acima terminada em ponto ainda não faz parte desta
+        while matches!(value, Value::Unknown)
+            && let Some(next) = (start + 1..dot).find(|&i| {
+                self.tokens[i - 1].is(".")
+                    && self.tokens[i].place.line != self.tokens[i - 1].place.line
+            })
+        {
+            start = next;
+            value = self.evaluate(start, dot).0;
+        }
+        match value {
             Value::Unknown => {}
             Value::Unit(unit) => {
                 for symbol in &unit.symbols {
@@ -1166,6 +1195,18 @@ procedure TLista.Faz(Param: TRec); var Local: Byte; begin ";
 
     fn at(code: &str) -> Vec<String> {
         names(&format!("{TYPES}{code} end; end."))
+    }
+
+    #[test]
+    fn an_unfinished_line_above_does_not_get_in_the_way() {
+        assert!(at("O.\n  L.|").contains(&"Itens".to_owned()));
+        assert!(at("O.\n  L.Pega(1).|").contains(&"Dono".to_owned()));
+        let both = at("O.\n  |");
+        assert!(both.contains(&"Nome".to_owned()) && both.contains(&"Local".to_owned()));
+        let reason = |code: &str| ask(&format!("{TYPES}{code} end; end."), |a, c| a.complete(c)).reason;
+        assert_eq!(reason("Nada.|"), "Não encontrei o que é \"Nada\" aqui.");
+        assert_eq!(reason("Zzz|"), "Nenhum nome daqui contém \"Zzz\".");
+        assert!(reason("// O.|\n").starts_with("Em comentários") && reason("O.|").is_empty());
     }
 
     #[test]

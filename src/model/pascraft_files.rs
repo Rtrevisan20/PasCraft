@@ -2,7 +2,10 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::ptr::{null, null_mut};
 
 use super::pascraft_highlight::KEYWORDS;
 
@@ -11,6 +14,55 @@ pub fn read_text(path: &Path) -> io::Result<String> {
     // Trocar bytes inválidos em silêncio estragaria o arquivo ao salvar
     String::from_utf8(bytes)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "o arquivo não está em UTF-8"))
+}
+
+/// Manda para a Lixeira do Windows, de onde dá para restaurar.
+pub fn recycle(files: &[PathBuf]) -> Result<(), String> {
+    #[repr(C)]
+    struct Operation {
+        window: *mut c_void,
+        kind: u32,
+        from: *const u16,
+        to: *const u16,
+        flags: u16,
+        aborted: i32,
+        names: *mut c_void,
+        title: *const u16,
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHFileOperationW(operation: *mut Operation) -> i32;
+    }
+    const DELETE: u32 = 3;
+    // Sem janelas, para a Lixeira, e avisa em vez de apagar de vez se não couber nela
+    const FLAGS: u16 = 0x4 | 0x10 | 0x40 | 0x400 | 0x4000;
+    if files.is_empty() {
+        return Ok(());
+    }
+    // Cada nome termina em zero, e a lista em outro
+    let mut names: Vec<u16> = Vec::new();
+    for file in files {
+        // Sem um caminho inteiro e sem "..", a Lixeira apagaria de vez
+        let file = std::path::absolute(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        names.extend(file.as_os_str().encode_wide().chain([0]));
+    }
+    names.push(0);
+    let mut operation = Operation {
+        window: null_mut(),
+        kind: DELETE,
+        from: names.as_ptr(),
+        to: null(),
+        flags: FLAGS,
+        aborted: 0,
+        names: null_mut(),
+        title: null(),
+    };
+    // SAFETY: a estrutura é a SHFILEOPSTRUCTW, e `names` vive até o fim da chamada
+    let code = unsafe { SHFileOperationW(&raw mut operation) };
+    match files.iter().find(|f| f.exists()) {
+        Some(file) => Err(format!("Não foi possível apagar {} (código {code}).", file.display())),
+        None => Ok(()),
+    }
 }
 
 /// Grava ao lado e troca no fim: uma falha no meio não deixa o arquivo pela metade.

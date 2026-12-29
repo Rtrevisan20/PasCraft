@@ -7,6 +7,7 @@ use std::path::Path;
 
 use common::{Window, temp_dir};
 use eframe::egui::{Event, Key, Modifiers};
+use pascraft::model::pascraft_project::ProjectKind;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_project::{NewForm, NewUnit};
 
@@ -257,7 +258,7 @@ fn renames_the_unit_file_everywhere() {
 fn goes_back_to_a_saved_version() {
     let dir = temp_dir("versões");
     let mut window = Window::with_config(&dir.join("config"));
-    window.run(Command::NewProject(dir.join("demo.lpi")));
+    window.run(Command::NewProject(dir.join("demo.lpi"), ProjectKind::Window));
     window.settle();
     let first = window.code();
     assert!(!window.lfm().contains("Button1"));
@@ -304,8 +305,19 @@ fn closes_what_left_the_project() {
     window.run(Command::NewUnit(unit));
     window.run(Command::GoTo { file: dir.join("unit2.pas"), line: 1, column: 1 });
     window.type_text("// escrito\n");
-    window.run(Command::RemoveUnit(dir.join("unit2.pas")));
-    window.settle();
+    // Pelo menu, como a pessoa faz: cancelar não muda nada
+    let mut choose = |button: &str| {
+        let row = window.find_text("unit2.pas").unwrap();
+        window.right_click(row);
+        for text in ["Remover do projeto...", button] {
+            let at = window.find_text(text).unwrap_or_else(|| panic!("{text}"));
+            window.click(at);
+            window.settle();
+        }
+        assert!(window.view.remove.draft.is_none());
+        units(&window)
+    };
+    assert_eq!((choose("Cancelar"), choose("Remover")), (3, 2));
     let open: Vec<_> = window.view.workspace.documents.iter().map(|d| d.name()).collect();
     assert!(!open.iter().any(|name| name == "unit2.pas"), "{open:?} {}", status(&window));
     assert!(read(dir.join("unit2.pas")).contains("// escrito"), "salva antes de fechar");
@@ -352,7 +364,7 @@ fn finds_units_in_the_search_paths() {
     let mut window = Window::with_config(&dir.join("config"));
     fs::create_dir_all(dir.join("app")).unwrap();
     fs::create_dir_all(dir.join("outro")).unwrap();
-    window.run(Command::NewProject(dir.join("app").join("demo.lpi")));
+    window.run(Command::NewProject(dir.join("app").join("demo.lpi"), ProjectKind::Window));
     window.settle();
     let lib = |folder: &std::path::Path, name: &str, value: &str| {
         fs::create_dir_all(folder).unwrap();
@@ -389,23 +401,99 @@ fn finds_units_in_the_search_paths() {
     assert_eq!(project.unit_paths, [app.join(r"modules\horse\src")]);
 
     // A janela: a pasta de todos os projetos
-    let button = window.find_text("Pastas").unwrap();
-    window.click(button);
-    let page = window.find_text("Todos os projetos").unwrap();
-    window.click(page);
-    let draft = window.view.paths.draft.as_mut().unwrap();
-    assert_eq!((draft.page, draft.lists[0].as_slice()), (2, [r"modules\horse\src".to_owned()].as_slice()));
-    draft.lists[2].push(dir.join("minhas libs").display().to_string());
+    window.view.options.open = true;
     window.settle();
-    let save = window.find_text("Salvar pastas").unwrap();
-    window.click(save);
-    assert_eq!(status(&window), "Pastas de busca salvas.");
+    let page = window.find_text("Library Path").unwrap();
+    window.click(page);
+    window.view.workspace.options.options.library.push(dir.join("minhas libs"));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    window.settle();
+    assert!(window.view.workspace.project.as_ref().unwrap().unit_paths.contains(&dir.join("minhas libs")));
     assert!(!read(app.join("demo.lpi")).contains("minhas libs"), "não é do projeto");
     assert!(read(dir.join("config").join("options.json")).contains("minhas libs"));
     // A mesma unit nas duas: a do projeto ganha, senão a soma seria com um número
     compiles(&mut window);
 
-    window.run(Command::NewProject(dir.join("outro").join("outro.lpi")));
+    window.run(Command::NewProject(dir.join("outro").join("outro.lpi"), ProjectKind::Window));
     let project = window.view.workspace.project.clone().unwrap();
     assert_eq!(project.unit_paths, [dir.join("minhas libs")]);
+}
+
+/// O FPC acharia na pasta uma unit que saiu do projeto, e até a já compilada.
+#[test]
+fn a_removed_unit_can_not_be_used() {
+    use pascraft::model::pascraft_messages::Severity;
+    let dir = temp_dir("removida");
+    let config = dir.join("config");
+    let app = dir.join("app");
+    let mut window = Window::with_config(&config);
+    window.view.workspace.start_session(None);
+    window.run(Command::NewProject(app.join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+    let unit = window.view.workspace.suggest_unit(true);
+    window.run(Command::NewUnit(unit));
+    window.settle();
+    let main = app.join("unit1.pas");
+    let old = read(&main);
+    let new = old.replace("implementation\r\n", "implementation\r\n\r\nuses\r\n  Unit2;\r\n");
+    assert_ne!(old, new);
+    let index = window.view.workspace.documents.iter().position(|d| d.path == main).unwrap();
+    window.run(Command::Close(index));
+    fs::write(&main, new).unwrap();
+    window.run(Command::Open(main.clone()));
+    compiles(&mut window);
+    let output = app.join("lib").join("x86_64-win64").join("Unit2.ppu");
+    assert!(output.is_file());
+
+    let second = app.join("unit2.pas");
+    assert_eq!(window.view.workspace.users_of(&second), ["unit1.pas"]);
+    window.run(Command::RemoveUnit(second.clone()));
+    assert!(status(&window).contains("Ainda é usada em unit1.pas"), "{}", status(&window));
+    assert!(second.is_file() && !output.exists());
+    let fails = |window: &mut Window| {
+        window.run(Command::Compile);
+        while window.view.workspace.is_building() {
+            window.frame(vec![]);
+        }
+        let messages = &window.view.workspace.messages;
+        let error = messages.iter().find(|m| m.severity == Severity::Error && m.file.is_some());
+        let error = error.unwrap_or_else(|| panic!("{messages:?}")).clone();
+        assert!(error.text.contains("Unit2 saiu do projeto"), "{}", error.text);
+        let code = window.code();
+        assert!(code.lines().nth(error.line - 1).unwrap().contains("Unit2;"));
+        assert!(window.document().path.ends_with("unit1.pas") && !window.document().problems.is_empty());
+    };
+    fails(&mut window);
+
+    // Continua valendo ao abrir o projeto outra vez, e acaba quando a unit volta
+    window.run(Command::CloseProject);
+    window.run(Command::Open(app.join("demo.lpi")));
+    fails(&mut window);
+    window.run(Command::AddUnits(vec![second.clone()]));
+    compiles(&mut window);
+
+    // Apagar leva o código e o formulário. No teste, sem encher a Lixeira de quem o roda
+    window.view.workspace.recycle = |files| {
+        files.iter().try_for_each(fs::remove_file).map_err(|e| e.to_string())
+    };
+    window.run(Command::DeleteUnit(second.clone()));
+    assert!(status(&window).contains("foi para a Lixeira"), "{}", status(&window));
+    assert!(!second.exists() && !app.join("unit2.lfm").exists() && main.is_file());
+    fails(&mut window);
+}
+
+/// Projetos do Lazarus podem usar uma unit da pasta sem listar: compila, com um aviso.
+#[test]
+fn an_unlisted_unit_is_only_a_warning() {
+    let dir = temp_dir("fora-da-lista");
+    let mut window = Window::new_project(&dir);
+    fs::write(dir.join("solta.pas"), "unit solta;\ninterface\nimplementation\nend.\n").unwrap();
+    let main = dir.join("unit1.pas");
+    let text = read(&main).replace("Dialogs;", "Dialogs, Solta;");
+    window.run(Command::Close(0));
+    fs::write(&main, text).unwrap();
+    window.run(Command::Open(main));
+    compiles(&mut window);
+    let said = |m: &pascraft::model::pascraft_messages::Message| m.text.contains("Solta está na pasta");
+    assert_eq!(window.view.workspace.messages.iter().filter(|m| said(m)).count(), 1);
 }

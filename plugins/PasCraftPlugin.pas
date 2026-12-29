@@ -38,7 +38,7 @@ procedure AddCommand(const ATitle: String; ACommand: TPasCraftCommand);
 procedure RunPlugin;
 
 { Trocam o arquivo ou a seleção do comando em andamento. As linhas podem terminar em
-  LineEnding. Se a pessoa mudou o código nesse meio-tempo, a IDE não troca nada. }
+  LineEnding. Sem uma seleção, ReplaceSelection escreve no cursor. Se a pessoa mudou o código nesse meio-tempo, a IDE não troca nada. }
 procedure ReplaceText(const AText: String);
 procedure ReplaceSelection(const AText: String);
 

@@ -96,17 +96,16 @@ impl PasCraftPackageManager {
         }
         self.result = None;
         let package = match package_info(file) {
-            Ok(package) if self.is_installed(&package.name) => {
-                self.result = Some(Err(format!("{} já está instalado.", package.name)));
-                return;
-            }
             Ok(package) => package,
             Err(error) => {
                 self.result = Some(Err(error));
                 return;
             }
         };
+        // De novo: o código dele pode ter mudado
+        let known = if self.is_installed(&package.name) { HashSet::new() } else { known };
         let mut packages = self.refs();
+        packages.retain(|(name, _)| !name.eq_ignore_ascii_case(&package.name));
         packages.push((package.name.clone(), Some(package.file.clone())));
         let (sender, receiver) = mpsc::channel();
         let (wake, name) = (self.wake.clone(), package.name.clone());
@@ -139,6 +138,7 @@ impl PasCraftPackageManager {
         let installed = result.is_ok();
         self.result = Some(result);
         if installed {
+            self.installed.retain(|p| !p.name.eq_ignore_ascii_case(&package.name));
             self.installed.push(package);
             if let Err(error) = self.save() {
                 self.result = Some(Err(error));

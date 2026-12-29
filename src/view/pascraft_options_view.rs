@@ -1,10 +1,12 @@
 //! View: a janela de opções. Cada mudança vale na hora.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
 use eframe::egui::{self, RichText, Slider, Ui};
 
+use super::pascraft_paths_view::path_list;
 use super::pascraft_shortcuts_view::PasCraftShortcutsView;
 use super::pascraft_theme as theme;
 use crate::controller::pascraft_lazarus::{bundled, lazarus_dir};
@@ -23,6 +25,7 @@ pub enum Page {
     Appearance,
     Editor,
     Shortcuts,
+    Library,
 }
 
 #[derive(Default)]
@@ -41,6 +44,18 @@ pub struct PasCraftOptionsView {
     error: String,
 }
 
+/// As pastas que valem para todos os projetos.
+fn library(ui: &mut Ui, options: &mut Options) {
+    let text = "Onde procurar units e includes em todos os projetos deste computador, como o Library \
+                Path do Delphi. O Lazarus não lê esta lista: se o projeto também for aberto nele, \
+                use as pastas das opções do projeto.";
+    ui.add(egui::Label::new(RichText::new(text).color(theme::weak_text())).wrap());
+    ui.add_space(6.0);
+    let mut list: Vec<String> = options.library.iter().map(|p| p.display().to_string()).collect();
+    path_list(ui, &mut list, Path::new(""), 220.0, |folder| folder.display().to_string());
+    options.library = list.into_iter().map(PathBuf::from).collect();
+}
+
 impl PasCraftOptionsView {
     pub fn show(&mut self, ctx: &egui::Context, options: &mut Options) {
         if !self.open {
@@ -48,12 +63,12 @@ impl PasCraftOptionsView {
         }
         let mut open = true;
         // Sem bloquear a janela: dá para ver o código mudando
-        egui::Window::new("Opções")
+        egui::Window::new("Opções da IDE")
             .id(egui::Id::unique("options"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_pos([420.0, 90.0])
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.set_width(430.0);
                 ui.horizontal(|ui| {
@@ -61,6 +76,7 @@ impl PasCraftOptionsView {
                         (Page::Appearance, "Aparência"),
                         (Page::Editor, "Editor"),
                         (Page::Shortcuts, "Atalhos"),
+                        (Page::Library, "Library Path"),
                     ] {
                         let text = RichText::new(text).heading();
                         if ui.selectable_value(&mut self.page, page, text).clicked() {
@@ -73,17 +89,22 @@ impl PasCraftOptionsView {
                     Page::Appearance => self.appearance(ui, options),
                     Page::Editor => self.editor(ui, &mut options.editor),
                     Page::Shortcuts => self.shortcuts.show(ui, &mut options.shortcuts),
+                    Page::Library => library(ui, options),
                 }
                 if !self.error.is_empty() {
                     ui.colored_label(theme::error(), &self.error);
                 }
             });
-        self.open = open;
         if !open {
-            self.shortcuts.cancel();
-            self.name = None;
-            self.error.clear();
+            self.close();
         }
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.shortcuts.cancel();
+        self.name = None;
+        self.error.clear();
     }
 
     fn appearance(&mut self, ui: &mut Ui, options: &mut Options) {

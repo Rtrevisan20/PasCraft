@@ -10,7 +10,8 @@ publish = false
 winresource = "0.1"
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "ico", "png"] }
 rfd = "0.18.0"
 roxmltree = "0.21.3"
 serde = { version = "1.0.230", features = ["derive"] }

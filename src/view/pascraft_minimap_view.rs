@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Ui, pos2, vec2};
 
-use super::pascraft_editor_view::{EditorMarks, state_at};
+use super::pascraft_editor_view::{EditorMarks, code_color, state_at};
 use super::pascraft_theme as theme;
 use crate::controller::pascraft_workspace::Document;
 use crate::model::pascraft_highlight::tokens;
@@ -83,7 +83,7 @@ pub fn show(
         for (range, kind) in tokens(line, state, document.language).0 {
             column += line[byte..range.start].chars().count();
             byte = range.end;
-            let color = theme::code_color(kind).gamma_multiply(0.75);
+            let color = code_color(document, index, range.start, kind).gamma_multiply(0.75);
             // Os espaços dentro de um comentário ou texto separam as palavras
             for word in line[range].split_inclusive(' ') {
                 let size = word.trim_end().chars().count();
