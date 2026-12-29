@@ -1,6 +1,7 @@
 pub mod pascraft_completion_view;
 pub mod pascraft_debug_view;
 pub mod pascraft_designer_view;
+pub mod pascraft_dock_view;
 pub mod pascraft_edit_menu;
 pub mod pascraft_editor_view;
 pub mod pascraft_find_view;

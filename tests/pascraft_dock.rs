@@ -1,0 +1,137 @@
+//! Os painéis em volta do editor: arrastar, juntar em abas, fechar, reabrir e guardar.
+
+mod common;
+
+use common::{Window, temp_dir};
+use eframe::egui::{Pos2, pos2};
+use pascraft::controller::pascraft_workspace::Command;
+use pascraft::model::pascraft_layout::{Panel, Place, Region};
+use pascraft::model::pascraft_messages::{Message, Severity};
+use pascraft::model::pascraft_project::ProjectKind;
+
+fn place(window: &mut Window, panel: Panel) -> Option<Place> {
+    window.frame(vec![]);
+    let layout = &window.view.workspace.options.options.layout;
+    let group = layout.groups.iter().position(|g| g.panels.contains(&panel)).unwrap();
+    let arranged = &window.view.dock.arranged;
+    arranged.groups.iter().find(|(g, _)| *g == group).map(|(_, place)| *place)
+}
+
+fn region(window: &Window, panel: Panel) -> Region {
+    let layout = &window.view.workspace.options.options.layout;
+    layout.groups.iter().find(|g| g.panels.contains(&panel)).unwrap().region
+}
+
+fn drag(window: &mut Window, from: Pos2, to: Pos2) {
+    use eframe::egui::Event;
+    window.frame(vec![Event::PointerMoved(from)]);
+    window.button(from, true);
+    for step in 1..=5 {
+        window.frame(vec![Event::PointerMoved(from + (to - from) * (step as f32 / 5.0))]);
+    }
+    window.button(to, false);
+    window.frame(vec![]);
+}
+
+fn title(place: Place) -> Pos2 {
+    pos2(place.left + 30.0, place.top + 21.0)
+}
+
+fn close(window: &mut Window, place: Place) {
+    window.click(pos2(place.right - 20.0, place.top + 21.0));
+}
+
+fn menu(window: &mut Window, items: &[&str]) {
+    for item in items {
+        let at = window.find_text(item).unwrap_or_else(|| panic!("sem {item}"));
+        window.click(at);
+    }
+}
+
+#[test]
+fn panels_move_close_and_come_back() {
+    let folder = temp_dir("paineis");
+    let config = folder.join("config");
+    let mut window = Window::with_config(&config);
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+    window.view.workspace.messages.push(Message::new(Severity::Hint, "uma mensagem"));
+
+    // A janela começa como sempre foi
+    let project = place(&mut window, Panel::Project).unwrap();
+    let palette = place(&mut window, Panel::Palette).unwrap();
+    assert_eq!((project.left, project.right), (0.0, 300.0));
+    assert_eq!((palette.left, palette.right), (980.0, 1180.0));
+    let messages = place(&mut window, Panel::Messages).unwrap();
+    assert_eq!((messages.left, messages.right), (300.0, 980.0));
+
+    // Sobre o Inspetor vira aba, e a direita deixa de ocupar lugar
+    let inspector = place(&mut window, Panel::Inspector).unwrap();
+    let middle = pos2(150.0, (inspector.top + inspector.bottom) / 2.0);
+    drag(&mut window, title(palette), middle);
+    assert_eq!(place(&mut window, Panel::Palette), Some(inspector));
+    assert_eq!(window.view.dock.arranged.center.right, 1180.0);
+    assert!(window.find_text("Procurar").is_some(), "o que foi solto fica na frente");
+    menu(&mut window, &["Inspetor"]);
+    assert!(window.find_text("Propriedades").is_some(), "a aba troca com um clique");
+
+    // Escape desiste no meio do arraste
+    let before = window.view.workspace.options.options.layout.clone();
+    window.button(title(messages), true);
+    window.frame(vec![eframe::egui::Event::PointerMoved(pos2(1170.0, 300.0))]);
+    window.frame(vec![eframe::egui::Event::PointerMoved(pos2(1172.0, 300.0))]);
+    assert_eq!(window.view.dock.dragging, Some(Panel::Messages));
+    window.key(eframe::egui::Key::Escape);
+    window.button(pos2(1172.0, 300.0), false);
+    assert_eq!(window.view.workspace.options.options.layout, before);
+
+    // Mensagens para a borda direita, e a divisão muda o tamanho
+    drag(&mut window, title(messages), pos2(1172.0, 300.0));
+    assert_eq!(region(&window, Panel::Messages), Region::Right);
+    let left = place(&mut window, Panel::Messages).unwrap().left;
+    drag(&mut window, pos2(left, 300.0), pos2(left - 100.0, 300.0));
+    let messages = place(&mut window, Panel::Messages).unwrap();
+    assert!((messages.left - (left - 100.0)).abs() < 1.0, "{left} {messages:?}");
+
+    // Fechar e reabrir no mesmo lugar
+    close(&mut window, messages);
+    assert_eq!(place(&mut window, Panel::Messages), None);
+    menu(&mut window, &["Exibir", "Painéis", "Mensagens"]);
+    assert_eq!(place(&mut window, Panel::Messages), Some(messages));
+    window.key(eframe::egui::Key::Escape);
+    close(&mut window, messages);
+    window.view.workspace.messages.push(Message::new(Severity::Error, "um erro"));
+    assert_eq!(place(&mut window, Panel::Messages), Some(messages), "um erro reabre o painel");
+
+    // Outra janela, com a mesma configuração, abre igual
+    window.frame(vec![]);
+    let saved = window.view.workspace.options.options.layout.clone();
+    let mut other = Window::with_config(&config);
+    other.frame(vec![]);
+    assert_eq!(other.view.workspace.options.options.layout, saved);
+
+    menu(&mut window, &["Exibir", "Restaurar layout padrão"]);
+    assert_eq!(place(&mut window, Panel::Palette), Some(palette));
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn closing_the_results_ends_the_search() {
+    let folder = temp_dir("paineis busca");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Console));
+    window.settle();
+    for _ in 0..2 {
+        let query = pascraft::model::pascraft_search::Query { text: "begin".into(), ..Default::default() };
+        window.run(Command::SearchProject(query));
+        window.view.workspace.options.options.layout.open(Panel::Search);
+        window.settle();
+        let results = place(&mut window, Panel::Search).expect("os resultados na tela");
+        close(&mut window, results);
+        assert_eq!(place(&mut window, Panel::Search), None);
+        assert!(window.view.workspace.search.results.is_none());
+    }
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}

@@ -1,0 +1,598 @@
+//! Model: onde fica cada painel em volta do editor.
+//!
+//! O editor sempre existe, no centro. Em volta há cinco regiões fixas, cada uma com grupos de
+//! painéis, e um grupo com mais de um painel vira abas. Um painel fechado, ou que agora não tem o que
+//! mostrar, continua no grupo dele: ao voltar, aparece no mesmo lugar.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Panel {
+    Project,
+    Inspector,
+    Palette,
+    Messages,
+    Search,
+    Debug,
+}
+
+impl Panel {
+    pub const ALL: [Self; 6] =
+        [Self::Project, Self::Inspector, Self::Palette, Self::Messages, Self::Search, Self::Debug];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Project => "Projeto",
+            Self::Inspector => "Inspetor",
+            Self::Palette => "Componentes",
+            Self::Messages => "Mensagens",
+            Self::Search => "Resultados",
+            Self::Debug => "Depuração",
+        }
+    }
+
+    /// Quando ele aparece, para os que não ficam sempre na tela.
+    pub fn when(self) -> &'static str {
+        match self {
+            Self::Project => "",
+            Self::Inspector | Self::Palette => "Aparece com um formulário aberto",
+            Self::Messages => "Aparece quando há mensagens",
+            Self::Search => "Aparece depois de procurar no projeto",
+            Self::Debug => "Aparece ao depurar",
+        }
+    }
+
+    /// Largura e altura de quem nunca mudou o tamanho.
+    fn usual_size(self) -> (f32, f32) {
+        match self {
+            Self::Project => (200.0, 200.0),
+            Self::Inspector => (300.0, 260.0),
+            Self::Palette => (200.0, 200.0),
+            Self::Messages => (300.0, 130.0),
+            Self::Search => (340.0, 200.0),
+            Self::Debug => (340.0, 240.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Region {
+    Left,
+    Right,
+    /// Em cima de tudo.
+    Top,
+    /// Embaixo do editor, entre as laterais.
+    Below,
+    /// Embaixo de tudo.
+    Bottom,
+}
+
+impl Region {
+    pub const ALL: [Self; 5] = [Self::Left, Self::Right, Self::Top, Self::Below, Self::Bottom];
+
+    /// Nas laterais os grupos ficam um embaixo do outro; nas outras, lado a lado.
+    pub fn is_side(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    pub region: Region,
+    pub panels: Vec<Panel>,
+    pub active: Panel,
+    /// A parte da região que fica com ele, comparada com a dos outros.
+    pub weight: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct State {
+    panel: Panel,
+    width: f32,
+    height: f32,
+    closed: bool,
+}
+
+/// A ordem dos grupos é a da tela, dentro de cada região.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub groups: Vec<Group>,
+    states: Vec<State>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        let group = |region, panels: &[Panel], weight| Group {
+            region,
+            panels: panels.to_vec(),
+            active: panels[0],
+            weight,
+        };
+        let states = Panel::ALL.map(|panel| {
+            let (width, height) = panel.usual_size();
+            State { panel, width, height, closed: false }
+        });
+        Self {
+            groups: vec![
+                group(Region::Left, &[Panel::Project], 0.28),
+                group(Region::Left, &[Panel::Inspector], 0.72),
+                group(Region::Right, &[Panel::Palette, Panel::Debug], 1.0),
+                group(Region::Below, &[Panel::Messages, Panel::Search], 1.0),
+            ],
+            states: states.to_vec(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Place {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Place {
+    pub fn width(&self) -> f32 {
+        self.right - self.left
+    }
+
+    pub fn height(&self) -> f32 {
+        self.bottom - self.top
+    }
+
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
+    }
+
+    /// Uma parte dele, de 0 a 1, na horizontal ou na vertical.
+    fn part(&self, across: bool, from: f32, to: f32) -> Self {
+        let mut part = *self;
+        if across {
+            part.left = self.left + self.width() * from;
+            part.right = self.left + self.width() * to;
+        } else {
+            part.top = self.top + self.height() * from;
+            part.bottom = self.top + self.height() * to;
+        }
+        part
+    }
+}
+
+/// Uma divisão que a pessoa arrasta.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Split {
+    /// Entre a região e o centro.
+    Region(Region),
+    /// Entre dois grupos da mesma região, pela posição em `groups`.
+    Groups(usize, usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Arranged {
+    pub area: Place,
+    pub center: Place,
+    /// A posição em `groups` e o lugar de cada um que está na tela.
+    pub groups: Vec<(usize, Place)>,
+    /// O lugar é a linha da divisão, sem espessura.
+    pub splits: Vec<(Split, Place)>,
+}
+
+/// Onde soltar um painel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Target {
+    /// Junto com os deste grupo, em abas.
+    Tabs(usize),
+    /// Em um grupo novo, antes ou depois deste.
+    Beside(usize, bool),
+    /// No fim desta região.
+    Region(Region),
+}
+
+const CENTER: (f32, f32) = (260.0, 140.0);
+const SMALLEST: (f32, f32) = (120.0, 60.0);
+/// Perto da borda de baixo, o painel vai para baixo de tudo.
+const EDGE: f32 = 28.0;
+/// O título do painel, com a margem do cartão.
+const TITLE: f32 = 34.0;
+
+impl Layout {
+    /// Um arquivo de outra versão, ou mexido à mão, não pode sumir com um painel.
+    pub fn fix(&mut self) {
+        let usual = Self::default();
+        let mut seen = Vec::new();
+        for group in &mut self.groups {
+            group.panels.retain(|p| !seen.contains(p) && {
+                seen.push(*p);
+                true
+            });
+            if !(group.weight.is_finite() && group.weight > 0.01) {
+                group.weight = 1.0;
+            }
+        }
+        for group in &usual.groups {
+            for panel in group.panels.iter().filter(|p| !seen.contains(p)) {
+                self.groups.push(Group { panels: vec![*panel], active: *panel, ..group.clone() });
+            }
+        }
+        self.clean();
+        let old = std::mem::replace(&mut self.states, usual.states);
+        for state in &mut self.states {
+            let Some(old) = old.iter().find(|o| o.panel == state.panel) else { continue };
+            state.closed = old.closed;
+            for (new, old) in [(&mut state.width, old.width), (&mut state.height, old.height)] {
+                if old.is_finite() {
+                    *new = old.clamp(SMALLEST.1, 4000.0);
+                }
+            }
+        }
+    }
+
+    fn clean(&mut self) {
+        self.groups.retain(|g| !g.panels.is_empty());
+        for group in &mut self.groups {
+            if !group.panels.contains(&group.active) {
+                group.active = group.panels[0];
+            }
+        }
+    }
+
+    pub fn is_closed(&self, panel: Panel) -> bool {
+        self.states.iter().any(|s| s.panel == panel && s.closed)
+    }
+
+    pub fn close(&mut self, panel: Panel) {
+        self.states.iter_mut().filter(|s| s.panel == panel).for_each(|s| s.closed = true);
+    }
+
+    /// Abre onde ele estava, na frente das outras abas.
+    pub fn open(&mut self, panel: Panel) {
+        self.states.iter_mut().filter(|s| s.panel == panel).for_each(|s| s.closed = false);
+        if let Some(group) = self.groups.iter_mut().find(|g| g.panels.contains(&panel)) {
+            group.active = panel;
+        }
+    }
+
+    /// Os que aparecem neste grupo. `ready`: os que têm o que mostrar agora.
+    pub fn shown(&self, group: usize, ready: &[Panel]) -> Vec<Panel> {
+        let panels = self.groups[group].panels.iter().copied();
+        panels.filter(|p| ready.contains(p) && !self.is_closed(*p)).collect()
+    }
+
+    /// O que está na frente.
+    pub fn front(&self, group: usize, ready: &[Panel]) -> Option<Panel> {
+        let shown = self.shown(group, ready);
+        let active = self.groups[group].active;
+        if shown.contains(&active) { Some(active) } else { shown.first().copied() }
+    }
+
+    fn visible(&self, region: Region, ready: &[Panel]) -> Vec<usize> {
+        let all = self.groups.iter().enumerate().filter(|(_, g)| g.region == region);
+        all.map(|(index, _)| index).filter(|i| !self.shown(*i, ready).is_empty()).collect()
+    }
+
+    fn size_of(&self, panel: Panel, side: bool) -> f32 {
+        let state = self.states.iter().find(|s| s.panel == panel);
+        state.map_or(200.0, |s| if side { s.width } else { s.height })
+    }
+
+    /// A do maior painel, mesmo atrás de outra aba: trocar de aba não mexe no resto da janela.
+    fn region_size(&self, region: Region, ready: &[Panel]) -> f32 {
+        let groups = self.visible(region, ready).into_iter();
+        groups.flat_map(|g| self.shown(g, ready)).map(|p| self.size_of(p, region.is_side())).fold(0.0, f32::max)
+    }
+
+    pub fn arrange(&self, area: Place, ready: &[Panel]) -> Arranged {
+        let mut result = Arranged { area, center: area, ..Arranged::default() };
+        let [left, right, top, below, bottom] = Region::ALL.map(|r| self.region_size(r, ready));
+        // Em uma janela pequena todos encolhem, e o editor não some
+        let fit = |total: f32, room: f32| if total > room { (room / total).max(0.0) } else { 1.0 };
+        let across = fit(left + right, area.width() - CENTER.0);
+        let down = fit(top + below + bottom, area.height() - CENTER.1);
+        let center = &mut result.center;
+        let mut places = Vec::new();
+        // Os de cima e de baixo de tudo primeiro: eles passam por cima das laterais
+        for (region, size) in [
+            (Region::Top, top * down),
+            (Region::Bottom, bottom * down),
+            (Region::Left, left * across),
+            (Region::Right, right * across),
+            (Region::Below, below * down),
+        ] {
+            if size <= 0.0 {
+                continue;
+            }
+            let (mut place, mut line) = (*center, *center);
+            match region {
+                Region::Top => {
+                    center.top += size;
+                    place.bottom = center.top;
+                    (line.top, line.bottom) = (center.top, center.top);
+                }
+                Region::Bottom | Region::Below => {
+                    center.bottom -= size;
+                    place.top = center.bottom;
+                    (line.top, line.bottom) = (center.bottom, center.bottom);
+                }
+                Region::Left => {
+                    center.left += size;
+                    place.right = center.left;
+                    (line.left, line.right) = (center.left, center.left);
+                }
+                Region::Right => {
+                    center.right -= size;
+                    place.left = center.right;
+                    (line.left, line.right) = (center.right, center.right);
+                }
+            }
+            result.splits.push((Split::Region(region), line));
+            places.push((region, place));
+        }
+        for (region, place) in places {
+            let groups = self.visible(region, ready);
+            let total: f32 = groups.iter().map(|g| self.groups[*g].weight).sum();
+            let mut from = 0.0;
+            for (index, group) in groups.iter().enumerate() {
+                let to = if index + 1 == groups.len() { 1.0 } else { from + self.groups[*group].weight / total };
+                let part = place.part(!region.is_side(), from, to);
+                result.groups.push((*group, part));
+                if let Some(next) = groups.get(index + 1) {
+                    let line = place.part(!region.is_side(), to, to);
+                    result.splits.push((Split::Groups(*group, *next), line));
+                }
+                from = to;
+            }
+        }
+        result
+    }
+
+    /// Leva uma divisão até o mouse.
+    pub fn resize(&mut self, split: Split, x: f32, y: f32, now: &Arranged, ready: &[Panel]) {
+        match split {
+            Split::Region(region) => {
+                let places = now.groups.iter().filter(|(g, _)| self.groups[*g].region == region);
+                let Some(place) = places.map(|(_, place)| *place).next() else { return };
+                let side = region.is_side();
+                let size = match region {
+                    Region::Left => x - place.left,
+                    Region::Right => place.right - x,
+                    Region::Top => y - place.top,
+                    Region::Below | Region::Bottom => place.bottom - y,
+                };
+                let (room, center) = if side {
+                    (now.center.width() + place.width(), CENTER.0)
+                } else {
+                    (now.center.height() + place.height(), CENTER.1)
+                };
+                let least = if side { SMALLEST.0 } else { SMALLEST.1 };
+                let size = size.clamp(least, (room - center).max(least));
+                let old = self.region_size(region, ready);
+                let shown: Vec<_> =
+                    self.visible(region, ready).iter().flat_map(|g| self.shown(*g, ready)).collect();
+                for state in self.states.iter_mut().filter(|s| shown.contains(&s.panel)) {
+                    let value = if side { &mut state.width } else { &mut state.height };
+                    // Os menores guardam o tamanho deles, para quando ficarem sozinhos
+                    *value = if *value >= old { size } else { value.min(size) };
+                }
+            }
+            Split::Groups(first, second) => {
+                let place = |group| now.groups.iter().find(|(g, _)| *g == group).map(|(_, place)| *place);
+                let Some((a, b)) = place(first).zip(place(second)) else { return };
+                let (from, to, at, least) = if self.groups[first].region.is_side() {
+                    (a.top, b.bottom, y, SMALLEST.1)
+                } else {
+                    (a.left, b.right, x, SMALLEST.0)
+                };
+                let least = (least / (to - from).max(1.0)).min(0.5);
+                let part = ((at - from) / (to - from).max(1.0)).clamp(least, 1.0 - least);
+                let both = self.groups[first].weight + self.groups[second].weight;
+                self.groups[first].weight = both * part;
+                self.groups[second].weight = both * (1.0 - part);
+            }
+        }
+    }
+
+    /// Onde o painel cairia se fosse solto aqui, e o lugar para mostrar antes.
+    pub fn target(&self, panel: Panel, x: f32, y: f32, now: &Arranged, ready: &[Panel]) -> Option<(Target, Place)> {
+        if !now.area.contains(x, y) {
+            return None;
+        }
+        let size = |side| self.size_of(panel, side);
+        if y > now.area.bottom - EDGE && self.visible(Region::Bottom, ready).is_empty() {
+            let mut place = now.area;
+            place.top = (place.bottom - size(false)).max(place.top);
+            return Some((Target::Region(Region::Bottom), place));
+        }
+        if let Some((group, place)) = now.groups.iter().find(|(_, place)| place.contains(x, y)) {
+            let across = !self.groups[*group].region.is_side();
+            let at = if across { (x - place.left) / place.width() } else { (y - place.top) / place.height() };
+            let own = self.groups[*group].panels.contains(&panel);
+            if own && self.shown(*group, ready).len() < 2 {
+                return None; // já é o lugar dele
+            }
+            // Em cima do título é sempre para juntar, e o começo conta a partir dele
+            let title = if across { 0.0 } else { TITLE / place.height() };
+            return match at {
+                _ if !own && at < title => Some((Target::Tabs(*group), *place)),
+                _ if at < title + 0.2 => Some((Target::Beside(*group, true), place.part(across, 0.0, 0.5))),
+                0.8.. => Some((Target::Beside(*group, false), place.part(across, 0.5, 1.0))),
+                _ if own => None,
+                _ => Some((Target::Tabs(*group), *place)),
+            };
+        }
+        let center = now.center;
+        let (h, v) = ((x - center.left) / center.width(), (y - center.top) / center.height());
+        // A borda mais próxima, se estiver perto de alguma
+        let (region, near) = [(Region::Left, h), (Region::Right, 1.0 - h), (Region::Top, v), (Region::Below, 1.0 - v)]
+            .into_iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        if near > 0.25 {
+            return None;
+        }
+        let last = self.visible(region, ready).last().copied();
+        let last = last.and_then(|last| now.groups.iter().find(|(g, _)| *g == last));
+        if let Some((group, place)) = last {
+            if self.groups[*group].panels.contains(&panel) && self.shown(*group, ready).len() < 2 {
+                return None;
+            }
+            return Some((Target::Beside(*group, false), place.part(!region.is_side(), 0.5, 1.0)));
+        }
+        let mut place = if region == Region::Top { now.area } else { center };
+        match region {
+            Region::Left => place.right = (place.left + size(true)).min(center.right),
+            Region::Right => place.left = (place.right - size(true)).max(center.left),
+            Region::Top => place.bottom = (place.top + size(false)).min(center.bottom),
+            _ => place.top = (place.bottom - size(false)).max(center.top),
+        }
+        Some((Target::Region(region), place))
+    }
+
+    pub fn move_to(&mut self, panel: Panel, target: Target) {
+        if let Target::Tabs(group) = target
+            && self.groups.get(group).is_none_or(|g| g.panels.contains(&panel))
+        {
+            return;
+        }
+        // O grupo antigo só some no fim, para as posições não mudarem no meio
+        for group in &mut self.groups {
+            group.panels.retain(|p| *p != panel);
+        }
+        let mean = |region: Region, groups: &[Group]| {
+            let weights: Vec<f32> = groups.iter().filter(|g| g.region == region).map(|g| g.weight).collect();
+            if weights.is_empty() { 1.0 } else { weights.iter().sum::<f32>() / weights.len() as f32 }
+        };
+        let new = |region, weight| Group { region, panels: vec![panel], active: panel, weight };
+        match target {
+            Target::Tabs(group) => self.groups[group].panels.push(panel),
+            Target::Beside(group, before) => {
+                // Os dois dividem o lugar que era de um, a não ser que ele fique vazio
+                let old = &mut self.groups[group];
+                if !old.panels.is_empty() {
+                    old.weight /= 2.0;
+                }
+                let added = new(old.region, old.weight);
+                self.groups.insert(group + usize::from(!before), added);
+            }
+            Target::Region(region) => self.groups.push(new(region, mean(region, &self.groups))),
+        }
+        self.clean();
+        self.open(panel);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Panel::*;
+
+    const AREA: Place = Place { left: 0.0, top: 100.0, right: 1200.0, bottom: 800.0 };
+
+    fn place(layout: &Layout, panel: Panel, ready: &[Panel]) -> Option<Place> {
+        let now = layout.arrange(AREA, ready);
+        now.groups.iter().find(|(g, _)| layout.front(*g, ready) == Some(panel)).map(|(_, place)| *place)
+    }
+
+    fn drop_at(layout: &mut Layout, panel: Panel, x: f32, y: f32, ready: &[Panel]) -> Option<Target> {
+        let now = layout.arrange(AREA, ready);
+        let (target, _) = layout.target(panel, x, y, &now, ready)?;
+        layout.move_to(panel, target);
+        Some(target)
+    }
+
+    #[test]
+    fn starts_like_the_fixed_window() {
+        let layout = Layout::default();
+        let now = layout.arrange(AREA, &[Project]);
+        assert_eq!(now.center, Place { left: 200.0, ..AREA });
+        let form = [Project, Inspector, Palette, Messages];
+        let now = layout.arrange(AREA, &form);
+        assert_eq!(now.center, Place { left: 300.0, right: 1000.0, bottom: 670.0, ..AREA });
+        assert_eq!(place(&layout, Messages, &form).unwrap().left, 300.0, "só embaixo do editor");
+        assert_eq!(place(&layout, Project, &form).unwrap().bottom, 100.0 + 700.0 * 0.28);
+    }
+
+    #[test]
+    fn moves_between_regions_and_tabs() {
+        let ready = [Project, Inspector, Palette, Messages];
+        let mut layout = Layout::default();
+        // No meio de outro painel: abas
+        assert_eq!(drop_at(&mut layout, Palette, 100.0, 550.0, &ready), Some(Target::Tabs(1)));
+        assert_eq!(layout.groups[1].panels, [Inspector, Palette]);
+        assert_eq!(place(&layout, Palette, &ready).unwrap().right, 300.0);
+        assert_eq!(layout.arrange(AREA, &ready).center.right, 1200.0, "a região vazia não ocupa lugar");
+        // Na borda do centro: a região vazia
+        assert_eq!(drop_at(&mut layout, Palette, 1190.0, 400.0, &ready), Some(Target::Region(Region::Right)));
+        assert_eq!(place(&layout, Palette, &ready).unwrap().left, 1000.0);
+        // Embaixo de tudo
+        assert_eq!(drop_at(&mut layout, Messages, 100.0, 795.0, &ready), Some(Target::Region(Region::Bottom)));
+        assert_eq!(place(&layout, Messages, &ready).unwrap(), Place { top: 670.0, ..AREA });
+        // Antes de outro, e no próprio lugar nada muda
+        assert_eq!(drop_at(&mut layout, Inspector, 100.0, 150.0, &ready), Some(Target::Beside(0, true)));
+        assert!(place(&layout, Inspector, &ready).unwrap().top < place(&layout, Project, &ready).unwrap().top);
+        let before = layout.clone();
+        assert_eq!(drop_at(&mut layout, Inspector, 100.0, 150.0, &ready), None);
+        assert_eq!(drop_at(&mut layout, Inspector, 700.0, 380.0, &ready), None, "no meio do editor");
+        assert_eq!(layout, before);
+        // Todos continuam existindo, uma vez só
+        let mut all: Vec<_> = layout.groups.iter().flat_map(|g| g.panels.clone()).collect();
+        all.sort_by_key(|p| *p as usize);
+        assert_eq!(all, Panel::ALL);
+    }
+
+    #[test]
+    fn a_closed_panel_comes_back_to_its_place() {
+        let ready = [Project, Messages, Search];
+        let mut layout = Layout::default();
+        layout.open(Search);
+        let before = place(&layout, Search, &ready);
+        layout.close(Search);
+        assert_eq!(place(&layout, Search, &ready), None);
+        assert!(place(&layout, Messages, &ready).is_some());
+        layout.open(Search);
+        assert_eq!(place(&layout, Search, &ready), before);
+        layout.close(Project);
+        assert_eq!(layout.arrange(AREA, &ready).center.left, 0.0);
+    }
+
+    #[test]
+    fn resizes_regions_and_groups() {
+        let mut layout = Layout::default();
+        let form = [Project, Inspector];
+        let now = layout.arrange(AREA, &form);
+        layout.resize(Split::Region(Region::Left), 400.0, 0.0, &now, &form);
+        assert_eq!(layout.arrange(AREA, &form).center.left, 400.0);
+        assert_eq!(layout.arrange(AREA, &[Project]).center.left, 200.0, "sem o Inspetor, volta ao dele");
+        layout.resize(Split::Region(Region::Left), 5000.0, 0.0, &now, &form);
+        assert_eq!(layout.arrange(AREA, &form).center.width(), CENTER.0);
+        let now = layout.arrange(AREA, &form);
+        layout.resize(Split::Groups(0, 1), 0.0, 450.0, &now, &form);
+        assert_eq!(place(&layout, Project, &form).unwrap().bottom.round(), 450.0);
+        // Em uma janela pequena o editor continua
+        let small = Place { left: 0.0, top: 0.0, right: 400.0, bottom: 300.0 };
+        assert!(layout.arrange(small, &Panel::ALL).center.width() >= CENTER.0 - 0.1);
+    }
+
+    #[test]
+    fn repairs_a_strange_file() {
+        let mut layout = Layout::default();
+        layout.groups.remove(1);
+        layout.groups[0].panels = vec![Project, Project, Palette];
+        layout.groups[0].weight = f32::NAN;
+        layout.groups[2].active = Debug;
+        layout.states.truncate(2);
+        layout.states[0].width = -5.0;
+        layout.fix();
+        let mut all: Vec<_> = layout.groups.iter().flat_map(|g| g.panels.clone()).collect();
+        all.sort_by_key(|p| *p as usize);
+        assert_eq!(all, Panel::ALL);
+        assert!(layout.groups.iter().all(|g| g.panels.contains(&g.active) && g.weight > 0.0));
+        assert_eq!(layout.states.len(), 6);
+        let good = Layout::default();
+        let mut same = good.clone();
+        same.fix();
+        assert_eq!(same, good);
+        let text = serde_json::to_string(&good).unwrap();
+        assert_eq!(serde_json::from_str::<Layout>(&text).unwrap(), good);
+    }
+}

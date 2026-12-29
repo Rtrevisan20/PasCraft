@@ -9,6 +9,7 @@ use super::pascraft_debug_view::PasCraftDebugView;
 use super::pascraft_designer_view::PasCraftDesignerView;
 use super::pascraft_edit_menu::text_items;
 use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
+use super::pascraft_dock_view::{Part, PasCraftDockView};
 use super::pascraft_find_view::{PasCraftFindView, show_results};
 use super::pascraft_history_view::PasCraftHistoryView;
 use super::pascraft_icons::Tool;
@@ -23,7 +24,7 @@ use super::pascraft_rename_view::PasCraftRenameView;
 use super::pascraft_shortcuts_view::pressed;
 use super::pascraft_welcome_view::{Choice, PasCraftWelcomeView};
 use super::pascraft_widgets::{
-    bar, bold, card, file_icon, icon_button, list_row, primary_button, section, tab,
+    bar, bold, card, file_icon, icon_button, list_row, primary_button, tab,
 };
 use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
@@ -35,6 +36,7 @@ use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_extension::Extension;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_options::{EditorOptions, Options};
+use crate::model::pascraft_layout::{Layout, Panel};
 use crate::model::pascraft_session::WindowState;
 use crate::model::pascraft_shortcuts::Shortcut;
 
@@ -83,8 +85,12 @@ pub struct PasCraftMainView {
     palette_filter: String,
     window_title: String,
     pub find: PasCraftFindView,
-    /// O painel de baixo mostra a busca, e não as mensagens.
-    show_results: bool,
+    /// Os painéis em volta do editor.
+    pub dock: PasCraftDockView,
+    /// Quantas mensagens havia no último quadro.
+    last_messages: usize,
+    /// O depurador estava aberto no último quadro.
+    was_debugging: bool,
     session_saved: Instant,
 }
 
@@ -148,7 +154,9 @@ impl PasCraftMainView {
             palette_filter: String::new(),
             window_title: String::new(),
             find: PasCraftFindView::default(),
-            show_results: false,
+            dock: PasCraftDockView::default(),
+            last_messages: 0,
+            was_debugging: false,
             session_saved: Instant::now(),
         };
         view.apply_options(ctx);
@@ -225,7 +233,9 @@ impl PasCraftMainView {
         if !ctx.input(|i| i.key_pressed(Key::Escape)) || egui::Popup::is_any_open(ctx) {
             return;
         }
-        if self.new_project.draft.is_some() {
+        if self.dock.dragging.is_some() {
+            self.dock.dragging = None;
+        } else if self.new_project.draft.is_some() {
             self.new_project.draft = None;
         } else if self.packages.open {
             self.packages.open = false;
@@ -341,6 +351,21 @@ impl PasCraftMainView {
                 item(ui, "Aumentar a letra", code, Shortcut::Bigger);
                 item(ui, "Diminuir a letra", code, Shortcut::Smaller);
                 item(ui, "Tamanho normal da letra", code, Shortcut::NormalSize);
+                ui.separator();
+                ui.menu_button("Painéis", |ui| {
+                    let layout = &mut self.workspace.options.options.layout;
+                    for panel in Panel::ALL {
+                        let mut open = !layout.is_closed(panel);
+                        let item = ui.checkbox(&mut open, panel.title());
+                        if item.changed() {
+                            if open { layout.open(panel) } else { layout.close(panel) }
+                        }
+                        with_hint(item, panel.when());
+                    }
+                });
+                if plain(ui, "Restaurar layout padrão", true) {
+                    self.workspace.options.options.layout = Layout::default();
+                }
                 ui.separator();
                 if plain(ui, "Página de boas-vindas", true) {
                     self.show_welcome();
@@ -723,21 +748,11 @@ impl PasCraftMainView {
 
     fn project_list(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
         egui::ScrollArea::vertical().id_salt("project").auto_shrink(false).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                section(ui, "Projeto");
-                if self.workspace.project.is_some() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("+ Novo", |ui| self.new_menu(ui, commands));
-                    });
-                }
-            });
             self.project(ui, commands);
         });
     }
 
     fn palette(&mut self, ui: &mut Ui) {
-        section(ui, "Componentes");
-        ui.add_space(4.0);
         ui.add(
             egui::TextEdit::singleline(&mut self.palette_filter)
                 .hint_text("Procurar")
@@ -784,24 +799,89 @@ impl PasCraftMainView {
         ui.label(RichText::new(help).small().color(theme::weak_text()));
     }
 
-    /// As mensagens e, depois de procurar no projeto, os resultados.
-    fn bottom(&mut self, ui: &mut Ui, searched: bool, commands: &mut Vec<Command>) {
-        if searched {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.show_results, true, "Resultados");
-                ui.selectable_value(&mut self.show_results, false, "Mensagens");
-                if self.workspace.search.is_running() {
-                    ui.spinner();
-                }
-                if ui.small_button("×").on_hover_text("Fechar os resultados").clicked() {
-                    commands.push(Command::ClearSearch);
-                }
-            });
+    /// Os painéis que têm o que mostrar agora.
+    fn ready_panels(&self, form: bool) -> Vec<Panel> {
+        let search = &self.workspace.search;
+        let ready = |panel: &Panel| match panel {
+            Panel::Project => true,
+            Panel::Inspector | Panel::Palette => form,
+            Panel::Messages => !self.workspace.messages.is_empty(),
+            Panel::Search => search.results.is_some() || search.is_running(),
+            Panel::Debug => self.workspace.debugger.is_some(),
+        };
+        Panel::ALL.into_iter().filter(ready).collect()
+    }
+
+    /// Traz para a frente o painel do que acabou de acontecer.
+    fn follow_events(&mut self) {
+        let layout = &mut self.workspace.options.options.layout;
+        let debugging = self.workspace.debugger.is_some();
+        if debugging && !self.was_debugging && !layout.is_closed(Panel::Debug) {
+            layout.open(Panel::Debug);
         }
-        match &self.workspace.search.results {
-            Some(results) if self.show_results => show_results(ui, results, commands),
-            _ => self.messages(ui, commands),
+        self.was_debugging = debugging;
+        // Um erro novo aparece mesmo com o painel fechado
+        let messages = &self.workspace.messages;
+        let new = messages.get(self.last_messages..).unwrap_or(messages);
+        if new.iter().any(|m| m.severity == Severity::Error) {
+            layout.open(Panel::Messages);
         }
+        self.last_messages = messages.len();
+    }
+
+    fn panel(&mut self, ui: &mut Ui, panel: Panel, commands: &mut Vec<Command>) {
+        match panel {
+            Panel::Project => self.project_list(ui, commands),
+            Panel::Inspector => {
+                let mut actions = Vec::new();
+                self.inspector.show(ui, &self.workspace.designer, &mut actions);
+                commands.extend(actions.into_iter().map(Command::Design));
+            }
+            Panel::Palette => {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.palette(ui));
+            }
+            Panel::Messages => self.messages(ui, commands),
+            Panel::Search => {
+                if let Some(results) = &self.workspace.search.results {
+                    show_results(ui, results, commands);
+                }
+            }
+            Panel::Debug => {
+                if let Some(debugger) = &self.workspace.debugger {
+                    let (watches, stop) = (&self.workspace.watches, self.workspace.stop_on_exceptions);
+                    let shortcuts = &self.workspace.options.options.shortcuts;
+                    self.debug.show(ui, debugger, watches, stop, shortcuts, commands);
+                }
+            }
+        }
+    }
+
+    fn panel_header(&mut self, ui: &mut Ui, panel: Panel, commands: &mut Vec<Command>) {
+        match panel {
+            Panel::Project if self.workspace.project.is_some() => {
+                ui.menu_button("+ Novo", |ui| self.new_menu(ui, commands));
+            }
+            Panel::Search if self.workspace.search.is_running() => {
+                ui.spinner();
+            }
+            _ => {}
+        }
+    }
+
+    /// O que fica no meio dos painéis: as abas e o arquivo aberto.
+    fn middle(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        if self.workspace.lazarus_problem.is_some() {
+            egui::Panel::top("lazarus").show(ui, |ui| self.lazarus_banner(ui));
+        }
+        if self.welcome_tab || !self.workspace.documents.is_empty() {
+            let frame = bar().inner_margin(egui::Margin { left: 6, right: 6, top: 1, bottom: 0 });
+            let tabs = egui::Panel::top("tabs").frame(frame).show_separator_line(false);
+            tabs.show(ui, |ui| self.tabs(ui, commands));
+        }
+        self.find_bar(ui, commands);
+        egui::CentralPanel::default()
+            .frame(card().fill(theme::background()).inner_margin(1))
+            .show(ui, |ui| self.center(ui, commands));
     }
 
     fn messages(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
@@ -1223,63 +1303,29 @@ impl PasCraftMainView {
         toolbar.show(ui, |ui| self.toolbar(ui, &mut commands));
         let status = egui::Panel::bottom("status").frame(bar()).show_separator_line(false);
         status.show(ui, |ui| self.status(ui, &mut commands));
-        // Cada painel é um cartão solto: a divisão entre eles é o próprio fundo
-        let side = |panel: egui::Panel, size: f32| {
-            panel.default_size(size).resizable(true).frame(card()).show_separator_line(false)
-        };
-        // Com um formulário aberto, o Inspetor fica embaixo do projeto e pede mais largura
-        let (left, width) = if form { ("left form", 300.0) } else { ("left", 200.0) };
-        side(egui::Panel::left(left), width).frame(egui::Frame::new()).show(ui, |ui| {
-            if form {
-                side(egui::Panel::top("project"), 170.0).show(ui, |ui| {
-                    self.project_list(ui, &mut commands);
-                });
-            }
-            egui::CentralPanel::default().frame(card()).show(ui, |ui| {
-                if form {
-                    let mut actions = Vec::new();
-                    self.inspector.show(ui, &self.workspace.designer, &mut actions);
-                    commands.extend(actions.into_iter().map(Command::Design));
-                } else {
-                    self.project_list(ui, &mut commands);
-                }
-            });
-        });
         if std::mem::take(&mut self.workspace.wants_attention) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
-        if let Some(debugger) = &self.workspace.debugger {
-            side(egui::Panel::right("debug"), 340.0).show(ui, |ui| {
-                let (watches, stop) = (&self.workspace.watches, self.workspace.stop_on_exceptions);
-                let shortcuts = &self.workspace.options.options.shortcuts;
-                self.debug.show(ui, debugger, watches, stop, shortcuts, &mut commands);
-            });
-        } else if form {
-            side(egui::Panel::right("palette"), 200.0).show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    self.palette(ui);
-                });
-            });
-        }
-        let searched = self.workspace.search.results.is_some() || self.workspace.search.is_running();
-        if searched || !self.workspace.messages.is_empty() {
-            side(egui::Panel::bottom("messages"), if searched { 200.0 } else { 130.0 }).show(ui, |ui| self.bottom(ui, searched, &mut commands));
         }
         if let Some(folder) = self.options.lazarus.take() {
             self.workspace.choose_lazarus(&folder);
         }
-        if self.workspace.lazarus_problem.is_some() {
-            egui::Panel::top("lazarus").show(ui, |ui| self.lazarus_banner(ui));
+        self.follow_events();
+        let ready = self.ready_panels(form);
+        // Saem daqui enquanto os painéis usam o resto da janela
+        let mut dock = std::mem::take(&mut self.dock);
+        let mut layout = std::mem::take(&mut self.workspace.options.options.layout);
+        let closed = dock.show(ui, &mut layout, &ready, &mut |ui, part| match part {
+            Part::Center => self.middle(ui, &mut commands),
+            Part::Panel(panel) => self.panel(ui, panel, &mut commands),
+            Part::Header(panel) => self.panel_header(ui, panel, &mut commands),
+        });
+        self.dock = dock;
+        if closed == Some(Panel::Search) {
+            // Os resultados acabam aqui; a próxima busca abre o painel de novo
+            layout.open(Panel::Search);
+            commands.push(Command::ClearSearch);
         }
-        if self.welcome_tab || !self.workspace.documents.is_empty() {
-            let frame = bar().inner_margin(egui::Margin { left: 6, right: 6, top: 1, bottom: 0 });
-            let tabs = egui::Panel::top("tabs").frame(frame).show_separator_line(false);
-            tabs.show(ui, |ui| self.tabs(ui, &mut commands));
-        }
-        self.find_bar(ui, &mut commands);
-        egui::CentralPanel::default()
-            .frame(card().fill(theme::background()).inner_margin(1))
-            .show(ui, |ui| self.center(ui, &mut commands));
+        self.workspace.options.options.layout = layout;
 
         let workspace = &mut self.workspace;
         self.packages.show(ui.ctx(), &mut workspace.packages, &workspace.plugins, &mut commands);
@@ -1314,8 +1360,10 @@ impl PasCraftMainView {
         let acted = !commands.is_empty();
         for command in commands {
             match command {
-                Command::SearchProject(_) => self.show_results = true,
-                Command::Compile | Command::Run | Command::Debug => self.show_results = false,
+                Command::SearchProject(_) => self.workspace.options.options.layout.open(Panel::Search),
+                Command::Compile | Command::Run | Command::Debug => {
+                    self.workspace.options.options.layout.open(Panel::Messages);
+                }
                 Command::Activate(_) | Command::Open(_) | Command::NewProject(..) | Command::ShowForm(_)
                 | Command::GoTo { .. } | Command::Select { .. } | Command::RestoreVersion(_) => {
                     self.on_welcome = false;

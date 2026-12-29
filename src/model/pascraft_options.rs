@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::pascraft_layout::Layout;
 use super::pascraft_shortcuts::Shortcuts;
 
 /// Uma cor em 0xRRGGBB. Nos arquivos, "#RRGGBB".
@@ -238,6 +239,15 @@ pub struct Options {
     pub reopen: bool,
     pub editor: EditorOptions,
     pub shortcuts: Shortcuts,
+    /// Onde fica cada painel, em todos os projetos.
+    #[serde(deserialize_with = "layout_or_usual")]
+    pub layout: Layout,
+}
+
+/// Um layout que esta versão não entende não pode levar junto as outras opções.
+fn layout_or_usual<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Layout, D::Error> {
+    let value = serde_json::Value::deserialize(source)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 impl Default for Options {
@@ -253,6 +263,7 @@ impl Default for Options {
             reopen: true,
             editor: EditorOptions::default(),
             shortcuts: Shortcuts::default(),
+            layout: Layout::default(),
         }
     }
 }
@@ -268,6 +279,7 @@ fn clamp<T: PartialOrd + Copy>(value: &mut T, range: &std::ops::RangeInclusive<T
 impl Options {
     /// Um arquivo editado à mão não pode deixar a janela impossível de usar.
     pub fn fix(&mut self) {
+        self.layout.fix();
         clamp(&mut self.zoom, &ZOOM);
         clamp(&mut self.editor.font_size, &FONT_SIZE);
         clamp(&mut self.editor.line_height, &LINE_HEIGHT);

@@ -7,6 +7,7 @@ pub mod pascraft_files;
 pub mod pascraft_fonts;
 pub mod pascraft_highlight;
 pub mod pascraft_icon;
+pub mod pascraft_layout;
 pub mod pascraft_lexer;
 pub mod pascraft_lfm;
 pub mod pascraft_library;
