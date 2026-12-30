@@ -113,7 +113,7 @@ fn ask(text: &str) -> bool {
 
 /// Para onde vai a aba arrastada. Só troca quando, já no lugar novo, ela fica debaixo do
 /// mouse: sem isso, duas abas de larguras diferentes trocariam sem parar.
-fn tab_target(places: &[egui::Rect], from: usize, x: f32) -> Option<usize> {
+pub(super) fn tab_target(places: &[egui::Rect], from: usize, x: f32) -> Option<usize> {
     let width = places[from].width();
     let right = (from + 1..places.len()).rev().find(|&to| x > places[to].right() - width);
     right.or_else(|| (0..from).find(|&to| x < places[to].left() + width))
@@ -693,21 +693,28 @@ impl PasCraftMainView {
     }
 
     fn project(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
-        let Some(project) = &self.workspace.project else {
+        let Some(name) = self.workspace.project.as_ref().map(|p| p.name().to_owned()) else {
             ui.label(RichText::new("Nenhum projeto aberto.").color(theme::weak_text()));
             return;
         };
         let (mut options, mut close) = (false, false);
-        let title = egui::Label::new(RichText::new(project.name()).font(bold(14.0)));
-        ui.add(title.sense(egui::Sense::click())).context_menu(|ui| {
-            options |= ui.button("Opções do projeto...").clicked();
-            close |= ui.button("Fechar projeto").clicked();
-            if options || close {
-                ui.close();
-            }
+        let title = egui::Label::new(RichText::new(name).font(bold(14.0))).truncate();
+        let row = egui::vec2(ui.available_width(), 26.0);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.menu_button("+ Novo", |ui| self.new_menu(ui, commands));
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(title.sense(egui::Sense::click())).context_menu(|ui| {
+                    options |= ui.button("Opções do projeto...").clicked();
+                    close |= ui.button("Fechar projeto").clicked();
+                    if options || close {
+                        ui.close();
+                    }
+                });
+            });
         });
         ui.add_space(4.0);
         ui.spacing_mut().item_spacing.y = 2.0;
+        let Some(project) = &self.workspace.project else { return };
         let active = self.workspace.document().map(|d| &d.path);
         let (mut rename, mut remove) = (None, None);
         for unit in &project.units {
@@ -868,9 +875,6 @@ impl PasCraftMainView {
 
     fn panel_header(&mut self, ui: &mut Ui, panel: Panel, commands: &mut Vec<Command>) {
         match panel {
-            Panel::Project if self.workspace.project.is_some() => {
-                ui.menu_button("+ Novo", |ui| self.new_menu(ui, commands));
-            }
             Panel::Structure => {
                 let mut actions = Vec::new();
                 order_buttons(ui, &self.workspace.designer.design, &mut actions);

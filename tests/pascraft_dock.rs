@@ -328,3 +328,38 @@ fn the_structure_shows_where_each_component_is() {
     drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn tabs_are_dragged_like_the_ones_of_the_editor() {
+    let folder = temp_dir("paineis abas");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+    let tabs = |window: &Window| {
+        let layout = &window.view.workspace.options.options.layout;
+        layout.groups.iter().find(|g| g.panels.contains(&Panel::Project)).unwrap().panels.clone()
+    };
+    // Solto entre duas abas, entra entre elas
+    let inspector = place(&mut window, Panel::Inspector).unwrap();
+    let structure = window.find_text("Estrutura").unwrap();
+    drag(&mut window, title(inspector), structure - eframe::egui::vec2(15.0, 0.0));
+    assert_eq!(tabs(&window), [Panel::Project, Panel::Inspector, Panel::Structure]);
+
+    // Na fileira só a ordem muda, mesmo com a mão tremendo para cima e para baixo
+    let (project, structure) = (window.find_text("Projeto").unwrap(), window.find_text("Estrutura").unwrap());
+    let project = if project.y < 80.0 { all_texts(&mut window, "Projeto")[1] } else { project };
+    drag(&mut window, project, structure + eframe::egui::vec2(20.0, 9.0));
+    assert_eq!(tabs(&window), [Panel::Inspector, Panel::Structure, Panel::Project]);
+    let project = all_texts(&mut window, "Projeto")[1];
+    let inspector = window.find_text("Inspetor").unwrap();
+    drag(&mut window, project, inspector - eframe::egui::vec2(20.0, 9.0));
+    assert_eq!(tabs(&window), [Panel::Project, Panel::Inspector, Panel::Structure]);
+
+    // Longe da fileira ele ainda se solta
+    let inspector = window.find_text("Inspetor").unwrap();
+    drag(&mut window, inspector, pos2(150.0, 600.0));
+    assert_eq!(tabs(&window), [Panel::Project, Panel::Structure]);
+    assert!(place(&mut window, Panel::Inspector).unwrap().top > 300.0);
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}

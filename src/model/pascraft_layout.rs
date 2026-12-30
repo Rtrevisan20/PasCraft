@@ -295,6 +295,17 @@ impl Layout {
         }
     }
 
+    /// Leva a aba para o lugar de outra do mesmo grupo.
+    pub fn reorder(&mut self, panel: Panel, place_of: Panel) {
+        let Some(group) = self.group_of(panel) else { return };
+        let panels = &mut self.groups[group].panels;
+        let place = |p| panels.iter().position(|other| *other == p);
+        if let Some((from, to)) = place(panel).zip(place(place_of)) {
+            panels.remove(from);
+            panels.insert(to, panel);
+        }
+    }
+
     /// Os que aparecem neste grupo. `ready`: os que têm o que mostrar agora.
     pub fn shown(&self, group: usize, ready: &[Panel]) -> Vec<Panel> {
         let panels = self.groups[group].panels.iter().copied();
@@ -643,6 +654,19 @@ mod tests {
         let mut all: Vec<_> = layout.groups.iter().flat_map(|g| g.panels.clone()).collect();
         all.sort_by_key(|p| *p as usize);
         assert_eq!(all, Panel::ALL);
+    }
+
+    #[test]
+    fn tabs_change_places() {
+        let mut layout = Layout::default();
+        layout.move_to(Inspector, Target::Tabs(0));
+        layout.reorder(Project, Inspector);
+        assert_eq!(layout.groups[0].panels, [Structure, Inspector, Project]);
+        layout.reorder(Project, Structure);
+        assert_eq!(layout.groups[0].panels, [Project, Structure, Inspector]);
+        let before = layout.clone();
+        layout.reorder(Project, Messages);
+        assert_eq!(layout, before, "só dentro do mesmo grupo");
     }
 
     #[test]

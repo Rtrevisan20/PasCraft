@@ -5,9 +5,10 @@ use eframe::egui::{
     UiBuilder, pos2, vec2,
 };
 
+use super::pascraft_main_view::tab_target;
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::{bold, card};
-use crate::model::pascraft_layout::{Arranged, Layout, Panel, Place, Region, Split};
+use crate::model::pascraft_layout::{Arranged, Layout, Panel, Place, Region, Split, Target};
 
 /// O que desenhar neste pedaço da janela.
 #[derive(Clone, Copy, PartialEq)]
@@ -28,6 +29,8 @@ pub struct PasCraftDockView {
     pub over: Option<Panel>,
     /// Quadros até ele se esconder: um campo com texto digitado ainda precisa confirmar.
     leaving: Option<u8>,
+    /// Os títulos à vista: a fileira inteira e onde está cada aba.
+    bars: Vec<(Rect, Vec<(Panel, Rect)>)>,
 }
 
 /// O que a pessoa pediu nos botões de um painel.
@@ -112,6 +115,7 @@ impl PasCraftDockView {
         let area = Place { left: area.left(), top: area.top(), right: area.right(), bottom: area.bottom() };
         let now = layout.arrange(area, ready);
         let mut asked = Asked::default();
+        self.bars.clear();
         for (group, place) in &now.groups {
             let Some(front) = layout.front(*group, ready) else { continue };
             let shown = layout.shown(*group, ready);
@@ -281,6 +285,8 @@ impl PasCraftDockView {
         asked: &mut Asked,
     ) {
         let size = vec2(ui.available_width(), HEADER);
+        // Os botões também contam: a ponta da fileira é fácil de passar
+        let bar = Rect::from_min_size(ui.cursor().min, size);
         ui.allocate_ui_with_layout(size, Direction::right_to_left(Align::Center), |ui| {
             if close_button(ui, front) {
                 asked.close = Some(front);
@@ -290,15 +296,32 @@ impl PasCraftDockView {
             }
             content(ui, Part::Header(front));
             ui.with_layout(Direction::left_to_right(Align::Center), |ui| {
+                let mut tabs = Vec::new();
+                // Sem lugar para todas, elas encolhem juntas
+                let font = bold(12.0);
+                let width = |panel: &Panel| {
+                    let text = panel.title().to_owned();
+                    ui.painter().layout_no_wrap(text, font.clone(), theme::text()).size().x + 14.0
+                };
+                let all: f32 = shown.iter().map(|p| width(p) + 2.0).sum();
+                let fit = (ui.available_width() / all).min(1.0);
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for panel in shown {
                     let alone = shown.len() == 1;
                     let color = if *panel == front && !alone { theme::text() } else { theme::weak_text() };
-                    let text = ui.painter().layout_no_wrap(panel.title().to_owned(), bold(12.0), color);
+                    let mut job =
+                        egui::text::LayoutJob::simple_singleline(panel.title().to_owned(), bold(12.0), color);
+                    let full = ui.painter().layout_job(job.clone()).size().x;
+                    if fit < 1.0 {
+                        let room = if alone { ui.available_width() } else { (full + 14.0) * fit - 10.0 };
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(8.0));
+                    }
+                    let text = ui.painter().layout_job(job);
                     // Sozinho, a linha toda serve para arrastar
-                    let width = if alone { ui.available_width() } else { text.size().x + 14.0 };
+                    let width = if alone { ui.available_width() } else { (full + 14.0) * fit };
                     let (_, place) = ui.allocate_space(vec2(width, HEADER));
+                    tabs.push((*panel, place));
                     let title = ui.interact(place, Id::unique(("panel title", panel)), Sense::click_and_drag());
                     title.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::Tab, true, *panel == front, panel.title())
@@ -306,8 +329,11 @@ impl PasCraftDockView {
                     if !alone && (*panel == front || title.hovered()) {
                         ui.painter().rect_filled(place.shrink2(vec2(0.0, 1.0)), 4.0, theme::raised());
                     }
-                    let left = place.left() + if alone { 0.0 } else { 7.0 };
+                    let left = place.left() + if alone { 0.0 } else { 7.0 * fit };
                     ui.painter().galley(pos2(left, place.center().y - text.size().y / 2.0), text, color);
+                    if fit < 1.0 && self.dragging.is_none() {
+                        title.clone().on_hover_text(panel.title());
+                    }
                     if title.clicked() {
                         asked.front = Some(*panel);
                     }
@@ -315,6 +341,7 @@ impl PasCraftDockView {
                         self.dragging = Some(*panel);
                     }
                 }
+                self.bars.push((bar, tabs));
             });
         });
     }
@@ -346,11 +373,34 @@ impl PasCraftDockView {
         let Some(panel) = self.dragging else { return };
         // No toque, o dedo some da tela no mesmo quadro em que solta: vale a última posição
         let (mouse, down) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down()));
-        let target = mouse.and_then(|m| layout.target(panel, m.x, m.y, now, ready));
+        // Na fileira de abas o arraste só muda a ordem; um pouco fora dela o painel se solta
+        let bar = mouse.and_then(|m| self.bars.iter().find(|(bar, _)| bar.expand2(vec2(8.0, 7.0)).contains(m)));
+        if let Some((mouse, (_, tabs))) = mouse.zip(bar)
+            && down
+            && tabs.len() > 1
+            && let Some(from) = tabs.iter().position(|(p, _)| *p == panel)
+        {
+            let places: Vec<Rect> = tabs.iter().map(|(_, place)| *place).collect();
+            if let Some(to) = tab_target(&places, from, mouse.x) {
+                layout.reorder(panel, tabs[to].0);
+            }
+            layout.open(panel);
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            ui.ctx().request_repaint();
+            return;
+        }
+        let own_bar = bar.is_some_and(|(_, tabs)| tabs.iter().any(|(p, _)| *p == panel));
+        let target = mouse.filter(|_| !own_bar).and_then(|m| layout.target(panel, m.x, m.y, now, ready));
+        // Solto na fileira de outro grupo, entra entre as abas dele, onde o mouse está
+        let between = bar.zip(mouse).filter(|_| matches!(target, Some((Target::Tabs(_), _))));
+        let next = between.and_then(|((_, tabs), m)| tabs.iter().find(|(_, tab)| m.x < tab.center().x).copied());
         if !down || !ready.contains(&panel) {
             self.dragging = None;
             if let Some((target, _)) = target.filter(|_| ready.contains(&panel)) {
                 layout.move_to(panel, target);
+                if let Some((next, _)) = next {
+                    layout.reorder(panel, next);
+                }
             }
             ui.ctx().request_repaint();
             return;
@@ -360,6 +410,11 @@ impl PasCraftDockView {
             let place = rect(place).shrink(3.0);
             painter.rect_filled(place, 8.0, theme::accent().gamma_multiply(0.25));
             painter.rect_stroke(place, 8.0, Stroke::new(2.0, theme::accent()), StrokeKind::Inside);
+            if let Some(((bar, tabs), _)) = between {
+                let last = tabs.last().map_or(bar.left(), |(_, tab)| tab.right().min(bar.right()));
+                let x = next.map_or(last, |(_, tab)| tab.left());
+                painter.vline(x, bar.y_range(), Stroke::new(3.0, theme::accent()));
+            }
         }
         if let Some(mouse) = mouse {
             let color: Color32 = theme::text();
