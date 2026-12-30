@@ -234,7 +234,7 @@ pub fn add_resource(source: &str, name: &str) -> String {
 }
 
 /// Os itens de cada "uses": o nome da unit e onde o item está, com o `in 'arquivo'`.
-fn uses_lists(tokens: &[Token]) -> Vec<Vec<(String, Range<usize>)>> {
+pub(super) fn uses_lists(tokens: &[Token]) -> Vec<Vec<(String, Range<usize>)>> {
     let mut lists = Vec::new();
     for start in (0..tokens.len()).filter(|i| tokens[*i].is("uses")) {
         let rest = &tokens[start + 1..];

@@ -12,7 +12,7 @@ use super::pascraft_completion_view::PasCraftCompletionView;
 use super::pascraft_edit_menu as menu;
 use super::{pascraft_minimap_view as minimap, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
-use crate::controller::pascraft_workspace::Document;
+use crate::controller::pascraft_workspace::{Command, Document};
 use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_highlight::{Kind, State, tokens};
 use crate::model::pascraft_messages::{Message, Severity};
@@ -48,6 +48,7 @@ pub struct EditorRequests {
     pub question: Option<Question>,
     /// Escolhido no menu do botão direito: vale como a tecla.
     pub shortcut: Option<Shortcut>,
+    pub command: Option<Command>,
     /// Clique na margem.
     pub breakpoint: Option<usize>,
     /// Expressão sob o mouse, ainda sem valor.
@@ -257,7 +258,12 @@ impl PasCraftEditorView {
                 moved |= std::mem::take(&mut self.scroll);
                 moved |= !on_gutter && self.mouse(ui, &response, document, text, row);
                 if let Some(shortcuts) = marks.shortcuts {
+                    let unused = document.unused_at(document.buffer.cursor()).map(str::to_owned);
+                    // Uma que roda ao iniciar não sai com as outras: o menu dela não fala nas outras
+                    let alone = unused.as_ref().is_some_and(|unit| document.acting.contains(unit));
+                    let count = if alone { 0 } else { document.unused.len() };
                     response.context_menu(|ui| {
+                        self.requests.command = menu::unused(ui, unused.as_deref(), count);
                         let (shortcut, used) = menu::context(ui, &mut document.buffer, shortcuts);
                         self.requests.shortcut = shortcut;
                         if used {
@@ -567,7 +573,7 @@ impl PasCraftEditorView {
             let cursor_part = segment_of(&parts, cursor.byte);
             let mut severity = None;
             for problem in document.problems.iter().filter(|p| p.line == index + 1) {
-                if severity != Some(Severity::Error) {
+                if severity.is_none() || severity != Some(Severity::Error) && problem.severity != Severity::Info {
                     severity = Some(problem.severity);
                 }
             }

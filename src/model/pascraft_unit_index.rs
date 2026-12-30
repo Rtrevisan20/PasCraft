@@ -160,6 +160,7 @@ struct IndexedUnit {
     /// Os nomes dela em `entries`.
     names: std::ops::Range<usize>,
     helpers: Vec<String>,
+    uses: Vec<String>,
 }
 
 struct Entry {
@@ -215,7 +216,7 @@ impl UnitIndex {
             }
             let (name, path) = (unit.name.clone(), unit.path.clone());
             let names = start..index.entries.len();
-            index.units.push(IndexedUnit { name, lower, path, origin: *origin, popularity, names, helpers });
+            index.units.push(IndexedUnit { name, lower, path, origin: *origin, popularity, names, helpers, uses: unit.uses.clone() });
         }
         index.lower = index.text.to_ascii_lowercase();
         index
@@ -234,6 +235,25 @@ impl UnitIndex {
 
     pub fn origin(&self, unit: &str) -> Option<Origin> {
         self.find(unit).map(|u| u.origin)
+    }
+
+    pub fn path(&self, unit: &str) -> Option<&Path> {
+        self.find(unit).map(|u| u.path.as_path())
+    }
+
+    /// O que a `interface` dela usa, em minúsculas.
+    pub fn uses(&self, unit: &str) -> &[String] {
+        self.find(unit).map_or(&[], |u| &u.uses)
+    }
+
+    /// Tem algum nome para outra unit usar, além do `Register` que só a IDE chama.
+    pub fn offers(&self, unit: &str) -> bool {
+        self.find(unit).is_some_and(|u| u.names.clone().any(|at| &self.lower[self.range(at)] != "register"))
+    }
+
+    /// Um dos nomes da unit está entre estes, em minúsculas.
+    pub fn mentioned(&self, unit: &str, names: &HashSet<String>) -> bool {
+        self.find(unit).is_some_and(|u| u.names.clone().any(|at| names.contains(&self.lower[self.range(at)])))
     }
 
     /// Um nome que as duas têm e este código usa: a ordem delas decide qual vale. `used`, em

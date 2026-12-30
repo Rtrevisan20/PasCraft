@@ -120,6 +120,8 @@ fn goes_to_declarations_and_back() {
     let body = find(&window, "procedure TForm1.Button1Click");
     assert_eq!(window.document().buffer.cursor().line, body.line);
 
+    // A verificação do Unit1 termina antes: a da LCL não pode começar
+    check(&mut window);
     // Para dentro da LCL: abre, mas não deixa mudar
     window.view.workspace.run(Command::GoTo {
         file: dir.join("unit1.pas"),

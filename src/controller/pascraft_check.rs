@@ -8,6 +8,7 @@ use super::pascraft_build::{Build, BuildEvent};
 use super::pascraft_designer::Wake;
 use crate::model::pascraft_files::write_text;
 use crate::model::pascraft_messages::{Message, Severity};
+use crate::model::pascraft_unused::named_in;
 use crate::model::pascraft_project::Project;
 use crate::model::pascraft_resource::project_resource;
 
@@ -173,7 +174,8 @@ impl PasCraftCheck {
             };
             // Recursos só importam na compilação de verdade, e o "Fatal" só conta os erros
             let noise = message.text.contains("resource file") || message.text.starts_with("Fatal: There");
-            let severe = matches!(message.severity, Severity::Error | Severity::Warning);
+            let severe = matches!(message.severity, Severity::Error | Severity::Warning)
+                || named_in(&message.text).is_some();
             let Some(file) = message.file.take().filter(|_| severe && !noise) else { continue };
             let same = |copy: &Path| {
                 copy.as_os_str().eq_ignore_ascii_case(file.as_os_str())

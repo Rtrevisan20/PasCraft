@@ -45,12 +45,14 @@ use crate::model::pascraft_extension::{
 };
 use crate::model::pascraft_settings::Settings;
 use crate::model::pascraft_text::{Pos, TextBuffer};
+use crate::model::pascraft_unit_index::UnitIndex;
 use crate::model::pascraft_unit_sync::{
     add_method, add_to_program, declares, empty_methods, mentions, missing_methods, parent_class,
     add_resource, remove_from_program, rename_names, rename_unit, set_program_title, sync_fields, unit_name, used_units, uses_unit,
 };
+use crate::model::pascraft_unused::{Around, acting, named_in, names_of, removable};
 use crate::model::pascraft_uses::{Section, add as add_to_uses, has_sections};
-use crate::model::pascraft_uses_order::{Kept, organize};
+use crate::model::pascraft_uses_order::{Kept, UsesOptions, organize};
 
 /// O editor dividido em dois. O arquivo ativo fica no lado em que a pessoa está.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -140,6 +142,10 @@ pub enum Command {
     AddUnit { unit: String, section: Section },
     /// Põe em ordem os `uses` do arquivo ativo.
     OrganizeUses,
+    /// Tira do `uses` do arquivo ativo uma unit não usada, ou todas elas.
+    RemoveUnused(Option<String>),
+    /// Não avisa mais que esta unit não é usada.
+    IgnoreUnused(String),
     /// Volta para onde o cursor estava antes de ir a uma declaração.
     Back,
     InstallPackage(PathBuf),
@@ -190,6 +196,12 @@ pub struct Document {
     form_disk: u64,
     /// Erros e avisos do código como está na tela.
     pub problems: Vec<Message>,
+    /// As units que o FPC não viu serem usadas, e a versão do código em que ele disse isso.
+    accused: (Vec<String>, u64),
+    /// Dessas, as que podem sair do `uses`. Estão em `problems` também.
+    pub unused: Vec<String>,
+    /// As que o código não usa, mas que rodam ao iniciar o programa: só saem uma a uma.
+    pub acting: Vec<String>,
     /// Linhas que havia quando `problems` foi atualizado.
     problem_lines: usize,
     /// Última versão verificada, ou em verificação.
@@ -207,6 +219,19 @@ pub struct Document {
 impl Document {
     pub fn name(&self) -> String {
         self.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// A unit não usada que está nesta posição, das duas listas.
+    pub fn unused_at(&self, pos: Pos) -> Option<&str> {
+        let unused = self.unused.iter().map(|unit| (unit, unused_text(unit)));
+        let mut all = unused.chain(self.acting.iter().map(|unit| (unit, acting_text(unit))));
+        let found = all.find(|(unit, text)| {
+            self.problems.iter().any(|p| {
+                let start = p.column.saturating_sub(1);
+                p.line == pos.line + 1 && p.text == *text && (start..=start + unit.len()).contains(&pos.byte)
+            })
+        });
+        found.map(|(unit, _)| unit.as_str())
     }
 
     /// Linhas criadas ou apagadas movem os erros de baixo, até a próxima verificação.
@@ -227,6 +252,14 @@ impl Document {
             point.line = point.line.saturating_add_signed(added).clamp(1, lines);
         }
     }
+}
+
+fn unused_text(unit: &str) -> String {
+    format!("A unit {unit} não é usada neste código.")
+}
+
+fn acting_text(unit: &str) -> String {
+    format!("O código não usa a {unit}, mas ela executa código ao iniciar o programa. Confira antes de tirar.")
 }
 
 enum SaveError {
@@ -252,6 +285,8 @@ pub struct PasCraftWorkspace {
     pub units: PasCraftUnitFinder,
     /// Quando adiantar a leitura delas, sem atrapalhar a abertura do projeto.
     units_due: Option<Instant>,
+    /// As units e as opções com que as não usadas foram marcadas.
+    marked: (Arc<UnitIndex>, UsesOptions),
     /// O arquivo que espera a leitura das units para ter o `uses` organizado.
     organizing: Option<u64>,
     check: PasCraftCheck,
@@ -309,6 +344,19 @@ fn hash_file(path: &Path) -> u64 {
     hasher.finish()
 }
 
+/// Tira das mensagens as units não usadas, que a IDE confere antes de mostrar.
+fn take_accused(messages: &mut Vec<Message>, path: &Path) -> Vec<String> {
+    let mut accused = Vec::new();
+    messages.retain(|message| {
+        let Some(unit) = named_in(&message.text) else { return true };
+        if message.file.as_ref().is_some_and(|f| same_path(f, path)) {
+            accused.push(unit.to_owned());
+        }
+        false
+    });
+    accused
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
@@ -347,6 +395,7 @@ impl PasCraftWorkspace {
             assistant: PasCraftAssistant::new(lazarus_dir(), wake.clone()),
             units: PasCraftUnitFinder::new(config, lazarus_dir(), wake.clone()),
             units_due: None,
+            marked: Default::default(),
             organizing: None,
             check: PasCraftCheck::new(lazarus_dir(), wake.clone()),
             completion: None,
@@ -652,6 +701,11 @@ impl PasCraftWorkspace {
             Command::ClearSearch => self.search.clear(),
             Command::Ask(question) => self.ask(question),
             Command::AddUnit { unit, section } => self.add_unit_to_uses(&unit, section),
+            Command::RemoveUnused(unit) => self.remove_unused(unit.as_deref()),
+            Command::IgnoreUnused(unit) => {
+                self.status = format!("{unit} não será mais avisada. A lista fica nas opções da IDE, em Uses.");
+                self.options.options.uses.ignored.push(unit);
+            }
             Command::OrganizeUses => match self.can_add_unit() {
                 Ok(()) => {
                     self.organizing = self.document().map(|d| d.id);
@@ -1152,6 +1206,84 @@ impl PasCraftWorkspace {
         }
     }
 
+    /// Sublinha as units que podem sair do `uses`.
+    fn mark_unused(&mut self, id: u64) {
+        let Some(document) = self.documents.iter().find(|d| d.id == id) else { return };
+        let (mut found, mut found_acting) = (Vec::new(), Vec::new());
+        let options = &self.options.options.uses;
+        if !options.hide_unused && !document.buffer.read_only {
+            let (code, index) = (document.buffer.text(), self.units.index());
+            let mut names = document.accused.0.clone();
+            if document.accused.1 != document.buffer.revision {
+                // O código mudou depois: o que apareceu nele pode ser da unit
+                let written = names_of(&code);
+                names.retain(|unit| !index.mentioned(unit, &written));
+            }
+            let main = self.project.as_ref().filter(|p| p.units.iter().any(|u| same_file(u, &document.path)));
+            let program = main.and_then(|p| self.source_of(&p.main)).unwrap_or_default();
+            let read = |path: &Path| self.source_of(path);
+            let around = Around { index: &index, ignored: &options.ignored, program: &program, read: &read };
+            let message = |at: usize, severity: Severity, text: String| {
+                let start = code[..at].rfind('\n').map_or(0, |n| n + 1);
+                Message {
+                    file: Some(document.path.clone()),
+                    line: code[..at].matches('\n').count() + 1,
+                    column: at - start + 1,
+                    ..Message::new(severity, text)
+                }
+            };
+            let free = removable(&code, &names, &around);
+            for (unit, at) in acting(&code, &around) {
+                if !free.iter().any(|(u, _)| *u == unit) {
+                    let message = message(at, Severity::Info, acting_text(&unit));
+                    found_acting.push((unit, message));
+                }
+            }
+            for (unit, at) in free {
+                let message = message(at, Severity::Hint, unused_text(&unit));
+                found.push((unit, message));
+            }
+        }
+        if let Some(document) = self.documents.iter_mut().find(|d| d.id == id) {
+            document.problems.retain(|p| !matches!(p.severity, Severity::Hint | Severity::Info));
+            for (found, units) in [(found, &mut document.unused), (found_acting, &mut document.acting)] {
+                let (names, messages): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+                *units = names;
+                document.problems.extend(messages);
+            }
+        }
+    }
+
+    fn remove_unused(&mut self, only: Option<&str>) {
+        if let Err(problem) = self.can_add_unit() {
+            self.status = problem;
+            return;
+        }
+        let Some(index) = self.active else { return };
+        // O código pode ter mudado depois do último aviso
+        self.mark_unused(self.documents[index].id);
+        let document = &mut self.documents[index];
+        // As que rodam ao iniciar só saem quando a pessoa pede aquela
+        let units: Vec<String> = match only {
+            Some(only) => document.unused.iter().chain(&document.acting).filter(|u| *u == only).cloned().collect(),
+            None => document.unused.clone(),
+        };
+        self.status = match &units[..] {
+            [] => "Nenhuma unit para tirar do uses.".into(),
+            [unit] => format!("{unit} saiu do uses."),
+            units => format!("{} saíram do uses.", units.join(", ")),
+        };
+        let old = document.buffer.text();
+        let new = units.iter().fold(old.clone(), |code, unit| remove_from_program(&code, unit, None));
+        if new != old {
+            replace_changed_part(&mut document.buffer, &old, &new);
+            document.accused.0.retain(|a| !units.iter().any(|u| u.eq_ignore_ascii_case(a)));
+            let id = document.id;
+            document.shift_problems(&mut self.breakpoints);
+            self.mark_unused(id);
+        }
+    }
+
     /// Devolve o que dizer à pessoa.
     fn organize_uses(&mut self) -> String {
         let Some(index) = self.active else { return String::new() };
@@ -1258,13 +1390,27 @@ impl PasCraftWorkspace {
             && let Some(document) = self.documents.iter_mut().find(|d| d.id == result.document)
             && document.buffer.revision == result.revision
         {
-            document.problems = result.messages;
+            let mut messages = result.messages;
+            let failed = messages.iter().any(|m| m.severity == Severity::Error);
+            let accused = take_accused(&mut messages, &document.path);
+            if !failed {
+                document.accused = (accused, result.revision);
+            }
+            document.problems = messages;
             document.problem_lines = document.buffer.lines().len();
             let (id, path) = (document.id, document.path.clone());
             let project = self.project.as_ref();
             let foreign = project.map(|p| self.foreign_units(p, Some(&path))).unwrap_or_default();
             if let Some(document) = self.documents.iter_mut().find(|d| d.id == id) {
                 document.problems.extend(foreign);
+            }
+            self.mark_unused(id);
+        }
+        let options = &self.options.options.uses;
+        if self.marked.1 != *options || !Arc::ptr_eq(&self.marked.0, &self.units.index()) {
+            self.marked = (self.units.index(), options.clone());
+            for id in self.documents.iter().map(|d| d.id).collect::<Vec<_>>() {
+                self.mark_unused(id);
             }
         }
         let Some(index) = self.active else { return };
@@ -1351,6 +1497,8 @@ impl PasCraftWorkspace {
         self.project = Some(new);
         self.project_seen = modified(&file);
         self.search.clear();
+        // As units de uma biblioteca que acabou de entrar
+        self.units_due = Some(Instant::now());
         // Um erro de unit que faltava pode ter deixado de existir
         for document in &mut self.documents {
             document.checked = u64::MAX;
@@ -1557,8 +1705,12 @@ impl PasCraftWorkspace {
             id,
             path: path.to_owned(),
             problems: Vec::new(),
+            accused: Default::default(),
+            unused: Vec::new(),
+            acting: Vec::new(),
             problem_lines: buffer.lines().len(),
-            checked: buffer.revision,
+            // No projeto, o que já estava errado aparece ao abrir
+            checked: if self.project.is_some() { u64::MAX } else { buffer.revision },
             inactive: Vec::new(),
             inactive_asked: u64::MAX,
             seen: (buffer.revision, Instant::now()),
@@ -2687,9 +2839,21 @@ impl PasCraftWorkspace {
             });
             document.problems = own.cloned().collect();
             document.problem_lines = document.buffer.lines().len();
-            if !document.buffer.modified() {
+            let accused: Vec<String> = self.messages.iter()
+                .filter(|m| m.file.as_ref().is_some_and(|f| same_path(f, &document.path)))
+                .filter_map(|m| named_in(&m.text).map(str::to_owned)).collect();
+            let revision = document.buffer.revision;
+            if !accused.is_empty() && !document.buffer.modified() {
+                document.accused = (accused, revision);
+            }
+            // O FPC só fala das units não usadas ao compilar o arquivo: se ele não disse nada, a
+            // verificação pergunta
+            if !document.buffer.modified() && document.accused.1 == revision {
                 document.checked = document.buffer.revision;
             }
+        }
+        for id in self.documents.iter().map(|d| d.id).collect::<Vec<_>>() {
+            self.mark_unused(id);
         }
     }
 

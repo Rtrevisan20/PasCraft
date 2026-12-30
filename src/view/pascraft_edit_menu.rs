@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Ui};
 
+use crate::controller::pascraft_workspace::Command;
 use crate::model::pascraft_shortcuts::{Shortcut, Shortcuts};
 use crate::model::pascraft_text::TextBuffer;
 
@@ -51,6 +52,29 @@ pub fn copy(ui: &Ui, buffer: &TextBuffer) {
     if buffer.selection().is_some() {
         ui.ctx().copy_text(buffer.selected_text().replace('\n', "\r\n"));
     }
+}
+
+/// O que fazer com as units não usadas. `unit`: a que está no cursor. `count`: quantas podem sair juntas.
+pub fn unused(ui: &mut Ui, unit: Option<&str>, count: usize) -> Option<Command> {
+    let mut items = Vec::new();
+    if let Some(unit) = unit {
+        items.push((format!("Tirar {unit} do uses"), Command::RemoveUnused(Some(unit.to_owned()))));
+        if count > 1 {
+            items.push((format!("Tirar as {count} units não usadas"), Command::RemoveUnused(None)));
+        }
+        items.push((format!("Não avisar mais sobre {unit}"), Command::IgnoreUnused(unit.to_owned())));
+    }
+    let mut chosen = None;
+    for (text, command) in items {
+        if ui.button(text).clicked() {
+            chosen = Some(command);
+            ui.close();
+        }
+    }
+    if unit.is_some() {
+        ui.separator();
+    }
+    chosen
 }
 
 /// O menu do botão direito. Devolve o atalho escolhido; o segundo valor: o texto foi usado.

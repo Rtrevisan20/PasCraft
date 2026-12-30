@@ -208,3 +208,186 @@ fn undo_works_right_after() {
     drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }
+
+fn wait_check(window: &mut Window) {
+    let start = Instant::now();
+    window.frame(vec![]);
+    while window.view.workspace.is_checking() || window.view.workspace.units.busy() {
+        assert!(start.elapsed() < Duration::from_secs(60), "a verificação não terminou");
+        std::thread::sleep(Duration::from_millis(5));
+        window.frame(vec![]);
+    }
+    window.frame(vec![]);
+}
+
+#[test]
+fn unused_units_can_go() {
+    use pascraft::model::pascraft_messages::Severity;
+    let folder = temp_dir("units que sobram");
+    let config = folder.join("config");
+    let mut window = Window::with_config(&config);
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.run(Command::ShowForm(false));
+    window.settle();
+    window.view.workspace.refresh_units(true);
+    let code = "unit Unit1;\n\n{$mode objfpc}{$H+}\n\ninterface\n\nuses\n  Classes, SysUtils, Forms, Math, StrUtils, Types;\n\n\
+                type\n  TForm1 = class(TForm)\n  end;\n\nvar\n  Form1: TForm1;\n\nimplementation\n\nuses\n  Contnrs;\n\n{$R *.lfm}\n\n\
+                {$IFDEF UNIX}\nfunction F: TPoint;\nbegin\nend;\n{$ENDIF}\n\nend.\n";
+    set_code(&mut window, code);
+    wait_check(&mut window);
+    let unused = |window: &Window| window.document().unused.clone();
+    // Types só é usada no Unix; Classes e SysUtils agem ao iniciar
+    assert_eq!(unused(&window), ["Math", "StrUtils", "Contnrs"]);
+    // A conferência é feita na tela: não pode travar quem digita
+    for hide in [true, false] {
+        window.view.workspace.options.options.uses.hide_unused = hide;
+        let start = Instant::now();
+        window.frame(vec![]);
+        println!("conferir com aviso desligado = {hide}: {:?}", start.elapsed());
+        window.frame(vec![]);
+    }
+    assert_eq!(unused(&window).len(), 3);
+    let hints = |window: &Window| window.document().problems.iter().filter(|p| p.severity == Severity::Hint).count();
+    assert_eq!(hints(&window), 3);
+
+    // O menu do botão direito, sobre a unit
+    let at = window.code().lines().nth(7).unwrap().find("Math").unwrap();
+    let place = window.code_at(7, at + 2);
+    window.right_click(place);
+    let item = window.find_text("Tirar Math do uses").expect("o menu não tem a unit");
+    assert!(window.find_text("Tirar as 3 units não usadas").is_some());
+    window.click(item);
+    assert!(window.code().contains("Forms, StrUtils, Types;"), "{}", window.code());
+    assert_eq!(unused(&window), ["StrUtils", "Contnrs"], "sem esperar a verificação");
+
+    // Quem passa a usar a unit logo antes de tirar não a perde
+    let used = window.code().replace("{$R *.lfm}", "{$R *.lfm}\n\nprocedure Y;\nbegin\n  WriteLn(ReverseString('a'));\nend;");
+    set_code(&mut window, &used);
+    window.run(Command::RemoveUnused(None));
+    assert_eq!(window.view.workspace.status, "Contnrs saiu do uses.");
+    assert!(window.code().contains("StrUtils, Types;") && !window.code().contains("Contnrs"));
+    wait_check(&mut window);
+    assert_eq!(unused(&window), Vec::<String>::new());
+
+    // Todas de uma vez, menos a ignorada, e o programa ainda compila
+    set_code(&mut window, code);
+    wait_check(&mut window);
+    window.run(Command::IgnoreUnused("StrUtils".into()));
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert_eq!(unused(&window), ["Math", "Contnrs"]);
+    window.run(Command::RemoveUnused(None));
+    assert!(window.code().contains("Forms, StrUtils, Types;") && !window.code().contains("Contnrs"));
+    window.run(Command::Compile);
+    window.settle();
+    let errors = window.view.workspace.messages.iter().filter(|m| m.severity == Severity::Error).count();
+    assert_eq!(errors, 0, "{:?}", window.view.workspace.messages);
+    wait_check(&mut window);
+    assert_eq!(unused(&window), Vec::<String>::new());
+
+    // Compilar não apaga o aviso, e ele aparece ao abrir o projeto
+    window.view.workspace.options.options.uses.ignored.clear();
+    set_code(&mut window, code);
+    window.run(Command::Compile);
+    window.settle();
+    wait_check(&mut window);
+    assert_eq!(unused(&window), ["Math", "StrUtils", "Contnrs"]);
+    let mut second = Window::with_config(&folder.join("outra"));
+    second.run(Command::Open(folder.join("demo.lpi")));
+    second.run(Command::Open(folder.join("unit1.pas")));
+    second.view.workspace.refresh_units(true);
+    wait_check(&mut second);
+    assert_eq!(unused(&second), ["Math", "StrUtils", "Contnrs"]);
+    drop((window, second));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn units_that_only_run_get_a_softer_warning() {
+    use pascraft::model::pascraft_messages::Severity;
+    let folder = temp_dir("units que rodam ao iniciar");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.run(Command::ShowForm(false));
+    window.settle();
+    let unit = "unit Motor;\n{$mode objfpc}\ninterface\nprocedure Ligar;\nimplementation\nprocedure Ligar;\nbegin\nend;\n\
+                initialization\n  Ligar;\nend.\n";
+    std::fs::write(folder.join("motor.pas"), unit).unwrap();
+    window.view.workspace.refresh_units(true);
+    let code = "unit Unit1;\n\n{$mode objfpc}{$H+}\n\ninterface\n\nuses\n  Classes, SysUtils, Forms, Dialogs, Motor, Math, Contnrs;\n\n\
+                type\n  TForm1 = class(TForm)\n  end;\n\nvar\n  Form1: TForm1;\n\nimplementation\n\n{$R *.lfm}\n\nend.\n";
+    set_code(&mut window, code);
+    wait_check(&mut window);
+    let lists = |window: &Window| (window.document().unused.clone(), window.document().acting.clone());
+    let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert_eq!(lists(&window), (names(&["Math", "Contnrs"]), names(&["Motor"])));
+    let info = window.document().problems.iter().find(|p| p.severity == Severity::Info).expect("sem aviso");
+    assert!(info.text.contains("Motor") && info.text.contains("executa código ao iniciar"), "{}", info.text);
+
+    // Todas de uma vez: ela fica
+    window.run(Command::RemoveUnused(None));
+    assert!(window.code().contains("Dialogs, Motor;"), "{}", window.code());
+
+    // Só ela, pelo menu, que não oferece tirar as outras
+    set_code(&mut window, code);
+    wait_check(&mut window);
+    let at = window.code().lines().nth(7).unwrap().find("Motor").unwrap();
+    let place = window.code_at(7, at + 2);
+    window.right_click(place);
+    let item = window.find_text("Tirar Motor do uses").expect("o menu não tem a unit");
+    assert!(window.find_text("Tirar as 2 units não usadas").is_none());
+    assert!(window.find_text("Não avisar mais sobre Motor").is_some());
+    window.click(item);
+    assert!(window.code().contains("Dialogs, Math, Contnrs;"), "{}", window.code());
+    assert_eq!(lists(&window).1, names(&[]));
+
+    // Quem passa a usar a unit não vê o aviso
+    set_code(&mut window, &code.replace("{$R *.lfm}", "{$R *.lfm}\n\nprocedure Y;\nbegin\n  Ligar;\nend;"));
+    wait_check(&mut window);
+    assert_eq!(lists(&window).1, names(&[]));
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// O `boss install` com a IDE aberta: baixa para "modules" e escreve a pasta no .lpi.
+#[test]
+fn finds_what_boss_installs() {
+    let folder = temp_dir("busca com boss");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.run(Command::ShowForm(false));
+    window.settle();
+    window.view.workspace.refresh_units(true);
+    wait(&mut window);
+    assert!(window.view.workspace.units.index().search("THorseTeste", 5).is_empty());
+
+    let source = folder.join("modules").join("horse").join("src");
+    std::fs::create_dir_all(&source).unwrap();
+    let unit = "unit Horse;\n{$mode delphi}\ninterface\ntype\n  THorseTeste = class\n  end;\nimplementation\nend.\n";
+    std::fs::write(source.join("Horse.pas"), unit).unwrap();
+    let lpi = std::fs::read_to_string(folder.join("demo.lpi")).unwrap();
+    let path = "<SearchPaths>\n      <OtherUnitFiles Value=\"modules\\horse\\src\"/>";
+    let changed = lpi.replace("<SearchPaths>", path);
+    assert_ne!(lpi, changed);
+    std::fs::write(folder.join("demo.lpi"), changed).unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    window.settle();
+    wait(&mut window);
+    // Sem a pessoa pedir nada
+    let found = window.view.workspace.units.index().search("THorseTeste", 5);
+    assert_eq!(found.iter().map(|f| f.unit.as_str()).collect::<Vec<_>>(), ["Horse"]);
+    assert_eq!(found[0].origin.title(), "pacote");
+
+    window.key_with(Key::A, FIND);
+    window.frame(vec![eframe::egui::Event::Text("THorseTeste".into())]);
+    wait(&mut window);
+    window.key(Key::Enter);
+    assert!(window.code().contains("Horse"), "{}", window.code());
+    window.run(Command::Compile);
+    window.settle();
+    use pascraft::model::pascraft_messages::Severity;
+    let messages = &window.view.workspace.messages;
+    assert!(!messages.iter().any(|m| m.severity == Severity::Error), "{messages:?}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}

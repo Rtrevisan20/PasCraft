@@ -45,6 +45,7 @@ Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, mont
 | Botão direito em uma unit da lista | Renomear o arquivo e a unit no projeto todo, tirar a unit do projeto |
 | Ctrl+Shift+A | Procurar a unit de uma classe, rotina ou constante e pôr no `uses` |
 | Ctrl+Shift+U | Organizar o `uses`, sem mudar o sentido do código |
+| Botão direito em uma unit sublinhada no `uses` | Tirar a unit que o código não usa, ou todas elas. As que executam código ao iniciar têm um aviso à parte e só saem uma a uma |
 | Ctrl+Espaço, Ctrl+J | Autocompletar. O PowerToys Peek usa o Ctrl+Espaço: com ele ligado, use Ctrl+J |
 | Ctrl+S, Ctrl+Shift+S | Salvar, salvar tudo |
 | Ctrl+\ | Dividir o editor em dois, também no botão à direita das abas |

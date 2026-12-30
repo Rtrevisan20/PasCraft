@@ -350,6 +350,11 @@ impl PasCraftMainView {
                 item(ui, "Autocompletar", code, Shortcut::Complete);
                 item(ui, "Procurar unit...", code, Shortcut::FindUnit);
                 item(ui, "Organizar o uses", code, Shortcut::OrganizeUses);
+                let unused = code && self.workspace.document().is_some_and(|d| !d.unused.is_empty());
+                if ui.add_enabled(unused, egui::Button::new("Tirar as units não usadas")).clicked() {
+                    ui.close();
+                    commands.push(Command::RemoveUnused(None));
+                }
                 item(ui, "Ir para a declaração", code, Shortcut::Declaration);
                 item(ui, "Ir entre a declaração e o corpo", code, Shortcut::Counterpart);
                 item(ui, "Voltar", code, Shortcut::Back);
@@ -1261,6 +1266,7 @@ impl PasCraftMainView {
         options.font_size += step + requests.font_step;
         commands.extend(requests.question.map(Command::Ask));
         self.menu_keys.extend(requests.shortcut);
+        commands.extend(requests.command);
         commands.extend(requests.breakpoint.map(|l| Command::ToggleBreakpoint(Some(l))));
         commands.extend(requests.evaluate.map(Command::Evaluate));
     }

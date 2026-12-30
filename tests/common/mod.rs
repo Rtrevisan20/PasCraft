@@ -236,6 +236,13 @@ impl Window {
 
 pub fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pascraft ação {name}-{}", std::process::id()));
+    // O Windows repete os números de processo: um teste antigo pode ter deixado uma igual
+    static CLEAN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let mut clean = CLEAN.lock().unwrap_or_else(|e| e.into_inner());
+    if !clean.contains(&dir) {
+        let _ = std::fs::remove_dir_all(&dir);
+        clean.push(dir.clone());
+    }
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

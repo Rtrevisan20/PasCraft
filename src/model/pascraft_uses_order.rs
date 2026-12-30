@@ -30,6 +30,10 @@ pub struct UsesOptions {
     pub blank_line: bool,
     /// Organiza também depois de adicionar uma unit.
     pub after_adding: bool,
+    /// Não sublinha as units que sobram.
+    pub hide_unused: bool,
+    /// As que a pessoa quer manter sem aviso, em todos os projetos.
+    pub ignored: Vec<String>,
 }
 
 /// Duas units que não puderam trocar de ordem, e o nome que as duas têm.

@@ -63,6 +63,18 @@ fn uses(ui: &mut Ui, options: &mut UsesOptions) {
     ui.add_space(6.0);
     weak(ui, "Quando duas units têm um mesmo nome que o código usa, vale o da última. Essas não trocam \
               de ordem entre si, para o programa continuar igual.");
+    ui.separator();
+    let mut show = !options.hide_unused;
+    ui.checkbox(&mut show, "Sublinhar as units não usadas");
+    options.hide_unused = !show;
+    if options.ignored.is_empty() {
+        weak(ui, "Para manter uma delas sem aviso, use o botão direito sobre ela no código.");
+        return;
+    }
+    ui.label("Sem aviso para estas. Clique em uma para voltar a avisar:");
+    ui.horizontal_wrapped(|ui| {
+        options.ignored.retain(|unit| !ui.button(format!("{unit}  ×")).clicked());
+    });
 }
 
 /// As pastas que valem para todos os projetos.
