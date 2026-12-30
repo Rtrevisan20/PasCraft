@@ -2,7 +2,10 @@
 //! Precisa do Lazarus em C:\lazarus (ou em PASCRAFT_LAZARUS).
 #![allow(dead_code)] // cada arquivo de testes usa uma parte
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,9 +19,95 @@ pub struct Window {
     pub ctx: egui::Context,
     pub view: PasCraftMainView,
     pub time: f64,
+    /// As janelas soltas, pelo título, depois de `desk`.
+    pub children: Children,
+}
+
+pub type Children = Rc<RefCell<BTreeMap<String, Child>>>;
+
+/// Uma janela solta, como o Windows a teria. `corner` em pixels, e a barra de título tem 30.
+pub struct Child {
+    pub corner: Pos2,
+    pub size: egui::Vec2,
+    pub scale: f32,
+    /// Para o próximo quadro.
+    pub events: Vec<Event>,
+    pub close: bool,
+    pub shapes: Vec<egui::epaint::ClippedShape>,
+    seen: bool,
+    id: egui::ViewportId,
+}
+
+/// O canto da área da janela principal, em pixels, quando há janelas soltas.
+pub const MAIN: Pos2 = pos2(100.0, 80.0);
+
+fn find(shape: &egui::Shape, text: &str) -> Option<Pos2> {
+    match shape {
+        egui::Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.rect.center().to_vec2()),
+        egui::Shape::Vec(list) => list.iter().find_map(|s| find(s, text)),
+        _ => None,
+    }
 }
 
 impl Window {
+    /// Faz o papel do Windows com as janelas soltas. `scale`: a do monitor onde elas abrem.
+    pub fn desk(&mut self, scale: f32) {
+        let children = self.children.clone();
+        self.ctx.set_embed_viewports(false);
+        egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+            let builder = &viewport.builder;
+            let title = builder.title.clone().unwrap();
+            let (events, close, corner, size) = {
+                let mut children = children.borrow_mut();
+                let child = children.entry(title.clone()).or_insert_with(|| Child {
+                    corner: pos2(5000.0, 5000.0),
+                    size: builder.inner_size.unwrap(),
+                    scale,
+                    events: Vec::new(),
+                    close: false,
+                    shapes: Vec::new(),
+                    seen: true,
+                    id: viewport.ids.this,
+                });
+                child.seen = true;
+                (std::mem::take(&mut child.events), child.close, child.corner, child.size)
+            };
+            let outer = Rect::from_min_size((corner.to_vec2() / scale).to_pos2(), size + vec2(0.0, 30.0));
+            let mut info = egui::ViewportInfo {
+                native_pixels_per_point: Some(scale),
+                outer_rect: Some(outer),
+                inner_rect: Some(outer.with_min_y(outer.top() + 30.0)),
+                ..Default::default()
+            };
+            info.events.extend(close.then_some(egui::ViewportEvent::Close));
+            let input = RawInput {
+                viewport_id: viewport.ids.this,
+                viewports: [(viewport.ids.this, info)].into_iter().collect(),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                max_texture_side: Some(16384),
+                time: Some(ctx.input(|i| i.time)),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+            output.textures_delta.clear();
+            let mut children = children.borrow_mut();
+            let child = children.get_mut(&title).unwrap();
+            child.id = viewport.ids.this;
+            child.shapes = output.shapes;
+        });
+    }
+
+    /// Manda eventos para uma janela solta e roda um quadro.
+    pub fn child_frame(&mut self, title: &str, events: Vec<Event>) {
+        self.children.borrow_mut().get_mut(title).unwrap_or_else(|| panic!("sem a janela {title}")).events = events;
+        self.frame(vec![]);
+    }
+
+    pub fn child_text(&self, title: &str, text: &str) -> Option<Pos2> {
+        self.children.borrow().get(title)?.shapes.iter().find_map(|s| find(&s.shape, text))
+    }
+
     pub fn open(file: PathBuf) -> Self {
         let mut window = Self::empty();
         window.run(Command::Open(file));
@@ -51,7 +140,7 @@ impl Window {
         }
         let ctx = egui::Context::default();
         let view = PasCraftMainView::new(&ctx, PasCraftWorkspace::new(Arc::new(|| {}), config));
-        Self { ctx, view, time: 0.0 }
+        Self { ctx, view, time: 0.0, children: Children::default() }
     }
 
     pub fn run(&mut self, command: Command) {
@@ -86,7 +175,7 @@ impl Window {
             _ => None,
         });
         events.insert(0, Event::ModifiersChanged(modifiers.unwrap_or_default()));
-        let input = RawInput {
+        let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 720.0))),
             // O que uma placa de vídeo comum aceita; sem dizer, o egui supõe 2048
             max_texture_side: Some(16384),
@@ -94,7 +183,21 @@ impl Window {
             events,
             ..Default::default()
         };
+        if !self.ctx.embed_viewports() {
+            let info = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            info.inner_rect = Some(Rect::from_min_size(MAIN, vec2(1180.0, 720.0)));
+            self.children.borrow_mut().values_mut().for_each(|c| c.seen = false);
+        }
         let mut output = self.ctx.run_ui(input, |ui| self.view.show(ui));
+        self.children.borrow_mut().retain(|_, c| c.seen);
+        // Os comandos das janelas soltas saem junto com os da principal
+        for child in self.children.borrow_mut().values_mut() {
+            for command in output.viewport_output.get(&child.id).into_iter().flat_map(|o| &o.commands) {
+                if let egui::ViewportCommand::OuterPosition(at) = command {
+                    child.corner = (at.to_vec2() * child.scale).to_pos2();
+                }
+            }
+        }
         output.textures_delta.clear();
         output
     }
@@ -156,15 +259,6 @@ impl Window {
 
     /// Onde um texto aparece na tela. O primeiro, se houver mais de um.
     pub fn find_text(&mut self, text: &str) -> Option<Pos2> {
-        fn find(shape: &egui::Shape, text: &str) -> Option<Pos2> {
-            match shape {
-                egui::Shape::Text(t) if t.galley.text() == text => {
-                    Some(t.pos + t.galley.rect.center().to_vec2())
-                }
-                egui::Shape::Vec(list) => list.iter().find_map(|s| find(s, text)),
-                _ => None,
-            }
-        }
         let output = self.frame_output(vec![]);
         output.shapes.iter().find_map(|s| find(&s.shape, text))
     }

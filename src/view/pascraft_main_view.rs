@@ -83,6 +83,8 @@ pub struct PasCraftMainView {
     keys: Vec<Shortcut>,
     /// Os escolhidos no menu do botão direito do editor, para o próximo quadro.
     menu_keys: Vec<Shortcut>,
+    /// Teclas de uma janela solta que são da principal.
+    loose_keys: Vec<egui::Event>,
     /// Quadros até refazer a moldura da janela, depois de trocar o tema.
     refresh_frame: u8,
     tool: Option<String>,
@@ -155,6 +157,7 @@ impl PasCraftMainView {
             applied: None,
             keys: Vec::new(),
             menu_keys: Vec::new(),
+            loose_keys: Vec::new(),
             refresh_frame: 0,
             tool: None,
             palette_filter: String::new(),
@@ -886,6 +889,41 @@ impl PasCraftMainView {
         }
     }
 
+    /// O teclado de uma janela solta: os atalhos da IDE valem nela, e o que nenhum campo dela usa é
+    /// do formulário, como Delete e Ctrl+Z.
+    fn window_keys(&mut self, ctx: &egui::Context, form: bool) {
+        if ctx.viewport_id() == egui::ViewportId::ROOT {
+            return; // sem janelas de verdade, o painel solto fica dentro da principal
+        }
+        let keys = pressed(ctx, &self.workspace.options.options.shortcuts);
+        let mut loose = Vec::new();
+        if ctx.memory(|m| m.focused().is_none()) && !egui::Popup::is_any_open(ctx) {
+            ctx.input_mut(|i| {
+                i.events.retain(|event| {
+                    let is_ours = match event {
+                        egui::Event::Key { key: Key::Escape, pressed: true, .. } => true,
+                        egui::Event::Key { pressed: true, .. } => form,
+                        egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => form,
+                        _ => false,
+                    };
+                    if is_ours {
+                        loose.push(event.clone());
+                    }
+                    !is_ours
+                });
+            });
+        }
+        if !keys.is_empty() {
+            // A maioria leva ao código ou abre uma janela na principal
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
+        if !keys.is_empty() || !loose.is_empty() {
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }
+        self.menu_keys.extend(keys);
+        self.loose_keys.extend(loose);
+    }
+
     fn panel_header(&mut self, ui: &mut Ui, panel: Panel, commands: &mut Vec<Command>) {
         match panel {
             Panel::Structure => {
@@ -1318,6 +1356,15 @@ impl PasCraftMainView {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
 
+        let loose = std::mem::take(&mut self.loose_keys);
+        ui.input_mut(|i| {
+            for event in &loose {
+                if let egui::Event::Key { modifiers, .. } = event {
+                    i.modifiers = *modifiers;
+                }
+            }
+            i.events.extend(loose);
+        });
         let shortcuts = &mut self.workspace.options.options.shortcuts;
         self.options.shortcuts.capture(ui.ctx(), shortcuts);
         self.escape(ui.ctx());
@@ -1373,6 +1420,7 @@ impl PasCraftMainView {
                 self.panel(ui, panel, &mut commands);
             }
             Part::Header(panel) => self.panel_header(ui, panel, &mut commands),
+            Part::Window => self.window_keys(ui.ctx(), form),
         });
         self.dock = dock;
         // O Inspetor saiu da tela com um valor digitado: vale como sair do campo
@@ -1381,7 +1429,7 @@ impl PasCraftMainView {
             self.inspector.confirm(&self.workspace.designer, &mut actions);
             commands.extend(actions.into_iter().map(Command::Design));
         }
-        if closed == Some(Panel::Search) {
+        if closed.contains(&Panel::Search) {
             // Os resultados acabam aqui; a próxima busca abre o painel de novo
             layout.open(Panel::Search);
             commands.push(Command::ClearSearch);

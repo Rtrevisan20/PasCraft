@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::{Window, temp_dir};
 use eframe::egui::{Key, Modifiers, Pos2, pos2};
 use pascraft::controller::pascraft_workspace::Command;
@@ -28,6 +30,10 @@ fn drag(window: &mut Window, from: Pos2, to: Pos2) {
     window.button(from, true);
     for step in 1..=5 {
         window.frame(vec![Event::PointerMoved(from + (to - from) * (step as f32 / 5.0))]);
+        // Ao passar pela borda, o Windows avisa que o mouse saiu, e o arraste continua
+        if to.x > 1180.0 {
+            window.frame(vec![Event::PointerGone]);
+        }
     }
     window.button(to, false);
     window.frame(vec![]);
@@ -399,6 +405,147 @@ fn compiling_shows_the_hidden_messages() {
     window.key_with(Key::F9, Modifiers::COMMAND);
     window.settle();
     assert_eq!(window.view.dock.over, Some(Panel::Messages));
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// Os botões à direita do título: 0 fecha, os outros vêm antes dele.
+fn child_button(window: &mut Window, name: &str, index: usize) {
+    use eframe::egui::{Event, PointerButton};
+    let width = window.children.borrow()[name].size.x;
+    let at = pos2(width - 20.0 - 26.0 * index as f32, 21.0);
+    let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    window.child_frame(name, vec![Event::PointerMoved(at)]);
+    window.child_frame(name, vec![press(true)]);
+    window.child_frame(name, vec![press(false)]);
+}
+
+/// Arrasta a partir do título em uma janela solta até um ponto da principal.
+fn drag_child(window: &mut Window, name: &str, to: Pos2) {
+    use common::MAIN;
+    use eframe::egui::{Event, PointerButton};
+    let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    let from = pos2(30.0, 21.0);
+    let (corner, scale) = (window.children.borrow()[name].corner, window.children.borrow()[name].scale);
+    // De pixels da mesa para pontos da janela solta, abaixo da barra de título
+    let to = ((MAIN + to.to_vec2()).to_vec2() - corner.to_vec2()) / scale - eframe::egui::vec2(0.0, 30.0);
+    let to = to.to_pos2();
+    window.child_frame(name, vec![Event::PointerMoved(from)]);
+    window.child_frame(name, vec![press(from, true)]);
+    for step in 1..=5 {
+        window.child_frame(name, vec![Event::PointerMoved(from + (to - from) * (step as f32 / 5.0))]);
+        // Ao passar pela borda, o Windows avisa que o mouse saiu, e o arraste continua
+        window.child_frame(name, vec![Event::PointerGone]);
+    }
+    window.child_frame(name, vec![press(to, false)]);
+    window.frame(vec![]);
+}
+
+fn titles(window: &mut Window) -> Vec<String> {
+    window.frame(vec![]);
+    window.frame(vec![]);
+    window.children.borrow().keys().cloned().collect()
+}
+
+#[test]
+fn a_panel_goes_to_its_own_window_and_back() {
+    let folder = temp_dir("janela solta");
+    let config = folder.join("config");
+    let mut window = Window::with_config(&config);
+    window.desk(1.5);
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+    window.add("TButton", 40.0, 40.0);
+    assert!(titles(&mut window).is_empty());
+
+    // O botão ao lado do alfinete solta, perto de onde o painel estava
+    let palette = place(&mut window, Panel::Palette).unwrap();
+    window.click(pos2(palette.right - 20.0 - 52.0, palette.top + 21.0));
+    assert_eq!(titles(&mut window), ["Componentes"]);
+    assert_eq!(place(&mut window, Panel::Palette), None);
+    assert_eq!(window.view.dock.arranged.center.right, 1180.0);
+    let corner = window.children.borrow()["Componentes"].corner;
+    let expected = common::MAIN + eframe::egui::vec2(palette.left + 24.0, palette.top + 24.0);
+    assert!((corner - expected).length() < 1.0, "{corner:?} {expected:?}");
+    assert!(window.child_text("Componentes", "Button").is_some());
+
+    // Encaixar devolve ao mesmo lugar
+    child_button(&mut window, "Componentes", 1);
+    assert!(titles(&mut window).is_empty());
+    assert_eq!(place(&mut window, Panel::Palette), Some(palette));
+
+    // Arrastar para fora da janela também solta, onde o mouse está
+    let project = place(&mut window, Panel::Project).unwrap();
+    let tab = window.find_text("Estrutura").unwrap();
+    drag(&mut window, tab, pos2(1400.0, 300.0));
+    assert_eq!(titles(&mut window), ["Estrutura"]);
+    assert_eq!(place(&mut window, Panel::Project), Some(project), "o vizinho fica");
+    let corner = window.children.borrow()["Estrutura"].corner;
+    assert_eq!(corner, common::MAIN + eframe::egui::vec2(1340.0, 286.0));
+
+    // Outro painel solto em cima dela vira aba, e volta por arraste
+    let palette_title = title(place(&mut window, Panel::Palette).unwrap());
+    drag(&mut window, palette_title, pos2(1400.0, 400.0));
+    assert_eq!(titles(&mut window), ["Componentes"], "uma janela, com o último na frente");
+    assert!(window.child_text("Componentes", "Estrutura").is_some());
+    drag_child(&mut window, "Componentes", pos2(1170.0, 400.0));
+    assert_eq!(titles(&mut window).len(), 1, "um foi, o outro ficou");
+
+    // O lugar para onde a pessoa leva a janela fica guardado
+    let left = titles(&mut window)[0].clone();
+    window.children.borrow_mut().get_mut(&left).unwrap().corner = pos2(300.0, 200.0);
+    for _ in 0..5 {
+        window.frame(vec![]);
+    }
+    std::thread::sleep(Duration::from_millis(450));
+    window.frame(vec![]);
+    window.frame(vec![]);
+    let saved = std::fs::read_to_string(config.join("options.json")).unwrap();
+    assert!(saved.replace(char::is_whitespace, "").contains("\"x\":300.0,\"y\":200.0"), "{saved}");
+
+    // O X da janela fecha o painel, que volta pelo menu na mesma janela
+    window.children.borrow_mut().get_mut(&left).unwrap().close = true;
+    assert!(titles(&mut window).is_empty());
+    menu(&mut window, &["Exibir", "Painéis"]);
+    menu(&mut window, &[left.as_str()]);
+    assert_eq!(titles(&mut window), std::slice::from_ref(&left));
+    assert_eq!(window.children.borrow()[&left].corner, pos2(300.0, 200.0));
+    window.view.workspace.options.options.layout = Default::default();
+    assert!(titles(&mut window).is_empty());
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn the_keyboard_works_from_a_loose_window() {
+    use eframe::egui::Event;
+    let folder = temp_dir("teclas da janela solta");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.desk(1.0);
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+    window.add("TButton", 40.0, 40.0);
+    let palette = place(&mut window, Panel::Palette).unwrap();
+    window.click(pos2(palette.right - 20.0 - 52.0, palette.top + 21.0));
+    assert_eq!(titles(&mut window), ["Componentes"]);
+    let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let send = |window: &mut Window, event: Event| {
+        window.child_frame("Componentes", vec![event]);
+        window.settle();
+    };
+    // O que nenhum campo usa é do formulário
+    let button = window.at(50.0, 50.0);
+    window.click(button);
+    assert!(window.lfm().contains("Button1"));
+    send(&mut window, key(Key::Delete, Modifiers::NONE));
+    assert!(!window.lfm().contains("Button1"));
+    send(&mut window, key(Key::Z, Modifiers::COMMAND | Modifiers::CTRL));
+    assert!(window.lfm().contains("Button1"));
+    // E os atalhos da IDE também: F12 vai para o código, e o painel do formulário some
+    assert!(window.document().show_form);
+    send(&mut window, key(Key::F12, Modifiers::NONE));
+    assert!(!window.document().show_form);
+    assert!(titles(&mut window).is_empty());
     drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }

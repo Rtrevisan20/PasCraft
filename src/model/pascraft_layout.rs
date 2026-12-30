@@ -96,6 +96,31 @@ pub struct Group {
     /// Na borda da janela só ficam as abas dele; o clique abre o painel por cima do editor.
     #[serde(default)]
     pub hidden: bool,
+    /// Fora da janela principal, em uma só dele.
+    #[serde(default)]
+    pub float: Option<Float>,
+}
+
+/// Uma janela solta.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Float {
+    pub id: u32,
+    pub frame: Frame,
+    /// Com quem ele dividia as abas, para voltar ao mesmo lugar.
+    beside: Option<Panel>,
+}
+
+/// O canto é em pixels, contando todos os monitores; o tamanho segue a escala do monitor.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Frame {
+    pub const SMALLEST: (f32, f32) = (180.0, 100.0);
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,6 +147,7 @@ impl Default for Layout {
             active: panels[0],
             weight,
             hidden: false,
+            float: None,
         };
         let states = Panel::ALL.map(|panel| {
             let (width, height) = panel.usual_size();
@@ -219,7 +245,7 @@ impl Layout {
     /// Um arquivo de outra versão, ou mexido à mão, não pode sumir com um painel.
     pub fn fix(&mut self) {
         let usual = Self::default();
-        let mut seen = Vec::new();
+        let (mut seen, mut ids) = (Vec::new(), Vec::new());
         for group in &mut self.groups {
             group.panels.retain(|p| !seen.contains(p) && {
                 seen.push(*p);
@@ -227,6 +253,18 @@ impl Layout {
             });
             if !(group.weight.is_finite() && group.weight > 0.01) {
                 group.weight = 1.0;
+            }
+            group.float = group.float.filter(|f| f.frame.x.is_finite() && f.frame.y.is_finite());
+            if let Some(float) = &mut group.float {
+                let Frame { width, height, .. } = &mut float.frame;
+                for (size, least) in [(width, Frame::SMALLEST.0), (height, Frame::SMALLEST.1)] {
+                    *size = if size.is_finite() { size.clamp(least, 8000.0) } else { least * 2.0 };
+                }
+                // Duas janelas com o mesmo número seriam uma só
+                while ids.contains(&float.id) {
+                    float.id += 1;
+                }
+                ids.push(float.id);
             }
         }
         for group in &usual.groups {
@@ -295,6 +333,48 @@ impl Layout {
         }
     }
 
+    pub fn is_floating(&self, panel: Panel) -> bool {
+        self.group_of(panel).is_some_and(|g| self.groups[g].float.is_some())
+    }
+
+    /// Leva o painel para uma janela só dele.
+    pub fn float(&mut self, panel: Panel, frame: Frame) {
+        let Some(at) = self.group_of(panel) else { return };
+        let id = self.groups.iter().filter_map(|g| g.float).map(|f| f.id + 1).max().unwrap_or(0);
+        let group = &mut self.groups[at];
+        if group.panels.len() == 1 {
+            let old = group.float;
+            group.float = Some(Float { id: old.map_or(id, |f| f.id), frame, beside: old.and_then(|f| f.beside) });
+            group.hidden = false;
+        } else {
+            group.panels.retain(|p| *p != panel);
+            let beside = group.float.map_or(Some(group.panels[0]), |f| f.beside);
+            let float = Some(Float { id, frame, beside });
+            let new = Group { region: group.region, panels: vec![panel], active: panel, weight: group.weight, hidden: false, float };
+            self.groups.insert(at + 1, new);
+        }
+        self.clean();
+        self.open(panel);
+    }
+
+    /// Volta para a janela principal, com os que dividem as abas com ele.
+    pub fn dock(&mut self, panel: Panel) {
+        let Some(at) = self.group_of(panel) else { return };
+        let Some(float) = self.groups[at].float.take() else { return };
+        let home = float.beside.and_then(|p| self.group_of(p)).filter(|g| *g != at);
+        if let Some(home) = home.filter(|g| self.groups[*g].float.is_none()) {
+            let panels = std::mem::take(&mut self.groups[at].panels);
+            self.groups[home].panels.extend(panels);
+        }
+        self.clean();
+        self.open(panel);
+    }
+
+    /// Onde a janela solta ficou depois que a pessoa mexeu nela.
+    pub fn set_frame(&mut self, id: u32, frame: Frame) {
+        self.groups.iter_mut().filter_map(|g| g.float.as_mut()).filter(|f| f.id == id).for_each(|f| f.frame = frame);
+    }
+
     /// Leva a aba para o lugar de outra do mesmo grupo.
     pub fn reorder(&mut self, panel: Panel, place_of: Panel) {
         let Some(group) = self.group_of(panel) else { return };
@@ -320,7 +400,7 @@ impl Layout {
     }
 
     fn visible(&self, region: Region, ready: &[Panel]) -> Vec<usize> {
-        let all = self.groups.iter().enumerate().filter(|(_, g)| g.region == region && !g.hidden);
+        let all = self.groups.iter().enumerate().filter(|(_, g)| g.region == region && !g.hidden && g.float.is_none());
         all.map(|(index, _)| index).filter(|i| !self.shown(*i, ready).is_empty()).collect()
     }
 
@@ -341,7 +421,7 @@ impl Layout {
         for region in [Region::Top, Region::Bottom, Region::Left, Region::Right] {
             // Os dois de baixo dividem a mesma borda
             let here = |g: &Group| g.region == region || region == Region::Bottom && g.region == Region::Below;
-            let groups = self.groups.iter().enumerate().filter(|(_, g)| g.hidden && here(g));
+            let groups = self.groups.iter().enumerate().filter(|(_, g)| g.hidden && g.float.is_none() && here(g));
             let groups: Vec<_> = groups.map(|(i, _)| i).filter(|i| !self.shown(*i, ready).is_empty()).collect();
             if groups.is_empty() {
                 continue;
@@ -575,10 +655,10 @@ impl Layout {
             group.panels.retain(|p| *p != panel);
         }
         let mean = |region: Region, groups: &[Group]| {
-            let weights: Vec<f32> = groups.iter().filter(|g| g.region == region).map(|g| g.weight).collect();
+            let weights: Vec<f32> = groups.iter().filter(|g| g.region == region && g.float.is_none()).map(|g| g.weight).collect();
             if weights.is_empty() { 1.0 } else { weights.iter().sum::<f32>() / weights.len() as f32 }
         };
-        let new = |region, weight| Group { region, panels: vec![panel], active: panel, weight, hidden: false };
+        let new = |region, weight| Group { region, panels: vec![panel], active: panel, weight, hidden: false, float: None };
         match target {
             Target::Tabs(group) => self.groups[group].panels.push(panel),
             Target::Beside(group, before) => {
@@ -667,6 +747,44 @@ mod tests {
         let before = layout.clone();
         layout.reorder(Project, Messages);
         assert_eq!(layout, before, "só dentro do mesmo grupo");
+    }
+
+    #[test]
+    fn floats_and_comes_back_to_its_tabs() {
+        let ready = [Project, Structure, Inspector, Messages];
+        let frame = Frame { x: -500.0, y: 40.0, width: 300.0, height: 400.0 };
+        let mut layout = Layout::default();
+        layout.float(Structure, frame);
+        assert!(layout.is_floating(Structure) && !layout.is_floating(Project));
+        assert_eq!(place(&layout, Structure, &ready), None, "não ocupa lugar na janela principal");
+        // Sozinho no grupo, o grupo inteiro sai; de novo, só muda de lugar
+        layout.float(Messages, frame);
+        layout.float(Messages, Frame { x: 7.0, ..frame });
+        let floats: Vec<_> = layout.groups.iter().filter_map(|g| g.float).collect();
+        assert_eq!(floats.iter().map(|f| f.id).collect::<Vec<_>>(), [0, 1]);
+        let text = serde_json::to_string(&layout).unwrap();
+        let mut read: Layout = serde_json::from_str(&text).unwrap();
+        read.fix();
+        assert_eq!(read, layout, "fica guardado");
+        // Mensagens divide o grupo com Resultados: sai sem ele, e volta para junto
+        assert!(!layout.is_floating(Search));
+        layout.dock(Messages);
+        layout.dock(Structure);
+        let mut usual = Layout::default();
+        usual.groups[3].panels = vec![Search, Messages];
+        usual.groups[0].active = Structure;
+        assert_eq!(layout, usual);
+        // Junto de outro que está solto, vira aba na janela dele
+        layout.float(Structure, frame);
+        let group = layout.group_of(Structure).unwrap();
+        layout.move_to(Inspector, Target::Tabs(group));
+        assert!(layout.is_floating(Inspector));
+        // Um arquivo mexido à mão não cria duas janelas iguais nem uma sem tamanho
+        layout.float(Messages, Frame { width: f32::NAN, ..frame });
+        layout.groups.iter_mut().filter_map(|g| g.float.as_mut()).for_each(|f| f.id = 3);
+        layout.fix();
+        let floats: Vec<_> = layout.groups.iter().filter_map(|g| g.float).collect();
+        assert!(floats[0].id != floats[1].id && floats.iter().all(|f| f.frame.width >= 180.0), "{floats:?}");
     }
 
     #[test]

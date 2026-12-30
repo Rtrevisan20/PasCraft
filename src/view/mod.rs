@@ -24,3 +24,4 @@ pub mod pascraft_theme;
 pub mod pascraft_unit_finder_view;
 pub mod pascraft_welcome_view;
 pub mod pascraft_widgets;
+pub mod pascraft_windows;
