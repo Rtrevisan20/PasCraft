@@ -29,9 +29,13 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
 - Form designer with the real LCL components: multiple selection, copy and paste compatible with
   Lazarus, alignment, main menu, collections, tree nodes and list items.
 - Code editor with completion, go to declaration, errors as you type, find and replace in the
-  whole project, visual line wrap, minimap, changed-line marks and two files side by side.
+  whole project, visual line wrap, minimap, changed-line marks, colored block lines, routine
+  folding, code formatter, the Lazarus templates and your own (or imported from Delphi) and two files
+  side by side.
 - Debugger with breakpoints, stepping, variables, expressions and the call stack.
 - 32-bit and 64-bit programs, in Debug and Release, each in its own folder like in Delphi.
+- Project groups with several programs, saved in the `.lpg` format of Lazarus, and a right-click menu on
+  each project to compile, build, clean, reorder and more.
 - Component packages (`.lpk`) and plugins, which can be written in Pascal.
 - Themes, colors, fonts and keyboard shortcuts, in Delphi, Lazarus or VS Code style.
 

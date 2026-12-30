@@ -100,6 +100,11 @@ pub fn is_free_name(name: &str) -> bool {
         && !KEYWORDS.iter().any(|word| word.eq_ignore_ascii_case(name))
 }
 
+/// O nome de uma unit pode ter partes separadas por pontos.
+pub fn is_free_unit_name(name: &str) -> bool {
+    name.split('.').all(is_free_name)
+}
+
 /// Grava vários arquivos. Se um falhar, os anteriores voltam a ser como eram.
 pub fn write_all(files: &[(PathBuf, String)]) -> Result<(), String> {
     let mut done: Vec<(&Path, Vec<u8>)> = Vec::new();
@@ -138,6 +143,10 @@ mod tests {
         assert!(is_pascal_identifier("Unit1") && is_pascal_identifier("_a"));
         assert!(!is_pascal_identifier("1a") && !is_pascal_identifier("a b"));
         assert!(is_free_name("Unit1") && !is_free_name("Begin") && !is_free_name("1a"));
+        assert!(is_free_unit_name("Teste.View.Main") && is_free_unit_name("Unit1"));
+        for wrong in ["", "Teste.", ".Main", "Teste..Main", "Teste.Begin"] {
+            assert!(!is_free_unit_name(wrong), "{wrong}");
+        }
         assert!(!is_pascal_identifier("") && !is_pascal_identifier("ação"));
     }
 }

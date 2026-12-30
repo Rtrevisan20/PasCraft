@@ -1,13 +1,14 @@
 //! Controller: o projeto, os arquivos abertos, a compilação e a execução.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::os::windows::process::CommandExt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::pascraft_assistant::{Answer, PasCraftAssistant, Question, Request};
-use super::pascraft_build::{Build, BuildEvent, Program};
+use super::pascraft_build::{Build, BuildEvent, Program, clean};
 use super::pascraft_check::{OpenFile, PasCraftCheck, remove_compiled};
 use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step, Variable};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
@@ -19,10 +20,13 @@ use super::pascraft_project_search::PasCraftProjectSearch;
 use super::pascraft_session_manager::PasCraftSessionManager;
 use super::pascraft_unit_finder::PasCraftUnitFinder;
 use super::pascraft_versions::{PasCraftVersions, Version};
+use crate::model::pascraft_blocks::Blocks;
 use crate::model::pascraft_build_modes::{Platform, change_all};
 use crate::model::pascraft_outputs::{set_platform, split_modes};
 use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_files;
+use crate::model::pascraft_format::format as format_code;
+use crate::model::pascraft_group::Group;
 use crate::model::pascraft_highlight::{Language, LineStates};
 use crate::model::pascraft_library::Overlay;
 use crate::model::pascraft_changes::LineChanges;
@@ -32,13 +36,12 @@ use crate::model::pascraft_lfm::{FormRename, form_name, inherited_class, keep_li
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::{PackageFinder, PackageRef};
 use crate::model::pascraft_plugin_api::{Event, PluginRequest};
-use crate::model::pascraft_project::{
-    FormOrigin, NewForm, NewUnit, Project, ProjectKind, add_packages, create_project, project_to_open,
-};
+use crate::model::pascraft_project::{FormOrigin, NewForm, NewUnit, Project, ProjectForm, ProjectKind, add_packages, create_project, project_to_open};
 use crate::model::pascraft_project_list::{
     ListedUnit, add_unit, add_unit_path, relative, remove_unit, rename_unit_file, same_path,
     set_form_name,
 };
+use crate::model::pascraft_project_rename::{PROJECT_FILES, rename_in_lpi, rename_in_program};
 use crate::model::pascraft_search::{Query, counted};
 use crate::model::pascraft_session::{OpenedFile, ProjectState};
 use crate::model::pascraft_extension::{
@@ -49,11 +52,7 @@ use crate::model::pascraft_text::{Pos, TextBuffer};
 use crate::model::pascraft_missing::{Fix, Remedy, fixes, missing_in};
 use crate::model::pascraft_orphans::{self, assigns, has_component, orphans};
 use crate::model::pascraft_unit_index::UnitIndex;
-use crate::model::pascraft_unit_sync::{
-    add_method, add_to_program, declares, empty_methods, mentions, missing_methods, parent_class,
-    add_resource, remove_from_program, rename_names, rename_unit, renamed, set_program_title, sync_fields,
-    unit_name, used_units, uses_unit,
-};
+use crate::model::pascraft_unit_sync::{add_method, add_resource, add_to_program, created_forms, declares, empty_methods, mentions, missing_methods, parent_class, remove_from_program, rename_names, rename_unit, renamed, set_created_forms, set_program_title, sync_fields, unit_name, used_units, uses_unit};
 use crate::model::pascraft_unused::{Around, acting, named_in, names_of, removable};
 use crate::model::pascraft_uses::{Section, add as add_to_uses, has_sections};
 use crate::model::pascraft_uses_order::{Kept, UsesOptions, organize};
@@ -91,6 +90,8 @@ pub enum Command {
     RenameForm { unit: PathBuf, name: String },
     /// Troca o nome do arquivo e da unit, também em todo o projeto. `name`: sem a extensão.
     RenameUnit { unit: PathBuf, name: String },
+    /// Troca o nome do projeto deste .lpi, do programa e do executável.
+    RenameProject { project: PathBuf, name: String },
     /// Põe uma versão do histórico no arquivo ativo, sem salvar.
     RestoreVersion(Version),
     /// Leva uma aba do editor para outro lugar.
@@ -103,7 +104,30 @@ pub enum Command {
     CreateModes,
     /// As opções do projeto, com um ícone novo ou não.
     SetProject(Box<Settings>, IconChange),
+    /// Os formulários que o programa cria ao iniciar: a classe e a variável de cada um.
+    SetForms(Vec<(String, String)>),
     CloseProject,
+    /// Cria um projeto e o põe no grupo aberto.
+    NewInGroup(PathBuf, ProjectKind),
+    /// Põe no grupo um projeto que já existe, e vai para ele. `save`: salva antes o que mudou, e
+    /// sem conseguir fica onde está.
+    AddProject { project: PathBuf, save: bool },
+    /// Tira do grupo, e não do disco.
+    RemoveProject { project: PathBuf, save: bool },
+    /// Vai para outro projeto do grupo.
+    SwitchProject { project: PathBuf, save: bool },
+    /// Salva a lista de projetos neste arquivo, que passa a ser o do grupo.
+    SaveGroup(PathBuf),
+    /// Compila um por um todos os projetos do grupo.
+    CompileGroup,
+    /// Compila só estes, na ordem. `rebuild`: também o que não mudou.
+    CompileProjects { projects: Vec<PathBuf>, rebuild: bool },
+    /// Apaga o que a compilação deste projeto gerou.
+    CleanProject(PathBuf),
+    /// Muda a vez do projeto na lista e em "Compilar todos".
+    MoveProject { project: PathBuf, up: bool },
+    /// Abre o Explorer com o arquivo selecionado.
+    ShowInExplorer(PathBuf),
     /// Cria uma unit, com ou sem formulário, e a põe no projeto.
     NewUnit(NewUnit),
     Open(PathBuf),
@@ -112,6 +136,8 @@ pub enum Command {
     Save { overwrite: bool },
     SaveAll { overwrite: bool },
     Compile,
+    /// Compila tudo de novo, mesmo o que não mudou.
+    Build,
     Run,
     /// Executa com o depurador ou, se o programa está parado, continua.
     Debug,
@@ -152,6 +178,13 @@ pub enum Command {
     RenameComponent { file: PathBuf, component: String, field: String },
     /// Põe em ordem os `uses` do arquivo ativo.
     OrganizeUses,
+    ToggleComment,
+    /// Formata o arquivo ativo, ou as linhas selecionadas.
+    Format,
+    /// Recolhe ou abre a rotina desta linha, ou a do cursor.
+    ToggleFold(Option<usize>),
+    /// Abre todas, ou recolhe se nenhuma está recolhida.
+    ToggleFolds,
     /// Tira do `uses` do arquivo ativo uma unit não usada, ou todas elas.
     RemoveUnused(Option<String>),
     /// Não avisa mais que esta unit não é usada.
@@ -245,7 +278,7 @@ impl Document {
     }
 
     /// Linhas criadas ou apagadas movem os erros de baixo, até a próxima verificação.
-    fn shift_problems(&mut self, breakpoints: &mut [Breakpoint]) {
+    fn shift_problems(&mut self, breakpoints: &mut Vec<Breakpoint>) {
         let lines = self.buffer.lines().len();
         let added = lines as isize - self.problem_lines as isize;
         self.problem_lines = lines;
@@ -258,9 +291,17 @@ impl Document {
                 pos.line = pos.line.saturating_add_signed(added);
             }
         }
-        for point in breakpoints.iter_mut().filter(|b| b.line > first && b.file == self.path) {
-            point.line = point.line.saturating_add_signed(added).clamp(1, lines);
+        // Os pontos de parada acompanham o código, e somem com ele
+        for point in breakpoints.iter_mut().filter(|b| b.file == self.path) {
+            point.line -= 1;
         }
+        let path = &self.path;
+        self.buffer.follow_lines(breakpoints, |b| (b.file == *path).then_some(&mut b.line));
+        for point in breakpoints.iter_mut().filter(|b| b.file == self.path) {
+            point.line = (point.line + 1).min(lines);
+        }
+        let mut seen = std::collections::HashSet::new();
+        breakpoints.retain(|b| seen.insert((b.file.clone(), b.line)));
     }
 }
 
@@ -314,6 +355,16 @@ pub struct PasCraftWorkspace {
     pub documents: Vec<Document>,
     pub active: Option<usize>,
     pub project: Option<Project>,
+    /// Os projetos abertos juntos. Com um só, ainda não é um grupo de verdade.
+    pub group: Group,
+    /// O próximo projeto a abrir entra no grupo.
+    joining: bool,
+    /// Os que ainda faltam compilar, e quantos eram.
+    group_build: (VecDeque<PathBuf>, usize),
+    /// A compilação que vai começar refaz também o que não mudou.
+    rebuild: bool,
+    /// Os outros projetos do grupo, como estavam no disco nesta hora.
+    neighbors: HashMap<PathBuf, (Option<SystemTime>, Option<Project>)>,
     pub messages: Vec<Message>,
     pub status: String,
     /// Arquivo mudado por fora: a janela pergunta e repete o comando.
@@ -376,6 +427,14 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Como fica um projeto com o nome novo.
+struct ProjectRename {
+    old: String,
+    moved: Vec<(PathBuf, PathBuf)>,
+    /// O texto de cada arquivo, já no caminho novo.
+    texts: Vec<(PathBuf, String)>,
+}
+
 /// O que acompanha uma unit com o mesmo nome.
 const UNIT_FILES: [&str; 5] = ["lfm", "lrs", "lrj", "lrt", "dfm"];
 
@@ -415,6 +474,11 @@ impl PasCraftWorkspace {
             history: Vec::new(),
             versions: PasCraftVersions::new(config),
             project_seen: None,
+            group: Group::default(),
+            joining: false,
+            group_build: Default::default(),
+            rebuild: false,
+            neighbors: HashMap::new(),
             library: Vec::new(),
             project_checked: Instant::now(),
             documents: Vec::new(),
@@ -511,12 +575,19 @@ impl PasCraftWorkspace {
                 | Command::Compile
                 | Command::Run
                 | Command::Debug
+                | Command::Build
+                | Command::CompileGroup
+                | Command::CompileProjects { .. }
+                | Command::SwitchProject { .. }
+                | Command::AddProject { .. }
+                | Command::RemoveProject { .. }
                 | Command::Close(_)
                 | Command::RemoveUnit(_)
                 | Command::DeleteUnit(_)
                 | Command::InstallExtension
                 | Command::CloseProject
                 | Command::RenameUnit { .. }
+                | Command::RenameProject { .. }
                 | Command::RenameForm { .. }
                 | Command::UninstallPackage(_)
         );
@@ -535,6 +606,64 @@ impl PasCraftWorkspace {
                 match create_project(&file, kind) {
                     Ok(()) => self.open_new_project(&file, kind),
                     Err(error) => self.status = error,
+                }
+            }
+            Command::NewInGroup(file, kind) => {
+                self.joining = true;
+                self.execute(Command::NewProject(file, kind));
+                self.joining = false;
+            }
+            Command::AddProject { project, save } => {
+                if !project.with_extension("lpi").is_file() {
+                    self.status = format!("{} não é um projeto do Lazarus.", file_name(&project));
+                } else if self.saved_before(save) {
+                    self.joining = true;
+                    self.open(&project);
+                    self.joining = false;
+                }
+            }
+            Command::RemoveProject { project, save } => {
+                if self.saved_before(save)
+                    && let Err(error) = self.remove_from_group(&project)
+                {
+                    self.status = error;
+                }
+            }
+            Command::SwitchProject { project, save } => {
+                if self.saved_before(save) {
+                    self.open(&project);
+                }
+            }
+            Command::SaveGroup(file) => {
+                self.status = match self.save_group_as(&file.with_extension("lpg")) {
+                    Ok(()) => format!("Grupo salvo em {}.", file.with_extension("lpg").display()),
+                    Err(error) => error,
+                };
+            }
+            Command::CompileGroup => self.compile_projects(self.group.projects.clone(), false, Command::CompileGroup),
+            Command::CompileProjects { projects, rebuild } => {
+                let retry = Command::CompileProjects { projects: projects.clone(), rebuild };
+                self.compile_projects(projects, rebuild, retry);
+            }
+            Command::CleanProject(project) => {
+                self.status = self.clean_project(&project).unwrap_or_else(|error| error);
+            }
+            Command::MoveProject { project, up } => {
+                let projects = &mut self.group.projects;
+                let from = projects.iter().position(|p| same_path(p, &project));
+                let to = from.and_then(|at| if up { at.checked_sub(1) } else { Some(at + 1) });
+                if let (Some(from), Some(to)) = (from, to.filter(|to| *to < projects.len())) {
+                    projects.swap(from, to);
+                    if let Err(error) = self.write_group() {
+                        self.status = error;
+                    }
+                }
+            }
+            Command::ShowInExplorer(path) => {
+                // O Explorer não entende o argumento com aspas em volta de tudo
+                let opened = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+                if let Err(error) = opened {
+                    self.status = format!("O Explorer não abriu: {error}");
                 }
             }
             Command::Split => self.toggle_split(),
@@ -581,10 +710,19 @@ impl PasCraftWorkspace {
             Command::RenameUnit { unit, name } => {
                 self.status = self.rename_project_unit(&unit, &name).unwrap_or_else(|error| error);
             }
+            Command::RenameProject { project, name } => {
+                self.status = self.rename_project(&project, &name).unwrap_or_else(|error| error);
+            }
             Command::RestoreVersion(version) => self.restore_version(version),
             Command::MoveTab { from, to } => self.move_tab(from, to),
             Command::SetProject(settings, icon) => {
                 self.status = match self.set_project(&settings, &icon) {
+                    Ok(()) => "Opções do projeto salvas.".into(),
+                    Err(error) => error,
+                };
+            }
+            Command::SetForms(forms) => {
+                self.status = match self.set_forms(&forms) {
                     Ok(()) => "Opções do projeto salvas.".into(),
                     Err(error) => error,
                 };
@@ -622,6 +760,7 @@ impl PasCraftWorkspace {
                 self.save(all, overwrite, Command::SaveAll { overwrite: true });
             }
             Command::Compile => self.compile(AfterBuild::Nothing),
+            Command::Build => self.compile_again(AfterBuild::Nothing, true),
             Command::Run => self.compile(AfterBuild::Run),
             Command::Debug => match &self.debugger {
                 Some(_) => self.step(Step::Continue),
@@ -670,6 +809,7 @@ impl PasCraftWorkspace {
                 }
             }
             Command::Stop => {
+                self.group_build = Default::default();
                 if self.debugger.take().is_some() {
                     self.execution = None;
                     self.status = "Programa encerrado.".into();
@@ -741,6 +881,36 @@ impl PasCraftWorkspace {
                 self.status = format!("{unit} não será mais avisada. A lista fica nas opções da IDE, em Uses.");
                 self.options.options.uses.ignored.push(unit);
             }
+            Command::ToggleFold(line) => {
+                if let Some(index) = self.active.filter(|i| !self.documents[*i].show_form) {
+                    let buffer = &mut self.documents[index].buffer;
+                    let line = line.unwrap_or(buffer.cursor().line);
+                    if let Some(fold) = Blocks::new(buffer.lines()).fold_around(line) {
+                        buffer.toggle_fold(fold.from, fold.to);
+                    }
+                }
+            }
+            Command::ToggleFolds => {
+                if let Some(index) = self.active.filter(|i| !self.documents[*i].show_form) {
+                    let buffer = &mut self.documents[index].buffer;
+                    if !buffer.folded.is_empty() {
+                        buffer.folded.clear();
+                        self.reveal_cursor = true;
+                        return;
+                    }
+                    for fold in Blocks::new(buffer.lines()).folds {
+                        buffer.toggle_fold(fold.from, fold.to);
+                    }
+                    self.reveal_cursor = true;
+                }
+            }
+            Command::ToggleComment => {
+                if let Some(index) = self.active.filter(|i| !self.documents[*i].show_form) {
+                    self.documents[index].buffer.toggle_comment();
+                    self.reveal_cursor = true;
+                }
+            }
+            Command::Format => self.format(),
             Command::OrganizeUses => match self.can_add_unit() {
                 Ok(()) => {
                     self.organizing = self.document().map(|d| d.id);
@@ -1105,7 +1275,14 @@ impl PasCraftWorkspace {
             return;
         };
         match &state.project {
-            Some(project) if project.is_file() => self.open_project(&project.clone()),
+            Some(project) if project.is_file() => {
+                let saved = state.group.as_ref().and_then(|file| Group::read(file).ok());
+                self.group = match saved {
+                    Some((group, _)) => group,
+                    None => Group { file: None, projects: state.group_projects.clone() },
+                };
+                self.open_project(&project.clone());
+            }
             Some(project) => {
                 self.status = format!("O projeto {} não existe mais.", project.display());
             }
@@ -1132,6 +1309,8 @@ impl PasCraftWorkspace {
             watches: self.watches.clone(),
             removed: self.removed.clone(),
             mode: self.mode.clone(),
+            group: self.group.file.clone().filter(|_| self.project.is_some()),
+            group_projects: if self.group.is_unsaved() { self.group.projects.clone() } else { Vec::new() },
         }
     }
 
@@ -1222,6 +1401,37 @@ impl PasCraftWorkspace {
             return Err("Este arquivo é somente leitura.".into());
         }
         Ok(())
+    }
+
+    pub fn can_format(&self) -> Result<(), String> {
+        let document = self.document().filter(|d| !d.show_form).ok_or("Abra o código que vai ser formatado.")?;
+        if document.language != Language::Pascal {
+            return Err("Só dá para formatar código Pascal.".into());
+        }
+        if document.buffer.read_only {
+            return Err("Este arquivo é somente leitura.".into());
+        }
+        Ok(())
+    }
+
+    fn format(&mut self) {
+        if let Err(error) = self.can_format() {
+            self.status = error;
+            return;
+        }
+        let Some(index) = self.active else { return };
+        let options = &self.options.options;
+        let buffer = &mut self.documents[index].buffer;
+        let only = selected_lines(buffer);
+        self.status = match format_code(buffer.lines(), options.editor.indent, &options.format, only) {
+            Ok(changes) if changes.is_empty() => "O código já está formatado.".into(),
+            Ok(changes) => {
+                buffer.change_each(&changes);
+                self.reveal_cursor = true;
+                "Código formatado. Ctrl+Z volta como estava.".into()
+            }
+            Err(error) => format!("O código não foi formatado: {error}."),
+        };
     }
 
     fn add_unit_to_uses(&mut self, unit: &str, section: Section) {
@@ -1550,6 +1760,12 @@ impl PasCraftWorkspace {
     // ---- arquivos ----
 
     fn open(&mut self, path: &Path) {
+        if has_extension(path, &["lpg"]) {
+            if let Err(error) = self.open_group(path) {
+                self.status = format!("Não foi possível abrir {}: {error}", path.display());
+            }
+            return;
+        }
         let project = path.with_extension("lpi");
         // O programa do projeto aberto é só mais um arquivo: reabrir o projeto fecharia os outros
         let ours = self.project.as_ref().is_some_and(|p| same_file(&p.main, path));
@@ -1562,6 +1778,183 @@ impl PasCraftWorkspace {
             self.execute(Command::ShowForm(true));
         } else {
             self.open_file(path);
+        }
+    }
+
+    // ---- grupo de projetos ----
+
+    /// Falso se era para salvar e algum arquivo não foi gravado.
+    fn saved_before(&mut self, save: bool) -> bool {
+        !save || self.save(0..self.documents.len(), false, Command::SaveAll { overwrite: true })
+    }
+
+    fn open_group(&mut self, file: &Path) -> Result<(), String> {
+        let (group, active) = Group::read(file)?;
+        let active = active.filter(|p| p.is_file());
+        let first = self.session.latest_of(&group.projects).or(active);
+        let first = first.or_else(|| group.projects.iter().find(|p| p.is_file()).cloned());
+        let first = first.ok_or("nenhum dos projetos do grupo existe mais.")?;
+        let missing: Vec<String> = group.projects.iter().filter(|p| !p.is_file()).map(|p| file_name(p)).collect();
+        let old = std::mem::replace(&mut self.group, group);
+        // O projeto pode já estar aberto, sozinho
+        if self.project.as_ref().is_none_or(|p| !same_path(&p.file, &first)) {
+            self.open_project(&first);
+        }
+        if self.project.as_ref().is_none_or(|p| !same_path(&p.file, &first)) {
+            self.group = old;
+            return Err(std::mem::take(&mut self.status));
+        }
+        if !missing.is_empty() {
+            self.status = format!("Não estão mais no disco: {}.", missing.join(", "));
+        }
+        self.save_session();
+        Ok(())
+    }
+
+    /// Grava a lista, se o grupo já tem um arquivo.
+    fn write_group(&self) -> Result<(), String> {
+        let Some(file) = &self.group.file else { return Ok(()) };
+        let failed = |e: String| format!("O grupo {} não foi salvo: {e}", self.group.name());
+        let old = std::fs::read_to_string(file).ok();
+        let text = self.group.write(old.as_deref(), file).map_err(failed)?;
+        if old.as_ref() == Some(&text) {
+            return Ok(());
+        }
+        pascraft_files::write_text(file, &text).map_err(|e| failed(e.to_string()))
+    }
+
+    fn save_group_as(&mut self, file: &Path) -> Result<(), String> {
+        if self.group.projects.is_empty() {
+            return Err("Abra um projeto antes de salvar o grupo.".into());
+        }
+        // Na mesma pasta, o que o Lazarus guardou no arquivo anterior ainda vale
+        let near = self.group.file.as_ref().filter(|old| old.parent() == file.parent());
+        let old = near.and_then(|old| std::fs::read_to_string(old).ok());
+        let failed = |e: String| format!("O grupo não foi salvo: {e}");
+        let text = self.group.write(old.as_deref(), file).map_err(failed)?;
+        pascraft_files::write_text(file, &text).map_err(|e| failed(e.to_string()))?;
+        self.group.file = Some(file.to_owned());
+        self.save_session();
+        Ok(())
+    }
+
+    fn remove_from_group(&mut self, path: &Path) -> Result<(), String> {
+        if self.is_building() {
+            return Err("Espere a compilação terminar.".into());
+        }
+        let is_open = |s: &Self| s.project.as_ref().is_some_and(|p| same_path(&p.file, path));
+        if is_open(self) {
+            let other = self.group.projects.iter().find(|p| !same_path(p, path) && p.is_file()).cloned();
+            self.open(&other.ok_or("É o único projeto do grupo.")?);
+            if is_open(self) {
+                return Err(std::mem::take(&mut self.status)); // o outro não abriu
+            }
+        }
+        self.group.projects.retain(|p| !same_path(p, path));
+        self.write_group()?;
+        self.save_session();
+        self.status = format!("{} saiu do grupo. Os arquivos continuam no disco.", file_name(path));
+        Ok(())
+    }
+
+    /// Outro projeto do grupo, como está no disco. None: não dá para ler.
+    pub fn neighbor(&mut self, file: &Path) -> Option<&Project> {
+        let time = modified(file);
+        if self.neighbors.get(file).is_none_or(|(seen, _)| *seen != time) {
+            let project = self.load_neighbor(file).ok();
+            self.neighbors.insert(file.to_owned(), (time, project));
+        }
+        self.neighbors.get(file)?.1.as_ref()
+    }
+
+    /// No modo em que ele foi usado pela última vez.
+    fn load_neighbor(&self, file: &Path) -> Result<Project, String> {
+        let mode = self.session.state_of(file).and_then(|s| s.mode);
+        let project = Project::load_mode(file, &lazarus_dir(), mode.as_deref())?;
+        Ok(project.with_library(&self.options.options.library))
+    }
+
+    /// O projeto deste arquivo, aberto ou só no grupo.
+    fn project_at(&self, file: &Path) -> Result<Project, String> {
+        match self.project.as_ref().filter(|p| same_path(&p.file, file)) {
+            Some(project) => Ok(project.clone()),
+            None => self.load_neighbor(file),
+        }
+    }
+
+    fn clean_project(&mut self, file: &Path) -> Result<String, String> {
+        if self.is_building() || self.is_running() {
+            return Err("Espere a compilação terminar, ou pare o programa, antes de limpar.".into());
+        }
+        let project = self.project_at(file)?;
+        let target = format!("{}, {}", project.mode, project.platform.name());
+        Ok(match clean(&project)? {
+            0 => format!("Não havia nada para limpar em {} ({target}).", project.name()),
+            count => format!("{} limpo ({target}): {} a menos.", project.name(), counted(count, "arquivo")),
+        })
+    }
+
+    fn compile_projects(&mut self, projects: Vec<PathBuf>, rebuild: bool, retry: Command) {
+        if self.is_building() {
+            return;
+        }
+        if self.is_running() {
+            self.status = "O programa ainda está aberto. Pare-o antes de compilar.".into();
+            return;
+        }
+        if projects.is_empty() {
+            self.status = "Abra um projeto para compilar.".into();
+            return;
+        }
+        if !self.save(0..self.documents.len(), false, retry) {
+            return;
+        }
+        self.save_session();
+        self.messages.clear();
+        self.status.clear();
+        self.rebuild = rebuild;
+        let count = projects.len();
+        self.group_build = (projects.into(), count);
+        self.compile_next();
+    }
+
+    /// Compila o próximo do grupo. Para no primeiro que falha.
+    fn compile_next(&mut self) {
+        let Some(file) = self.group_build.0.pop_front() else {
+            let count = std::mem::take(&mut self.group_build.1);
+            if count > 1 {
+                let text = format!("Grupo compilado: {}.", counted(count, "projeto"));
+                self.messages.push(Message::new(Severity::Info, text));
+            }
+            return;
+        };
+        let active = self.project.as_ref().is_some_and(|p| same_path(&p.file, &file));
+        let load = |s: &Self| if active { s.load_project(&file) } else { s.load_neighbor(&file) };
+        let started = load(self).and_then(|project| {
+            // As conferências são as do projeto aberto: por um instante, é este
+            let removed = self.session.state_of(&file).map(|s| s.removed).unwrap_or_default();
+            let old = (!active).then(|| {
+                (self.project.replace(project), std::mem::replace(&mut self.removed, removed))
+            });
+            let started = self.next_build_number().and_then(|()| load(self)).map(|project| {
+                self.start_build(project, AfterBuild::Nothing)
+            });
+            if let Some((project, removed)) = old {
+                (self.project, self.removed) = (project, removed);
+            }
+            started
+        });
+        match started {
+            Ok(true) => {}
+            Ok(false) => {
+                self.group_build = Default::default();
+                self.go_to_first_error();
+            }
+            Err(error) => {
+                self.group_build = Default::default();
+                let text = format!("{}: {error}", file_name(&file));
+                self.messages.push(Message::new(Severity::Error, text));
+            }
         }
     }
 
@@ -1708,6 +2101,9 @@ impl PasCraftWorkspace {
         self.watches.clear();
         self.removed.clear();
         self.mode = None;
+        self.group = Group::default();
+        self.group_build = Default::default();
+        self.neighbors.clear();
         self.new_packages.clear();
         self.messages.clear();
         self.search.clear();
@@ -1740,6 +2136,15 @@ impl PasCraftWorkspace {
         let new_mode = std::mem::replace(&mut self.mode, old_mode);
         self.save_session();
         self.mode = new_mode;
+        // Um projeto de fora do grupo o fecha, a menos que tenha vindo para entrar nele
+        let mut unsaved = None;
+        if !self.group.contains(file) {
+            if !self.joining {
+                self.group = Group::default();
+            }
+            self.group.projects.push(file.to_owned());
+            unsaved = self.write_group().err();
+        }
         for document in std::mem::take(&mut self.documents) {
             self.designer.close(document.id);
         }
@@ -1763,11 +2168,13 @@ impl PasCraftWorkspace {
         if self.session.started() {
             self.watches.clear();
         }
-        if state.is_some_and(|state| self.restore(&state)) {
-            return;
+        if !state.is_some_and(|state| self.restore(&state)) {
+            self.open_file(&first);
+            self.execute(Command::ShowForm(has_form));
         }
-        self.open_file(&first);
-        self.execute(Command::ShowForm(has_form));
+        if let Some(error) = unsaved {
+            self.status = error;
+        }
     }
 
     fn open_file(&mut self, path: &Path) {
@@ -1874,6 +2281,55 @@ impl PasCraftWorkspace {
             .collect()
     }
 
+    /// As units do projeto, com o nome como está no código, e não no arquivo.
+    pub fn project_units(&self) -> Vec<(String, PathBuf)> {
+        let name = |path: &PathBuf| {
+            let open = self.documents.iter().find(|d| same_file(&d.path, path));
+            let text = open.map(|d| d.buffer.text()).or_else(|| pascraft_files::read_text(path).ok())?;
+            Some((unit_name(&text)?, path.clone()))
+        };
+        self.project.iter().flat_map(|p| &p.units).filter_map(name).collect()
+    }
+
+    /// Os que o programa pode criar ao iniciar. Um frame só existe dentro de um formulário.
+    pub fn project_forms(&self) -> Vec<ProjectForm> {
+        let units = self.project.iter().flat_map(|p| &p.units);
+        let form = |path: &PathBuf| {
+            let (source, lfm) = self.unit_texts(path)?;
+            let class = form_class(&lfm)?;
+            let parent = parent_class(&source, &class).unwrap_or_default();
+            let name = form_name(&lfm)?.0.to_owned();
+            (!parent.eq_ignore_ascii_case("TFrame")).then(|| ProjectForm {
+                module: parent.eq_ignore_ascii_case("TDataModule"),
+                declared: declares(&source, &name, &class),
+                unit: unit_name(&source).unwrap_or_default(),
+                class,
+                name,
+            })
+        };
+        units.filter_map(form).collect()
+    }
+
+    /// Os que ele cria agora, na ordem.
+    pub fn created_forms(&self) -> Vec<(String, String)> {
+        self.program_text().map(|text| created_forms(&text)).unwrap_or_default()
+    }
+
+    fn set_forms(&mut self, forms: &[(String, String)]) -> Result<(), String> {
+        let old = self.program_text()?;
+        let before = created_forms(&old);
+        let mut program = set_created_forms(&old, forms)?;
+        let all = self.project_forms();
+        for (class, name) in forms.iter().filter(|f| !before.contains(f)) {
+            let Some(form) = all.iter().find(|f| f.class.eq_ignore_ascii_case(class)) else { continue };
+            if !form.declared {
+                return Err(format!("A unit {} não tem a variável {name}: {class}.", form.unit));
+            }
+            program = add_to_program(&program, &form.unit, None)?;
+        }
+        self.write_project(&old, &program, None)
+    }
+
     /// O código e o .lfm de uma unit, como estão na tela ou no disco. None se não tem formulário.
     fn unit_texts(&self, path: &Path) -> Option<(String, String)> {
         let open = self.documents.iter().find(|d| same_file(&d.path, path));
@@ -1901,10 +2357,12 @@ impl PasCraftWorkspace {
     pub fn check_new_unit(&self, new: &NewUnit) -> Result<(), String> {
         let project = self.project.as_ref().ok_or("Abra ou crie um projeto primeiro.")?;
         let form = new.form.as_ref().map(|f| f.name.as_str());
-        for name in [Some(new.unit.as_str()), form].into_iter().flatten() {
-            if !pascraft_files::is_free_name(name) {
-                return Err(format!("\"{name}\" não serve como nome em Pascal."));
-            }
+        let wrong = |name: &str| Err(format!("\"{name}\" não serve como nome em Pascal."));
+        if !pascraft_files::is_free_unit_name(&new.unit) {
+            return wrong(&new.unit);
+        }
+        if let Some(form) = form.filter(|f| !pascraft_files::is_free_name(f)) {
+            return wrong(form);
         }
         if form.is_some_and(|f| f.eq_ignore_ascii_case(&new.unit)) {
             return Err("A unit e o formulário precisam de nomes diferentes.".into());
@@ -1912,8 +2370,8 @@ impl PasCraftWorkspace {
         let used = |path: &PathBuf| {
             path.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(new.unit.as_str()))
         };
-        let base = self.new_unit_folder(form.is_some()).join(new.unit.to_lowercase());
-        let exists = |e: &&str| base.with_extension(e).exists();
+        let folder = self.new_unit_folder(form.is_some());
+        let exists = |e: &&str| folder.join(new.file_name(e)).exists();
         if project.units.iter().any(used) || ["pas", "pp", "lfm"].iter().any(exists) {
             return Err(format!("Já existe uma unit {} nesta pasta.", new.unit));
         }
@@ -1930,7 +2388,7 @@ impl PasCraftWorkspace {
         self.check_new_unit(new)?;
         let project = self.project.as_ref().ok_or("Nenhum projeto aberto.")?;
         let folder = self.new_unit_folder(new.form.is_some());
-        let path = folder.join(new.unit.to_lowercase()).with_extension("pas");
+        let path = folder.join(new.file_name("pas"));
 
         // Prepara todas as mudanças antes de gravar a primeira
         let old = self.program_text()?;
@@ -2495,7 +2953,7 @@ impl PasCraftWorkspace {
         };
         let source = text_of(unit)?;
         let old = unit_name(&source).ok_or("Só dá para renomear uma unit em Pascal.")?;
-        if name.is_empty() || !name.split('.').all(pascraft_files::is_free_name) {
+        if !pascraft_files::is_free_unit_name(name) {
             return Err(format!("\"{name}\" não serve como nome em Pascal."));
         }
         let extension = unit.extension().unwrap_or_default().to_string_lossy().into_owned();
@@ -2631,6 +3089,141 @@ impl PasCraftWorkspace {
             n => format!(" O nome mudou em mais {}.", counted(n, "arquivo")),
         };
         Ok(format!("{} agora é {}.{others}", file_name(unit), file_name(&new_path)))
+    }
+
+    /// Diz por que o projeto não pode ter este nome.
+    pub fn check_project_name(&self, file: &Path, name: &str) -> Result<(), String> {
+        self.plan_project_rename(file, name).map(|_| ())
+    }
+
+    /// Os arquivos que mudam de nome e os que mudam por dentro, já com o nome novo, sem gravar nada.
+    fn plan_project_rename(&self, file: &Path, name: &str) -> Result<ProjectRename, String> {
+        if !has_extension(file, &["lpi"]) {
+            return Err("Só dá para renomear um projeto com .lpi.".into());
+        }
+        if !pascraft_files::is_free_name(name) {
+            return Err(format!("\"{name}\" não serve como nome de programa em Pascal."));
+        }
+        let project = self.project_at(file)?;
+        let old = project.name();
+        let folder = project.folder();
+        let same = old.eq_ignore_ascii_case(name);
+        let named = |path: &PathBuf, name: &str| path.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(name));
+        if !same && project.units.iter().any(|u| named(u, name)) {
+            return Err(format!("O projeto já tem uma unit {name}."));
+        }
+        let mut moved = Vec::new();
+        for extension in PROJECT_FILES {
+            let from = folder.join(format!("{old}.{extension}"));
+            let to = folder.join(format!("{name}.{extension}"));
+            if !same && to.exists() {
+                return Err(format!("{} já existe nesta pasta.", file_name(&to)));
+            }
+            if from.is_file() {
+                moved.push((from, to));
+            }
+        }
+
+        let read = |path: &Path| pascraft_files::read_text(path).map_err(|e| format!("{}: {e}", file_name(path)));
+        // O programa pode ter outro nome que não o do projeto: esse fica
+        let main = moved.iter().find(|(from, _)| same_path(from, &project.main)).cloned();
+        let lpi = read(file)?;
+        let mut new = rename_in_lpi(&lpi, &old, name);
+        let mut texts = Vec::new();
+        if let Some((from, to)) = &main {
+            new = new.and_then(|text| rename_unit_file(&text, folder, from, &file_name(to), name));
+            let open = self.open_document(from).map(|index| self.documents[index].buffer.text());
+            let source = open.map_or_else(|| read(from), Ok)?;
+            if !same && mentions(&source, name) {
+                return Err(format!("O nome {name} já é usado em {}.", file_name(from)));
+            }
+            texts.push((to.clone(), rename_in_program(&source, &old, name)));
+            // O que o Lazarus e os plugins guardam cita o programa
+            let session = folder.join(format!("{old}.lps"));
+            let plugin = folder.join("plugin.json");
+            let (before, after) = (file_name(from), file_name(to));
+            for (from, to) in [(session, folder.join(format!("{name}.lps"))), (plugin.clone(), plugin)] {
+                let Some(text) = pascraft_files::read_text(&from).ok() else { continue };
+                let changed = text.replace(&format!("\"{before}\""), &format!("\"{after}\""));
+                if changed != text {
+                    texts.push((to, changed));
+                }
+            }
+        }
+        let new = new.ok_or_else(|| format!("{} não pôde ser lido.", file_name(file)))?;
+        texts.push((folder.join(format!("{name}.lpi")), new));
+        Ok(ProjectRename { old, moved, texts })
+    }
+
+    fn rename_project(&mut self, file: &Path, name: &str) -> Result<String, String> {
+        if self.is_building() || self.is_running() {
+            return Err("Espere a compilação terminar, ou pare o programa, antes de renomear.".into());
+        }
+        self.plan_project_rename(file, name)?;
+        let active = self.project.as_ref().is_some_and(|p| same_path(&p.file, file));
+        // Salvar antes mostra logo se outro programa mudou algum destes arquivos
+        if active && !self.saved_before(true) {
+            return Err(self.status.clone());
+        }
+        let ProjectRename { old, moved, texts } = self.plan_project_rename(file, name)?;
+        self.check.cancel();
+        self.save_session();
+
+        // Primeiro os nomes dos arquivos: é o que pode falhar por estarem em uso
+        let undo = |done: &[(PathBuf, PathBuf)]| {
+            for (old, new) in done.iter().rev() {
+                let _ = std::fs::rename(new, old);
+            }
+        };
+        for (index, (from, to)) in moved.iter().enumerate() {
+            if let Err(error) = std::fs::rename(from, to) {
+                undo(&moved[..index]);
+                return Err(format!("Não foi possível renomear {}: {error}", file_name(from)));
+            }
+        }
+        moved.iter().for_each(|(from, to)| self.versions.rename(from, to));
+        if let Err(error) = self.write_closed(&texts) {
+            undo(&moved);
+            moved.iter().for_each(|(from, to)| self.versions.rename(to, from));
+            return Err(error);
+        }
+
+        // Tudo o que guarda o caminho antigo
+        let documents = self.documents.iter_mut().map(|d| &mut d.path);
+        let breakpoints = self.breakpoints.iter_mut().map(|b| &mut b.file);
+        let places = self.history.iter_mut().map(|(file, _)| file);
+        let messages = self.messages.iter_mut().filter_map(|m| m.file.as_mut());
+        let group = self.group.projects.iter_mut();
+        for path in documents.chain(breakpoints).chain(places).chain(messages).chain(group) {
+            if let Some((_, new)) = moved.iter().find(|(old, _)| same_path(old, path)) {
+                path.clone_from(new);
+            }
+        }
+        for (path, text) in &texts {
+            let Some(index) = self.documents.iter().position(|d| same_path(&d.path, path)) else { continue };
+            let document = &mut self.documents[index];
+            let before = document.buffer.text();
+            replace_changed_part(&mut document.buffer, &before, text);
+            // O arquivo mudou no disco, mas fomos nós, agora mesmo
+            if !self.save(index..index + 1, true, Command::Save { overwrite: true }) {
+                return Err(self.status.clone());
+            }
+        }
+        self.neighbors.clear();
+        self.search.clear();
+        let mut notes = Vec::new();
+        notes.extend(self.session.rename(&moved).err());
+        notes.extend(self.write_group().err());
+        if active {
+            let new = file.with_file_name(format!("{name}.lpi"));
+            self.project = Some(self.load_project(&new)?);
+            self.project_seen = modified(&new);
+            self.units_due = Some(Instant::now());
+            self.plugins.send_all(&Event::Project { file: &new });
+        }
+        self.save_session();
+        notes.insert(0, format!("O projeto {old} agora é {name}."));
+        Ok(notes.join(" "))
     }
 
     /// Volta o código, e o formulário se houver, a uma versão do histórico.
@@ -2915,6 +3508,10 @@ impl PasCraftWorkspace {
     // ---- compilar e executar ----
 
     fn compile(&mut self, after: AfterBuild) {
+        self.compile_again(after, false);
+    }
+
+    fn compile_again(&mut self, after: AfterBuild, rebuild: bool) {
         if self.is_building() {
             return;
         }
@@ -2923,6 +3520,7 @@ impl PasCraftWorkspace {
             return;
         }
         let retry = match after {
+            AfterBuild::Nothing if rebuild => Command::Build,
             AfterBuild::Nothing => Command::Compile,
             AfterBuild::Run => Command::Run,
             AfterBuild::Debug => Command::Debug,
@@ -2954,26 +3552,34 @@ impl PasCraftWorkspace {
                 return;
             }
         };
-        self.check.cancel();
-        self.messages = vec![Message::new(
-            Severity::Info,
-            format!("Compilando {}...", project.name()),
-        )];
+        self.messages.clear();
         self.status.clear();
+        self.rebuild = rebuild;
+        if !self.start_build(project, after) {
+            self.go_to_first_error();
+        }
+    }
+
+    /// Falso se o projeto tem um erro que a IDE já conhece.
+    fn start_build(&mut self, project: Project, after: AfterBuild) -> bool {
+        self.check.cancel();
+        let all = if self.rebuild { "tudo de " } else { "" };
+        let text = format!("Compilando {all}{}...", project.name());
+        self.messages.push(Message::new(Severity::Info, text));
         let foreign = self.own_problems(&project, None);
         let blocked = foreign.iter().any(|m| m.severity == Severity::Error);
         self.messages.extend(foreign);
         if blocked {
             self.show_problems();
             self.messages.push(Message::new(Severity::Error, "A compilação falhou."));
-            self.go_to_first_error();
-            return;
+            return false;
         }
         self.after_build = after;
         self.building = Some(project.clone());
         let wake = self.wake.clone();
-        let build = Build::start(project, lazarus_dir(), move || wake());
+        let build = Build::start(project, lazarus_dir(), self.rebuild, move || wake());
         self.build = Some((build, Instant::now()));
+        true
     }
 
     /// Marca no código o que a compilação disse.
@@ -3017,7 +3623,9 @@ impl PasCraftWorkspace {
         let seconds = started.elapsed().as_secs_f32();
         let project = self.building.take();
         self.show_problems();
-        if success && let Some(project) = &project {
+        // De um projeto do grupo que não é o aberto, os formulários não estão na tela
+        let own = |p: &&Project| self.project.as_ref().is_none_or(|open| same_path(&open.file, &p.file));
+        if success && let Some(project) = project.as_ref().filter(own) {
             let removed = self.remove_broken_links(project);
             if !removed.is_empty() {
                 // O formulário vai dentro do executável: compila outra vez
@@ -3062,7 +3670,11 @@ impl PasCraftWorkspace {
                 None => {}
             }
         } else if !success {
+            self.group_build = Default::default();
             self.go_to_first_error();
+        }
+        if success && self.group_build.1 > 0 {
+            self.compile_next();
         }
     }
 
@@ -3176,6 +3788,12 @@ fn form_class(lfm: &str) -> Option<String> {
 }
 
 /// Troca só o trecho diferente, para o cursor e o desfazer continuarem úteis.
+/// As linhas selecionadas. Uma palavra só não conta, e a que tem só o começo selecionado fica de fora.
+pub fn selected_lines(buffer: &TextBuffer) -> Option<std::ops::RangeInclusive<usize>> {
+    let (from, to) = buffer.selection().filter(|(from, to)| from.line < to.line)?;
+    Some(from.line..=if to.byte == 0 { to.line - 1 } else { to.line })
+}
+
 fn replace_changed_part(buffer: &mut TextBuffer, old: &str, new: &str) {
     let same = |a: (char, char)| a.0 == a.1;
     let prefix: usize =

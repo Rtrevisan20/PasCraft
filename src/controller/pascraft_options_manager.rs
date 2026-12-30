@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::model::pascraft_files::write_text;
 use crate::model::pascraft_options::{Options, Theme};
+use crate::model::pascraft_templates::{Template, import};
 
 pub struct PasCraftOptionsManager {
     file: PathBuf,
@@ -49,6 +50,14 @@ impl PasCraftOptionsManager {
             .and_then(|()| write_text(&self.file, &text))
             .map_err(|e| format!("As opções não foram salvas: {e}"))
     }
+}
+
+/// Lê um arquivo de templates do Delphi ou do Lazarus. Os antigos não são UTF-8.
+pub fn import_templates(file: &Path) -> Result<Vec<Template>, String> {
+    let data = std::fs::read(file).map_err(|e| e.to_string())?;
+    let text = String::from_utf8(data).unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect());
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    import(&text).map_err(|e| format!("{name}: {e}"))
 }
 
 pub fn import_theme(file: &Path) -> Result<Theme, String> {

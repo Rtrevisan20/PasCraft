@@ -183,8 +183,8 @@ impl Default for Layout {
         });
         Self {
             groups: vec![
-                Group::new(Region::Left, &[Panel::Project, Panel::Structure], 0.28),
-                Group::new(Region::Left, &[Panel::Inspector], 0.72),
+                Group::new(Region::Left, &[Panel::Project, Panel::Structure], 0.38),
+                Group::new(Region::Left, &[Panel::Inspector], 0.62),
                 Group::new(
                     Region::Right,
                     &[Panel::Palette, Panel::Variables, Panel::Stack, Panel::Watches],
@@ -754,7 +754,7 @@ mod tests {
         let now = layout.arrange(AREA, &form);
         assert_eq!(now.center, Place { left: 300.0, right: 1000.0, bottom: 670.0, ..AREA });
         assert_eq!(place(&layout, Messages, &form).unwrap().left, 300.0, "só embaixo do editor");
-        assert_eq!(place(&layout, Project, &form).unwrap().bottom, 100.0 + 700.0 * 0.28);
+        assert_eq!(place(&layout, Project, &form).unwrap().bottom, 100.0 + 700.0 * 0.38);
     }
 
     #[test]

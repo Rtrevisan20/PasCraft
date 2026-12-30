@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use eframe::egui::{self, Key, TextEdit, Ui, vec2};
 
+use super::pascraft_font_view::{Answer, PasCraftFontView};
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::tab;
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
@@ -38,6 +39,7 @@ pub struct PasCraftInspectorView {
     editing: Option<(String, String, String)>,
     color: Option<ColorEdit>,
     lines: Option<LinesEdit>,
+    pub font: Option<PasCraftFontView>,
     /// Grupos abertos, como Font.
     open: HashSet<String>,
     gestures: u64,
@@ -213,6 +215,7 @@ impl PasCraftInspectorView {
             }
         });
         self.edit_lines(ui, actions);
+        self.edit_font(ui, actions);
         self.send_color(ui, controller, actions);
     }
 
@@ -363,6 +366,33 @@ impl PasCraftInspectorView {
                 });
             }
             "text" => self.text(ui, component, prop, ui.available_width(), actions),
+            "group" if PasCraftFontView::is_font(&controller.design.props, &prop.name) => {
+                let props = &controller.design.props;
+                let part = |last: &str| {
+                    let name = format!("{}.{last}", prop.name);
+                    props.iter().find(|p| p.name == name)
+                };
+                let value = |last: &str| part(last).map_or("", |p| p.value.as_str());
+                let name = if value("Name") == "default" { "Padrão" } else { value("Name") };
+                let text = format!("{name}, {}", value("Size"));
+                // Como nos eventos: o botão à direita e o texto no que sobra
+                let right = egui::Layout::right_to_left(egui::Align::Center);
+                let button = ui.with_layout(right, |ui| {
+                    let button = ui.small_button("...").on_hover_text("Escolher a fonte");
+                    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                    let left = egui::Layout::left_to_right(egui::Align::Center);
+                    ui.allocate_ui_with_layout(size, left, |ui| {
+                        let text = egui::RichText::new(text).color(theme::weak_text());
+                        ui.add(egui::Label::new(text).truncate());
+                    });
+                    button
+                });
+                if button.inner.clicked() {
+                    // clDefault aparece preto, como em um formulário comum
+                    let color = part("Color").and_then(|p| parse_color(&p.color)).unwrap_or_default();
+                    self.font = Some(PasCraftFontView::open(ui.ctx(), component, &prop.name, props, color));
+                }
+            }
             _ => {
                 let text = egui::RichText::new(&prop.value).color(theme::weak_text());
                 ui.add(egui::Label::new(text).truncate());
@@ -442,6 +472,24 @@ impl PasCraftInspectorView {
             });
         } else if !ui.input(|i| i.pointer.any_down()) {
             self.color = None;
+        }
+    }
+
+    /// Tudo o que mudou na janela é um passo só de desfazer.
+    fn edit_font(&mut self, ui: &Ui, actions: &mut Vec<Action>) {
+        let Some(edit) = &mut self.font else { return };
+        let answer = edit.show(ui.ctx());
+        if let Answer::Chosen(changes) = &answer {
+            self.gestures += 1;
+            actions.extend(changes.iter().map(|(prop, value)| Action::SetProperty {
+                name: edit.component.clone(),
+                prop: prop.clone(),
+                value: value.clone(),
+                gesture: GESTURES + self.gestures,
+            }));
+        }
+        if !matches!(answer, Answer::Waiting) {
+            self.font = None;
         }
     }
 

@@ -1360,6 +1360,13 @@ begin
     Result.Add(GetEnumName(AType, I));
 end;
 
+function SystemFontSize(AFont: TFont): Integer;
+begin
+  Result := 0;
+  if AFont.PixelsPerInch > 0 then
+    Result := Round(Abs(GetFontData(AFont.Reference.Handle).Height) * 72 / AFont.PixelsPerInch);
+end;
+
 function TPasCraftFormModel.PropToJSON(AInstance: TPersistent; AInfo: PPropInfo;
   const APath: String): TJSONObject;
 var
@@ -1385,6 +1392,9 @@ begin
         end
         else if (ToIdent = nil) or not ToIdent(LongInt(Number), Value) then
           Value := IntToStr(Number);
+        // Zero é o tamanho do sistema: a pessoa quer saber qual é
+        if (Number = 0) and (AInstance is TFont) and SameText(AInfo^.Name, 'Size') then
+          Value := IntToStr(SystemFontSize(TFont(AInstance)));
         if AInfo^.PropType = TypeInfo(TCursor) then
         begin
           Kind := 'choice';

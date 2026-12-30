@@ -74,6 +74,11 @@ pub fn code_color(kind: Kind) -> Color32 {
     }
 }
 
+/// O nome de um tipo, na lista do autocompletar.
+pub fn type_name() -> Color32 {
+    if is_dark() { Color32::from_rgb(130, 160, 255) } else { Color32::from_rgb(45, 80, 200) }
+}
+
 pub fn severity_color(severity: Severity) -> Color32 {
     match severity {
         Severity::Error => error(),
@@ -89,6 +94,18 @@ pub fn added() -> Color32 {
 }
 
 /// A barra ao lado de uma linha que mudou.
+/// A linha que liga um begin ao end. Cada nível tem uma cor.
+pub fn guide(level: usize) -> Color32 {
+    let color = match level % 5 {
+        0 => weak_text(),
+        1 => accent(),
+        2 => added(),
+        3 => warning(),
+        _ => Color32::from_rgb(190, 120, 215),
+    };
+    color.gamma_multiply(0.75)
+}
+
 pub fn line_change(change: LineChange) -> Option<Color32> {
     match change {
         LineChange::None => None,

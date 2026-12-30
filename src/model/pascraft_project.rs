@@ -514,7 +514,27 @@ pub struct NewUnit {
     pub form: Option<NewForm>,
 }
 
+/// Um formulário ou módulo de dados do projeto.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectForm {
+    pub class: String,
+    pub name: String,
+    pub unit: String,
+    /// Um módulo de dados não pode ser o formulário principal.
+    pub module: bool,
+    /// A unit tem a variável dele.
+    pub declared: bool,
+}
+
 impl NewUnit {
+    /// O nome do arquivo, sem a pasta. Um nome com pontos fica como foi escrito, para dar para ler.
+    pub fn file_name(&self, extension: &str) -> String {
+        match self.unit.contains('.') {
+            true => format!("{}.{extension}", self.unit),
+            false => format!("{}.{extension}", self.unit.to_lowercase()),
+        }
+    }
+
     pub fn source(&self) -> String {
         let Some(form) = &self.form else {
             return format!(

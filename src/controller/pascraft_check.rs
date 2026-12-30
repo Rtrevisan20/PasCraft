@@ -157,7 +157,7 @@ impl PasCraftCheck {
             ..project.clone()
         };
         let wake = self.wake.clone();
-        let build = Build::start(copy, self.lazarus.clone(), move || wake());
+        let build = Build::start(copy, self.lazarus.clone(), false, move || wake());
         self.running = Some(Running { build, document, revision, copies, messages: Vec::new() });
         Ok(())
     }

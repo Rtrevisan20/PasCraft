@@ -38,9 +38,20 @@ pub fn icon_button(
     text: &str,
     draw: impl FnOnce(&egui::Painter, Rect),
 ) -> Response {
+    icon_button_with(ui, selected, text, egui::Sense::click(), draw)
+}
+
+/// O mesmo, para um que também se arrasta.
+pub fn icon_button_with(
+    ui: &mut Ui,
+    selected: bool,
+    text: &str,
+    sense: egui::Sense,
+    draw: impl FnOnce(&egui::Painter, Rect),
+) -> Response {
     let icon = egui::IdSalt::new("icon");
     let atom = egui::Atom::custom(icon, egui::Vec2::splat(16.0));
-    let button = egui::Button::selectable(selected, (atom, text)).atom_ui(ui);
+    let button = egui::Button::selectable(selected, (atom, text)).sense(sense).atom_ui(ui);
     if let Some(rect) = button.rect(icon) {
         draw(ui.painter(), rect);
     }
@@ -109,6 +120,21 @@ pub fn tab(ui: &mut Ui, active: bool, title: &str, close: bool) -> (Response, bo
         }
     }
     (response, closing.is_some_and(|c| c.clicked()))
+}
+
+/// O × que limpa um campo, no canto direito dele.
+pub fn clear_button(ui: &mut Ui, field: Rect) -> bool {
+    let area = Rect::from_center_size(field.right_center() - vec2(12.0, 0.0), vec2(18.0, 18.0));
+    let id = ui.scope_id().with("clear");
+    let button = ui.interact(area, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), "Limpar"));
+    // Por cima do que foi escrito, se chegar até aqui
+    ui.painter().rect_filled(area, 3.0, if button.hovered() { theme::border() } else { theme::field() });
+    let color = if button.hovered() { theme::text() } else { theme::weak_text() };
+    let x = area.shrink(5.5);
+    ui.painter().line_segment([x.left_top(), x.right_bottom()], Stroke::new(1.2, color));
+    ui.painter().line_segment([x.right_top(), x.left_bottom()], Stroke::new(1.2, color));
+    button.on_hover_text("Limpar").clicked()
 }
 
 /// Uma linha de lista que ocupa toda a largura, com ícone.

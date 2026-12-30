@@ -46,15 +46,25 @@ Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, mont
 | Ctrl+Shift+A | Procurar a unit de uma classe, rotina ou constante e pôr no `uses` |
 | "Pôr ... no uses", ao lado do erro no próprio código, no botão direito sobre o nome ou nas mensagens | Resolver um "Identifier not found" com a unit que falta |
 | Ctrl+Shift+U | Organizar o `uses`, sem mudar o sentido do código |
+| Ctrl+/ | Comentar ou descomentar a linha, ou as linhas selecionadas |
+| Ctrl+Shift+K | Recolher ou abrir a rotina, como a caixa ao lado dos números das linhas |
+| `try`, `begin` ou `repeat` e Enter ou Tab | Completar o bloco até o `end`. Com Tab, também `trye`, `if`, `ife`, `for`, `forin`, `while` e `case`: Tab vai para o próximo campo |
+| Alt+F11 | Pôr no `uses` uma unit do projeto |
+| Ctrl+Alt+P | Paleta: escreva o nome, Enter vai para a lista, as setas escolhem e Enter põe no formulário |
+| F11, Ctrl+Alt+F11, Shift+Alt+F11 | Inspetor, projeto, estrutura |
+| Ctrl+Alt+M, F, L, S, W | Mensagens, resultados, variáveis locais, pilha de chamadas, expressões |
+| Arrastar da paleta | Pôr o componente no formulário; clicar nele e no formulário também serve |
 | Botão direito em uma unit sublinhada no `uses` | Tirar a unit que o código não usa, ou todas elas. As que executam código ao iniciar têm um aviso à parte e só saem uma a uma |
-| Ctrl+Espaço, Ctrl+J | Autocompletar. O PowerToys Peek usa o Ctrl+Espaço: com ele ligado, use Ctrl+J |
+| Ctrl+Espaço, Ctrl+Shift+Espaço | Autocompletar. O PowerToys Peek usa o Ctrl+Espaço: com ele ligado, use Ctrl+Shift+Espaço |
+| Ctrl+J | Inserir um template, os da IDE e os seus |
+| Ctrl+D | Formatar o arquivo, ou as linhas selecionadas |
 | Ctrl+S, Ctrl+Shift+S | Salvar, salvar tudo |
 | Ctrl+\ | Dividir o editor em dois, também no botão à direita das abas |
 | Ctrl+F, Ctrl+R, Ctrl+Shift+F | Procurar, substituir, procurar no projeto |
 | F3, Shift+F3 | Próxima ocorrência, anterior |
 | F9, Ctrl+Shift+F9 | Depurar, executar sem o depurador |
 | Ctrl+roda, Ctrl+ e Ctrl-, Ctrl+0 | Tamanho da letra do editor |
-| Ctrl+F9, Ctrl+F2 | Compilar, parar |
+| Ctrl+F9, Shift+F9, Ctrl+F2 | Compilar, compilar tudo (Build), parar |
 | Ctrl+F4, Ctrl+Shift+F11 | Fechar o arquivo, opções do projeto |
 | Esc | Fechar a janela de opções que está na frente |
 | F5, F4 | Ponto de parada, continuar até o cursor |
@@ -103,6 +113,22 @@ Também dá para criar o que estende a própria IDE:
 
 **Projeto > Instalar na IDE** instala o pacote ou o plugin aberto, ou atualiza o já instalado.
 
+## Grupo de projetos
+
+O painel Projeto mostra o grupo, os projetos dele e, em cada um, as configurações, as plataformas e as
+pastas. Os botões em cima adicionam e removem um projeto, salvam o grupo e compilam todos. O resto fica
+no botão **⋯** e no botão direito.
+
+- O projeto em negrito é o ativo: é ele que compila, executa e aparece no editor. Dois cliques em outro
+  vão para ele, e cada um volta com os arquivos que tinha abertos.
+- O grupo é salvo em um `.lpg`, o formato do Lazarus, e abre nos dois. Depois de salvo, o que você
+  adiciona ou remove já vai para o arquivo.
+- **Compilar todos** segue a ordem da lista e para no primeiro que falha.
+- O botão direito em um projeto traz o menu do Delphi: compilar, compilar tudo (**Build**), limpar
+  (**Clean**), compilar a partir dele, depurar, mudar a ordem, renomear, mostrar no Explorer, copiar o caminho,
+  adicionar units e abrir as opções. Limpar só apaga o que o compilador consegue gerar de novo.
+- Abrir um projeto que não está no grupo fecha o grupo.
+
 ## Tirar uma unit do projeto
 
 Botão direito na unit, **Remover do projeto...**. Os arquivos ficam no disco, a menos que você marque
@@ -116,6 +142,7 @@ Em **Projeto > Opções do projeto** ficam:
 
 - **Aplicativo:** título, ícone (de um `.ico`, `.png` ou `.bmp`), nome do `.exe`, 32 ou 64 bits,
   janelas ou console, telas com zoom e executar como administrador.
+- **Formulários:** qual é o principal, e quais o programa cria ao iniciar, na ordem.
 - **Versão:** o número e os textos que o Windows mostra nas propriedades do arquivo. Se você
   quiser, a compilação soma 1 a cada **Compilar**.
 - **Compilador:** otimização, depuração, conferências ao executar e opções extras.
@@ -191,7 +218,38 @@ A quebra na margem direita é só visual: o arquivo não muda. O minimapa mostra
 com os erros e os pontos de parada; clique para ir a um trecho ou arraste para rolar.
 Uma barra ao lado do número marca as linhas modificadas: da cor dos avisos se ainda não foram
 salvas, e verde depois de salvas.
+Na página Aparência, ou em **Exibir**, dá para deixar o menu e os botões em uma linha só, como no Delphi.
 As escolhas são guardadas em `%LOCALAPPDATA%\PasCraft\options.json`.
+
+### Templates
+
+A IDE já vem com os templates do Lazarus e com equivalentes aos mais usados do Delphi, como `trycf`,
+`classd`, `prop` e `forin`. Escreva o nome e aperte Tab. Os mais curtos e os que são parte de uma
+expressão, como `is` para `IntToStr`, entram só pelo Ctrl+J.
+
+A lista do autocompletar e a dos templates mudam de tamanho: arraste a borda da direita, a que fica longe
+do cursor ou o canto. O tamanho fica guardado.
+
+Uma seta ao lado de `break`, `continue`, `exit`, `raise` e `abort` diz para onde o programa vai: verde para
+baixo ou de volta ao começo do laço, vermelha para uma exceção. Desligue em **Opções > Editor**.
+
+Em **Ferramentas > Opções da IDE > Templates** você cria os seus, muda os da IDE ou importa os do Delphi
+(`.xml`) e do Lazarus (`.dci`). `|Nome|` é um campo a preencher, e um `|` sozinho é onde o cursor
+termina:
+
+```
+|Lista| := TStringList.Create;
+try
+  |
+finally
+  |Lista|.Free;
+end;
+```
+
+### Formatação
+
+O Ctrl+D acerta recuos, espaços, quebras de linha e as maiúsculas das palavras reservadas. O que ele
+muda fica em **Opções da IDE > Formatação**. Se faltar um `end` ou um parêntese, o arquivo fica como está.
 
 ## Componentes e plugins
 

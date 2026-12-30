@@ -48,7 +48,9 @@ fn builds_fixes_and_runs_a_project() {
     window.click(end);
     window.type_text("\ninitialization\n  Halt(Erro);");
     window.run(Command::Compile);
-    assert!(errors(&window).iter().any(|e| e.contains("Identifier not found \"Erro\"")), "{:?}", errors(&window));
+    let work = &window.view.workspace;
+    let found = errors(&window).iter().any(|e| e.contains("Identifier not found \"Erro\""));
+    assert!(found, "{:?}\n{}\n{}", work.messages, work.status, window.code());
     // O cursor vai para a linha do erro
     assert_eq!(window.document().name(), "unit1.pas");
     let cursor = window.document().buffer.cursor();

@@ -60,9 +60,11 @@ pub struct Rows {
     limit: Option<usize>,
     /// Arquivo e versão a que `first` se refere.
     version: Option<(u64, u64)>,
-    /// Vazio sem a quebra: cada linha ocupa uma. No fim, o total.
+    /// Vazio sem a quebra e sem nada recolhido: cada linha ocupa uma. No fim, o total.
     first: Vec<usize>,
     lines: usize,
+    /// As linhas recolhidas, com a primeira e a última de cada trecho.
+    hidden: Vec<(usize, usize)>,
 }
 
 impl Rows {
@@ -70,22 +72,39 @@ impl Rows {
         self.limit
     }
 
-    pub fn update(&mut self, version: (u64, u64), lines: &[String], limit: Option<usize>) {
+    pub fn update(
+        &mut self,
+        version: (u64, u64),
+        lines: &[String],
+        limit: Option<usize>,
+        hidden: Vec<(usize, usize)>,
+    ) {
         self.lines = lines.len();
-        if (self.version, self.limit) == (Some(version), limit) {
+        if (self.version, self.limit) == (Some(version), limit) && self.hidden == hidden {
             return;
         }
         (self.version, self.limit) = (Some(version), limit);
         self.first.clear();
-        let Some(columns) = limit else { return };
+        self.hidden = hidden;
+        if limit.is_none() && self.hidden.is_empty() {
+            return;
+        }
+        let columns = limit.unwrap_or(usize::MAX);
         let mut row = 0;
-        for line in lines {
+        for (index, line) in lines.iter().enumerate() {
             self.first.push(row);
+            if self.is_hidden(index) {
+                continue; // não ocupa lugar nenhum
+            }
             // Quase todas as linhas cabem, e contar os bytes é barato
-            let fits = line.len() <= columns && !line.contains('\t');
+            let fits = limit.is_none() || line.len() <= columns && !line.contains('\t');
             row += if fits { 1 } else { segments(line, limit).len() };
         }
         self.first.push(row);
+    }
+
+    pub fn is_hidden(&self, line: usize) -> bool {
+        self.hidden.iter().any(|(from, to)| (*from..=*to).contains(&line))
     }
 
     pub fn total(&self) -> usize {
@@ -150,13 +169,27 @@ mod tests {
     fn finds_lines_from_rows() {
         let lines = ["aa bb cc", "", "dd ee"].map(str::to_owned);
         let mut rows = Rows::default();
-        rows.update((1, 1), &lines, None);
+        rows.update((1, 1), &lines, None, Vec::new());
         assert_eq!((rows.total(), rows.first(2), rows.line_at(1)), (3, 2, (1, 0)));
-        rows.update((1, 1), &lines, Some(6));
+        rows.update((1, 1), &lines, Some(6), Vec::new());
         let found: Vec<_> = (0..rows.total()).map(|r| rows.line_at(r)).collect();
         for (line, text) in lines.iter().enumerate() {
             assert_eq!(found.iter().filter(|f| f.0 == line).count(), segments(text, Some(6)).len());
         }
         assert_eq!(rows.line_at(999).0, 2);
+    }
+
+    #[test]
+    fn hidden_lines_take_no_place() {
+        let lines: Vec<String> = ["a", "b", "c", "d", "e"].map(str::to_owned).to_vec();
+        let mut rows = Rows::default();
+        rows.update((1, 0), &lines, None, vec![(1, 2)]);
+        assert_eq!((rows.total(), rows.first(3)), (3, 1));
+        assert_eq!([0, 1, 2].map(|row| rows.line_at(row).0), [0, 3, 4]);
+        // Até o fim do arquivo
+        rows.update((1, 0), &lines, None, vec![(3, 4)]);
+        assert_eq!((rows.total(), rows.line_at(9).0), (3, 2));
+        rows.update((1, 0), &lines, None, Vec::new());
+        assert_eq!((rows.total(), rows.line_at(4).0), (5, 4));
     }
 }

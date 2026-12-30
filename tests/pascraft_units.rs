@@ -122,7 +122,7 @@ fn renames_the_file_in_the_menu_and_the_form_in_the_inspector() {
     window.right_click(row);
     assert!(window.find_text("Remover do projeto...").is_none());
 
-    // A propriedade Name do formulário abre a mesma janela
+    // A propriedade Name do formulário já troca tudo, sem perguntar de novo
     let filter = window.find_text("Filtrar").unwrap();
     window.click(filter);
     window.frame(vec![Event::Text("Name".into())]);
@@ -132,11 +132,37 @@ fn renames_the_file_in_the_menu_and_the_form_in_the_inspector() {
     window.key_with(Key::A, Modifiers { ctrl: true, command: true, ..Default::default() });
     window.frame(vec![Event::Text("FormHome".into())]);
     window.key(Key::Enter);
-    window.frame(vec![]);
-    assert_eq!(window.view.rename.draft.as_ref().map(|d| d.name.as_str()), Some("FormHome"));
-    window.key(Key::Enter);
     window.settle();
+    assert!(window.view.rename.draft.is_none());
     assert_eq!(window.designer().design.form, "FormHome", "{}", status(&window));
+    assert!(window.code().contains("TFormHome = class(TForm)"), "{}", window.code());
+}
+
+/// Uma unit com pontos no nome: o arquivo, o programa e o formulário ficam certos, e compila.
+#[test]
+fn creates_a_form_in_a_unit_with_dots() {
+    let dir = temp_dir("unit-com-pontos");
+    let mut window = Window::new_project(&dir);
+    let new = NewUnit {
+        unit: "Teste.View.Main".into(),
+        form: Some(NewForm { name: "ViewClientes".into(), origin: None, auto_create: true }),
+    };
+    assert_eq!(window.view.workspace.check_new_unit(&new), Ok(()));
+    window.run(Command::NewUnit(new.clone()));
+    window.settle();
+    assert_eq!(status(&window), "");
+    assert_eq!(window.document().name(), "Teste.View.Main.pas");
+    assert!(dir.join("Teste.View.Main.lfm").is_file());
+    assert!(window.view.workspace.check_new_unit(&new).is_err(), "não cria duas vezes");
+    let program = fs::read_to_string(dir.join("demo.lpr")).unwrap();
+    assert!(program.contains("Teste.View.Main") && program.contains("TViewClientes"), "{program}");
+
+    // O tamanho da letra aparece mesmo sem ninguém ter escolhido um
+    let size = window.designer().design.props.iter().find(|p| p.name == "Font.Size").unwrap();
+    assert!((8..=12).contains(&size.value.parse::<i32>().unwrap()), "{}", size.value);
+    assert!(!window.lfm().contains("Font"), "{}", window.lfm());
+
+    compiles(&mut window);
 }
 
 #[test]

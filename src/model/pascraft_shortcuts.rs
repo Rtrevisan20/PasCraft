@@ -67,6 +67,9 @@ impl Chord {
             "Plus" => "+",
             "Minus" => "-",
             "Backslash" => "\\",
+            "Slash" => "/",
+            "OpenBracket" => "[",
+            "CloseBracket" => "]",
             key => key,
         };
         Self { key: key.to_owned(), ..self.clone() }.to_string()
@@ -139,6 +142,7 @@ shortcuts! {
     Options        "Arquivo"    "Opções"                               ""                ""                "Ctrl+Comma"
     ProjectOptions "Arquivo"    "Opções do projeto"                    "Ctrl+Shift+F11"  "Ctrl+Shift+F11"  ""
     Compile        "Executar"   "Compilar"                             "Ctrl+F9"         "Ctrl+F9"         "Ctrl+Shift+B"
+    Build          "Executar"   "Compilar tudo"                        "Shift+F9"        "Shift+F9"        "Ctrl+Alt+B"
     Debug          "Executar"   "Depurar ou continuar"                 "F9"              "F9"              "F5"
     Run            "Executar"   "Executar sem o depurador"             "Ctrl+Shift+F9"   "Ctrl+Shift+F9"   "Ctrl+F5"
     Stop           "Executar"   "Parar"                                "Ctrl+F2"         "Ctrl+F2"         "Shift+F5"
@@ -154,14 +158,29 @@ shortcuts! {
     Replace        "Código"     "Substituir"                           "Ctrl+R"          "Ctrl+R"          "Ctrl+H"
     FindInProject  "Código"     "Procurar no projeto"                  "Ctrl+Shift+F"    "Ctrl+Shift+F"    "Ctrl+Shift+F"
     Complete       "Código"     "Autocompletar"                        "Ctrl+Space"      "Ctrl+Space"      "Ctrl+Space"
+    Template       "Código"     "Inserir um template"                  "Ctrl+J"          "Ctrl+J"          "Ctrl+J"
+    Format         "Código"     "Formatar o código"                    "Ctrl+D"          "Ctrl+D"          "Alt+Shift+F"
     Declaration    "Código"     "Ir para a declaração"                 "Alt+Up"          "Alt+Up"          "F12"
     Counterpart    "Código"     "Ir entre a declaração e o corpo"      "Ctrl+Shift+Up"   "Ctrl+Shift+Up"   "Ctrl+Shift+Up"
     FindUnit       "Código"     "Procurar unit"                        "Ctrl+Shift+A"    "Ctrl+Shift+A"    "Ctrl+Shift+A"
+    UseUnit        "Código"     "Usar unit do projeto"                 "Alt+F11"         "Alt+F11"         "Alt+F11"
     OrganizeUses   "Código"     "Organizar o uses"                     "Ctrl+Shift+U"    "Ctrl+Shift+U"    "Ctrl+Shift+U"
+    Comment        "Código"     "Comentar ou descomentar"              "Ctrl+Slash"      "Ctrl+Slash"      "Ctrl+Slash"
+    Fold           "Código"     "Recolher ou abrir a rotina"           "Ctrl+Shift+K"    "Ctrl+Shift+K"    "Ctrl+Shift+OpenBracket"
+    FoldAll        "Código"     "Recolher ou abrir todas"              ""                ""                ""
     Back           "Código"     "Voltar"                               "Alt+Left"        "Alt+Left"        "Alt+Left"
     Bigger         "Código"     "Aumentar a letra"                     "Ctrl+Plus"       "Ctrl+Plus"       "Ctrl+Plus"
     Smaller        "Código"     "Diminuir a letra"                     "Ctrl+Minus"      "Ctrl+Minus"      "Ctrl+Minus"
     NormalSize     "Código"     "Tamanho normal da letra"              "Ctrl+0"          "Ctrl+0"          "Ctrl+0"
+    PanelProject   "Painéis"    "Projeto"                              "Ctrl+Alt+F11"    "Ctrl+Alt+F11"    "Ctrl+Shift+E"
+    PanelStructure "Painéis"    "Estrutura"                            "Alt+Shift+F11"   "Alt+Shift+F11"   "Alt+Shift+F11"
+    PanelInspector "Painéis"    "Inspetor"                             "F11"             "F11"             "F4"
+    PanelPalette   "Painéis"    "Componentes"                          "Ctrl+Alt+P"      "Ctrl+Alt+P"      "Ctrl+Alt+P"
+    PanelMessages  "Painéis"    "Mensagens"                            "Ctrl+Alt+M"      "Ctrl+Alt+M"      "Ctrl+Shift+M"
+    PanelSearch    "Painéis"    "Resultados"                           "Ctrl+Alt+F"      "Ctrl+Alt+F"      "Ctrl+Alt+F"
+    PanelVariables "Painéis"    "Variáveis locais"                     "Ctrl+Alt+L"      "Ctrl+Alt+L"      "Ctrl+Alt+L"
+    PanelStack     "Painéis"    "Pilha de chamadas"                    "Ctrl+Alt+S"      "Ctrl+Alt+S"      "Ctrl+Alt+S"
+    PanelWatches   "Painéis"    "Expressões"                           "Ctrl+Alt+W"      "Ctrl+Alt+W"      "Ctrl+Alt+W"
 }
 
 /// Os conjuntos prontos.
@@ -183,9 +202,8 @@ impl Style {
 const EXTRA: &[(Shortcut, &str)] = &[
     (Shortcut::Counterpart, "Ctrl+Shift+Down"),
     // O PowerToys Peek fica com o Ctrl+Espaço antes de ele chegar aqui
-    (Shortcut::Complete, "Ctrl+J"),
-    // No Delphi e no Lazarus: compilar tudo e abrir um projeto
-    (Shortcut::Compile, "Shift+F9"),
+    (Shortcut::Complete, "Ctrl+Shift+Space"),
+    // No Delphi e no Lazarus: abrir um projeto
     (Shortcut::Open, "Ctrl+F11"),
     (Shortcut::Close, "Ctrl+W"),
     // O + sem Shift, em muitos teclados
@@ -282,7 +300,7 @@ mod tests {
     fn changes_and_conflicts() {
         let mut shortcuts = Shortcuts::default();
         assert_eq!(shortcuts.find(&chord("Ctrl+Shift+S")), Some(Shortcut::SaveAll));
-        assert_eq!(shortcuts.find(&chord("Ctrl+Alt+S")), None);
+        assert_eq!(shortcuts.find(&chord("Ctrl+Alt+Q")), None);
         assert_eq!(shortcuts.find(&chord("Ctrl+Equals")), Some(Shortcut::Bigger));
         assert_eq!(shortcuts.set(Shortcut::Run, Some(chord("F9"))), Some(Shortcut::Debug));
         assert_eq!(shortcuts.find(&chord("F9")), Some(Shortcut::Run));

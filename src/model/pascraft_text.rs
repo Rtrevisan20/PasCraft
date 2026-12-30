@@ -26,6 +26,38 @@ struct Edit {
     anchor_before: Pos,
 }
 
+/// Uma mudança que criou ou tirou linhas: as de `from` a `to` viraram as de `from` a `after`.
+#[derive(Debug, Clone)]
+struct Move {
+    from: usize,
+    to: usize,
+    after: usize,
+    /// Sobrou código da primeira linha, antes do trecho, e da última, depois dele.
+    keeps_first: bool,
+    keeps_last: bool,
+}
+
+impl Move {
+    /// Onde a linha está agora. None: ela foi apagada.
+    fn apply(&self, line: usize) -> Option<usize> {
+        let Self { from, to, after, keeps_first, keeps_last } = *self;
+        if line < from {
+            Some(line)
+        } else if line > to {
+            Some(line - to + after)
+        } else if to - from == after - from {
+            Some(line)
+        } else if line == to && keeps_last && !(from == to && keeps_first) {
+            Some(after)
+        } else if line == from && (keeps_first || from == to) {
+            Some(from)
+        } else {
+            // Trocada por outro texto, ou só apagada
+            (after > from && line <= after).then_some(line)
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct TextBuffer {
     lines: Vec<String>,
@@ -41,6 +73,10 @@ pub struct TextBuffer {
     pub revision: u64,
     /// Primeira linha alterada desde a última consulta das cores.
     pub dirty_from: usize,
+    /// O que mudou as linhas de lugar desde a última consulta.
+    moves: Vec<Move>,
+    /// As linhas em que uma rotina recolhida começa.
+    pub folded: Vec<usize>,
     crlf: bool,
     bom: bool,
     /// O código do FPC e do Lazarus abre só para leitura.
@@ -75,6 +111,8 @@ impl TextBuffer {
             typing: false,
             revision: 0,
             dirty_from: 0,
+            moves: Vec::new(),
+            folded: Vec::new(),
             crlf,
             bom,
             read_only: false,
@@ -234,12 +272,55 @@ impl TextBuffer {
 
     /// Troca o trecho sem mexer no histórico.
     fn splice(&mut self, start: Pos, end: Pos, text: &str) {
+        let after = start.line + text.matches('\n').count();
+        if start.line != end.line || after != start.line {
+            let change = Move {
+                from: start.line,
+                to: end.line,
+                after,
+                keeps_first: !self.lines[start.line][..start.byte].trim().is_empty(),
+                keeps_last: !self.lines[end.line][end.byte..].trim().is_empty(),
+            };
+            self.folded = self.folded.iter().filter_map(|line| change.apply(*line)).collect();
+            self.moves.push(change);
+        }
         let mut joined = self.lines[start.line][..start.byte].to_owned();
         joined.push_str(text);
         joined.push_str(&self.lines[end.line][end.byte..]);
         self.lines.splice(start.line..=end.line, joined.split('\n').map(str::to_owned));
         self.revision += 1;
         self.dirty_from = self.dirty_from.min(start.line);
+    }
+
+    /// Recolhe ou abre a rotina que começa nesta linha e vai até `to`.
+    pub fn toggle_fold(&mut self, from: usize, to: usize) {
+        if self.folded.contains(&from) {
+            self.folded.retain(|line| *line != from);
+            return;
+        }
+        // O cursor não pode ficar onde não se vê
+        let hidden = |pos: Pos| (from + 1..=to).contains(&pos.line);
+        if hidden(self.cursor) || hidden(self.anchor) {
+            self.move_to(Pos::new(from, self.lines[from].len()), false);
+        }
+        self.folded.push(from);
+    }
+
+    /// Leva linhas marcadas para onde o código delas foi, e tira as de linhas apagadas. Vale para o
+    /// que mudou desde a última chamada.
+    pub fn follow_lines<T>(&mut self, marks: &mut Vec<T>, line: impl Fn(&mut T) -> Option<&mut usize>) {
+        for change in std::mem::take(&mut self.moves) {
+            marks.retain_mut(|mark| {
+                let Some(line) = line(mark) else { return true };
+                match change.apply(*line) {
+                    Some(new) => {
+                        *line = new;
+                        true
+                    }
+                    None => false,
+                }
+            });
+        }
     }
 
     /// Troca um trecho por outro, como um passo de desfazer.
@@ -273,6 +354,10 @@ impl TextBuffer {
     pub fn insert(&mut self, text: &str) {
         let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
         self.replace(start, end, text);
+        // Escrever o mesmo texto que estava selecionado não muda nada, mas vai para o fim dele
+        if self.selection().is_some() && !self.read_only {
+            self.move_to(end, false);
+        }
     }
 
     /// Como `insert`, mas letras seguidas viram um passo só de desfazer.
@@ -326,6 +411,72 @@ impl TextBuffer {
         let from = Pos::new(start.line, 0);
         self.replace(from, Pos::new(last, self.lines[last].len()), &lines.join("\n"));
         self.select(from, Pos::new(last, self.lines[last].len()));
+    }
+
+    /// Comenta as linhas com `//`, ou tira se todas já estão assim. Sem seleção vale a do cursor, que
+    /// desce uma linha, como no Delphi.
+    pub fn toggle_comment(&mut self) {
+        let change = |lines: &mut Vec<String>| {
+            let filled = |line: &&mut String| !line.trim().is_empty();
+            let done = lines.iter_mut().filter(filled).all(|l| l.trim_start().starts_with("//"));
+            for line in lines.iter_mut().filter(filled) {
+                *line = if done { line.replacen("//", "", 1) } else { format!("//{line}") };
+            }
+        };
+        if self.selection().is_some() {
+            return self.change_lines(change);
+        }
+        let Pos { line, byte } = self.cursor;
+        let mut lines = vec![self.lines[line].clone()];
+        change(&mut lines);
+        self.replace(Pos::new(line, 0), Pos::new(line, self.lines[line].len()), &lines[0]);
+        self.move_to(Pos::new((line + 1).min(self.lines.len() - 1), byte), false);
+    }
+
+    /// Troca linhas inteiras em um passo só de desfazer. Cada marca continua na linha dela, e o
+    /// cursor também. `changes` está na ordem das linhas.
+    pub fn change_each(&mut self, changes: &[(usize, Vec<String>)]) {
+        let (Some((first, _)), Some((last, _))) = (changes.first(), changes.last()) else { return };
+        if self.read_only {
+            return;
+        }
+        let (first, last) = (*first, *last);
+        let mut lines = Vec::new();
+        let mut rest = changes.iter().peekable();
+        let mut steps = Vec::new();
+        for (line, old) in self.lines.iter().enumerate().take(last + 1).skip(first) {
+            let Some((_, new)) = rest.next_if(|(changed, _)| *changed == line) else {
+                lines.push(old.clone());
+                continue;
+            };
+            if new.is_empty() {
+                // A linha some e a de baixo sobe
+                steps.push(Move { from: line, to: line + 1, after: line, keeps_first: false, keeps_last: true });
+            } else if new.len() > 1 {
+                let after = line + new.len() - 1;
+                steps.push(Move { from: line, to: line, after, keeps_first: true, keeps_last: false });
+            }
+            lines.extend_from_slice(new);
+        }
+        // De baixo para cima, uma não muda o lugar da outra
+        steps.reverse();
+        let follow = |line: usize| steps.iter().try_fold(line, |line, step| step.apply(line));
+        let folded = self.folded.iter().filter_map(|line| follow(*line)).collect();
+        let cursor = self.cursor;
+        let margin = |line: &str| line.len() - line.trim_start().len();
+        let inside = cursor.byte.saturating_sub(margin(&self.lines[cursor.line]));
+        let moves = self.moves.len();
+        let end = Pos::new(last, self.lines[last].len());
+        if lines.is_empty() {
+            self.replace(Pos::new(first, 0), Pos::new(last + 1, 0), "");
+        } else {
+            self.replace(Pos::new(first, 0), end, &lines.join("\n"));
+        }
+        self.moves.truncate(moves);
+        let line = follow(cursor.line).unwrap_or(cursor.line).min(self.lines.len() - 1);
+        self.moves.extend(steps);
+        self.folded = folded;
+        self.move_to(Pos::new(line, margin(&self.lines[line]) + inside), false);
     }
 
     /// Na ordem do dicionário: sem diferença entre maiúsculas, nem entre letras com e sem acento.
@@ -494,6 +645,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn marks_follow_their_lines() {
+        let new = || TextBuffer::new("a\n  b\nc\nd");
+        let check = |buffer: &mut TextBuffer, wanted: &[usize]| {
+            let mut marks = vec![0usize, 1, 2, 3];
+            buffer.follow_lines(&mut marks, |m| Some(m));
+            assert_eq!(marks, wanted, "{:?}", buffer.lines());
+        };
+        // Enter antes do código, com o recuo; no meio; e no fim dele
+        for (byte, wanted) in [(0, [0, 2, 3, 4]), (2, [0, 2, 3, 4]), (3, [0, 1, 3, 4])] {
+            let mut buffer = new();
+            buffer.move_to(Pos::new(1, byte), false);
+            buffer.new_line();
+            check(&mut buffer, &wanted);
+            buffer.undo();
+            let mut marks = wanted.to_vec();
+            buffer.follow_lines(&mut marks, |m| Some(m));
+            assert_eq!(marks, [0, 1, 2, 3]);
+        }
+        // A linha inteira selecionada, com a quebra depois ou antes dela
+        let mut buffer = new();
+        buffer.select(Pos::new(1, 0), Pos::new(2, 0));
+        buffer.delete(false);
+        check(&mut buffer, &[0, 1, 2]);
+        let mut buffer = new();
+        buffer.select(Pos::new(0, 1), Pos::new(1, 3));
+        buffer.delete(false);
+        check(&mut buffer, &[0, 1, 2]);
+        // Trocar o texto, sem criar linhas, não tira nada
+        let mut buffer = new();
+        buffer.select_all();
+        buffer.sort_lines();
+        buffer.indent(false, 2);
+        check(&mut buffer, &[0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn comments_and_uncomments() {
+        let mut buffer = TextBuffer::new("  a;\n\n  b;\nc;");
+        buffer.toggle_comment();
+        assert_eq!((buffer.lines()[0].as_str(), buffer.cursor().line), ("//  a;", 1));
+        buffer.select(Pos::new(0, 0), Pos::new(3, 0));
+        buffer.toggle_comment();
+        assert_eq!(buffer.text(), "////  a;\n\n//  b;\nc;");
+        buffer.toggle_comment();
+        assert_eq!(buffer.text(), "//  a;\n\n  b;\nc;");
+        buffer.move_to(Pos::new(0, 0), false);
+        buffer.toggle_comment();
+        assert_eq!(buffer.lines()[0], "  a;");
+        buffer.undo();
+        assert_eq!(buffer.lines()[0], "//  a;", "um passo só");
+    }
+
+    #[test]
     fn sorts_and_aligns_the_selected_lines() {
         let mut buffer = TextBuffer::new("fim\nzebra\nÁgua\nbola\nagora\nfim");
         buffer.select(Pos::new(1, 2), Pos::new(5, 0));
@@ -627,5 +831,23 @@ mod tests {
             b.undo();
         }
         assert_eq!(b.text(), original);
+    }
+
+    #[test]
+    fn changes_lines_and_keeps_the_marks() {
+        let mut buffer = TextBuffer::new("a\nb begin\n\n\nc\nd");
+        buffer.move_to(Pos::new(4, 1), false);
+        buffer.folded = vec![4];
+        let changes = [(1, vec!["b".to_owned(), "begin".to_owned()]), (3, vec![]), (4, vec!["  c".to_owned()])];
+        buffer.change_each(&changes);
+        assert_eq!(buffer.text(), "a\nb\nbegin\n\n  c\nd");
+        assert_eq!((buffer.cursor(), buffer.folded.as_slice()), (Pos::new(4, 3), &[4][..]));
+        let mut marks = vec![1, 4, 5];
+        buffer.follow_lines(&mut marks, |m| Some(m));
+        assert_eq!(marks, [1, 4, 5]);
+        buffer.undo();
+        assert_eq!(buffer.text(), "a\nb begin\n\n\nc\nd");
+        buffer.change_each(&[(2, vec![])]);
+        assert_eq!(buffer.text(), "a\nb begin\n\nc\nd");
     }
 }

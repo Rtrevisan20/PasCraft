@@ -22,6 +22,51 @@ pub fn font_info(data: &[u8]) -> Option<(String, bool)> {
     Some((name, fixed))
 }
 
+/// Um estilo de uma família, com os nomes que o Windows usa.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Face {
+    pub family: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub path: PathBuf,
+    /// Qual delas, em um arquivo com várias.
+    pub index: u32,
+}
+
+fn faces(path: &Path, data: &[u8]) -> Vec<Face> {
+    let count = match skrifa::raw::FileRef::new(data) {
+        Ok(skrifa::raw::FileRef::Collection(list)) => list.len(),
+        Ok(skrifa::raw::FileRef::Font(_)) => 1,
+        Err(_) => 0,
+    };
+    let face = |index| {
+        let font = FontRef::from_index(data, index).ok()?;
+        font.charmap().map('a')?;
+        let text = |id| font.localized_strings(id).english_or_first().map(|s| s.to_string());
+        let style = text(StringId::SUBFAMILY_NAME).unwrap_or_default().to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| style.contains(w));
+        Some(Face {
+            family: text(StringId::FAMILY_NAME)?,
+            bold: has(&["bold"]),
+            italic: has(&["italic", "oblique"]),
+            path: path.to_owned(),
+            index,
+        })
+    };
+    (0..count).filter_map(face).collect()
+}
+
+/// Todas as que um programa pode usar. Leva um tempo.
+pub fn system_fonts() -> Vec<Face> {
+    let files = folders().into_iter().filter_map(|f| std::fs::read_dir(f).ok()).flatten().flatten();
+    let files = files.map(|f| f.path());
+    files
+        .filter(|path| ["ttf", "otf", "ttc"].iter().any(|e| has_extension(path, e)))
+        .filter_map(|path| std::fs::read(&path).ok().map(|data| faces(&path, &data)))
+        .flatten()
+        .collect()
+}
+
 fn folders() -> Vec<PathBuf> {
     let variable = |name| std::env::var_os(name).map(PathBuf::from);
     let system = variable("SystemRoot").map(|p| p.join("Fonts"));
@@ -61,6 +106,9 @@ mod tests {
         let mono = include_bytes!("../../assets/JetBrainsMono-Regular.ttf");
         let (name, fixed) = font_info(mono).unwrap();
         assert!(name.starts_with("JetBrains Mono") && fixed, "{name}");
+        let list = faces(Path::new("mono.ttf"), mono);
+        assert!(list.len() == 1 && !list[0].bold && !list[0].italic, "{list:?}");
+        assert!(faces(Path::new("x.ttf"), b"isto nao e uma fonte").is_empty());
         assert_eq!(font_info(b"isto nao e uma fonte"), None);
         assert_eq!(font_info(&mono[..2000]), None);
     }

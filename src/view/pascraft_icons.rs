@@ -694,6 +694,15 @@ pub enum Tool {
     Packages,
     Options,
     Split,
+    ExpandAll,
+    CollapseAll,
+    Group,
+    Project,
+    AddProject,
+    RemoveProject,
+    CompileAll,
+    Platform,
+    Folder,
 }
 
 pub fn tool(painter: &Painter, rect: Rect, tool: Tool) {
@@ -708,7 +717,40 @@ pub fn tool(painter: &Painter, rect: Rect, tool: Tool) {
             p.frame(1.5, 2.5, 13.0, 11.0, ink());
             p.line(&[(8.0, 2.5), (8.0, 13.5)], ink());
         }
-        Tool::Open => p.folder(),
+        Tool::Open | Tool::Folder => p.folder(),
+        Tool::ExpandAll | Tool::CollapseAll => {
+            // Os sinais das árvores, um atrás do outro
+            p.line(&[(5.0, 4.0), (5.0, 1.8), (14.2, 1.8), (14.2, 11.0), (12.0, 11.0)], DIM);
+            p.frame(1.8, 4.6, 9.6, 9.6, ink());
+            p.line(&[(4.0, 9.4), (9.2, 9.4)], BLUE);
+            if tool == Tool::ExpandAll {
+                p.line(&[(6.6, 6.8), (6.6, 12.0)], BLUE);
+            }
+        }
+        Tool::Group => {
+            p.line(&[(4.5, 3.5), (4.5, 1.5), (14.5, 1.5), (14.5, 10.0), (12.5, 10.0)], DIM);
+            p.frame(1.5, 4.0, 11.0, 10.0, ink());
+            p.fill(1.5, 4.0, 11.0, 2.8, BLUE);
+        }
+        Tool::Project => p.window(),
+        Tool::AddProject | Tool::RemoveProject => {
+            p.frame(1.5, 2.5, 12.0, 9.5, ink());
+            p.fill(1.5, 2.5, 12.0, 2.8, BLUE);
+            let color = if tool == Tool::AddProject { GREEN } else { RED };
+            p.line(&[(9.0, 12.5), (15.0, 12.5)], color);
+            if tool == Tool::AddProject {
+                p.line(&[(12.0, 9.5), (12.0, 15.5)], color);
+            }
+        }
+        Tool::CompileAll => {
+            p.line(&[(5.0, 2.0), (14.0, 2.0), (14.0, 11.0)], DIM);
+            p.gear(7.0, 9.5);
+        }
+        Tool::Platform => {
+            for (x, y) in [(2.0, 2.0), (8.5, 2.0), (2.0, 8.5), (8.5, 8.5)] {
+                p.fill(x, y, 5.5, 5.5, BLUE);
+            }
+        }
         Tool::Save => p.disk(2.5, 2.5, 11.0, BLUE),
         Tool::SaveAll => {
             p.disk(5.5, 1.0, 9.0, DIM);

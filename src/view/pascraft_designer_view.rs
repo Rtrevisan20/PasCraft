@@ -5,6 +5,7 @@ use eframe::egui::{
     TextureOptions, Ui, Vec2, pos2, vec2,
 };
 
+use super::pascraft_palette_view::on_screen;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
 use crate::model::pascraft_design::{Arrange, Component, Design, Placement};
@@ -69,6 +70,8 @@ pub struct PasCraftDesignerView {
     last_key: f64,
     /// Canto do formulário na janela, no último quadro.
     pub origin: Option<Pos2>,
+    /// Um componente arrastado da paleta, e o ponto da tela em que foi solto.
+    pub dropped: Option<(String, Pos2)>,
 }
 
 /// Encaixa na grade. Com Alt, move livremente.
@@ -560,6 +563,17 @@ impl PasCraftDesignerView {
             painter.rect_stroke(frame, 0.0, stroke, StrokeKind::Outside);
         }
 
+        if let Some((class, pos)) = self.dropped.take() {
+            let pos = pos - (on_screen(ui, Pos2::ZERO) - Pos2::ZERO);
+            if area.intersect(ui.clip_rect()).contains(pos) {
+                let point = local(pos);
+                let (parent, left, top) = design.drop_target(point.x as i32, point.y as i32);
+                let (left, top) = (snap(left as f32, free), snap(top as f32, free));
+                actions.push(Action::Add { class, parent, left, top });
+                response.request_focus();
+            }
+            return response;
+        }
         if let Some(class) = tool.clone() {
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);

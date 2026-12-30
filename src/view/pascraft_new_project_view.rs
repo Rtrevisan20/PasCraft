@@ -85,6 +85,8 @@ pub struct Draft {
 pub struct PasCraftNewProjectView {
     /// O que está sendo preenchido. None: a janela está fechada.
     pub draft: Option<Draft>,
+    /// O projeto entra no grupo aberto, em vez de fechar o que está aberto.
+    pub in_group: bool,
 }
 
 fn draw(painter: &Painter, rect: Rect, category: Category) {
@@ -147,7 +149,13 @@ fn default_folder() -> PathBuf {
 }
 
 impl PasCraftNewProjectView {
+    pub fn open_in_group(&mut self, workspace: &PasCraftWorkspace) {
+        self.open(workspace);
+        self.in_group = true;
+    }
+
     pub fn open(&mut self, workspace: &PasCraftWorkspace) {
+        self.in_group = false;
         let folder = workspace.options.options.projects.clone().unwrap_or_else(default_folder);
         self.draft = Some(Draft {
             kind: ProjectKind::default(),
@@ -165,7 +173,8 @@ impl PasCraftNewProjectView {
         let mut result = None;
         let response = egui::Modal::new(egui::Id::unique("new project")).show(ctx, |ui| {
             ui.set_width((screen.x - 60.0).min(840.0));
-            ui.label(RichText::new("Novo projeto").heading());
+            let title = if self.in_group { "Novo projeto no grupo" } else { "Novo projeto" };
+            ui.label(RichText::new(title).heading());
             ui.separator();
             draft.choose(ui, (screen.y - 260.0).clamp(150.0, 320.0));
             ui.separator();

@@ -94,6 +94,8 @@ pub struct Symbol {
     pub visibility: Visibility,
     /// `property Items[...]; default`
     pub default: bool,
+    /// Uma propriedade com `write`.
+    pub writable: bool,
 }
 
 /// Uma rotina com corpo.
@@ -511,6 +513,7 @@ impl Parser {
             place,
             visibility: Visibility::Public,
             default: false,
+            writable: false,
         };
         Some(Header { symbol, class, has_body })
     }
@@ -568,6 +571,7 @@ impl Parser {
                 place,
                 visibility,
                 default: false,
+                writable: false,
             }));
         }
         out.append(&mut self.enums);
@@ -607,6 +611,7 @@ impl Parser {
                 place,
                 visibility: Visibility::Public,
                 default: false,
+                writable: false,
             }));
             out.append(&mut self.enums);
         }
@@ -654,6 +659,7 @@ impl Parser {
                 place,
                 visibility: Visibility::Public,
                 default: false,
+                writable: false,
             }));
             out.append(&mut self.enums);
         }
@@ -790,6 +796,7 @@ impl Parser {
                 place,
                 visibility: Visibility::Public,
                 default: false,
+                writable: false,
             }));
             if !self.eat(",") {
                 break;
@@ -942,7 +949,9 @@ impl Parser {
             ty = self.type_expr("");
         }
         let detail = self.text(start, self.at);
+        let specifiers = self.at;
         self.finish();
+        let writable = self.tokens[specifiers..self.at].iter().any(|t| t.is("write"));
         let default = self.is("default") && self.is_at(1, ";");
         if default {
             self.at += 2;
@@ -959,6 +968,7 @@ impl Parser {
             place,
             visibility,
             default,
+            writable,
         }));
     }
 }

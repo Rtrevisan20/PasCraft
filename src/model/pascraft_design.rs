@@ -278,6 +278,26 @@ impl Design {
         result
     }
 
+    /// Um lugar livre no meio do que está selecionado, para quem não aponta com o mouse.
+    pub fn free_place(&self) -> (String, i32, i32) {
+        let mut inside = self.find(&self.selected);
+        while let Some(c) = inside.filter(|c| !c.container || !c.shown) {
+            inside = self.find(&c.parent);
+        }
+        let (width, height) = inside.map_or((self.width as i32, self.height as i32), |c| (c.width, c.height));
+        let parent = inside.map_or(&self.form, |c| &c.name);
+        let taken = |x, y| {
+            let near = |c: &&Component| c.icon || c.parent == *parent;
+            self.components.iter().filter(near).any(|c| (c.left, c.top) == (x, y))
+        };
+        let start = |size: i32, own: i32| ((size - own) / 2).max(0) / 8 * 8;
+        let (mut x, mut y) = (start(width, 80), start(height, 32));
+        while taken(x, y) {
+            (x, y) = (x + 16, y + 16);
+        }
+        (inside.map_or(String::new(), |c| c.name.clone()), x, y)
+    }
+
     /// Onde um componente novo entra: pai e posição dentro dele.
     pub fn drop_target(&self, x: i32, y: i32) -> (String, i32, i32) {
         self.components

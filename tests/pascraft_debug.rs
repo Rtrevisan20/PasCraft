@@ -164,6 +164,17 @@ fn breakpoints_follow_the_code() {
     window.key_with(Key::Z, Modifiers::COMMAND);
     window.key_with(Key::Z, Modifiers::COMMAND);
     assert_eq!(lines(&window), [10]);
+    // Enter no começo da própria linha leva o ponto junto, e apagar a linha tira ele
+    window.click(window.code_at(9, 0));
+    window.key(Key::Enter);
+    assert_eq!(lines(&window), [11]);
+    window.key(Key::Backspace);
+    assert_eq!(lines(&window), [10]);
+    window.key_with(Key::ArrowDown, Modifiers::SHIFT);
+    window.key(Key::Delete);
+    assert!(lines(&window).is_empty());
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    window.run(Command::ToggleBreakpoint(Some(9)));
     let margin = window.code_at(9, 0) - eframe::egui::vec2(40.0, 0.0);
     std::thread::sleep(Duration::from_millis(10));
     window.click(margin);
@@ -371,9 +382,14 @@ fn opens_objects_in_the_variables() {
     wait(&mut window, "avaliar", |w| known(w, "nil"));
     let show = |window: &mut Window, text: &str| {
         let start = Instant::now();
+        // Os valores chegam aos poucos e empurram as linhas: o clique espera elas pararem
+        let mut still = (None, Instant::now());
         loop {
             window.frame(vec![]);
-            if let Some(pos) = window.find_text(text) {
+            let pos = window.find_text(text);
+            if pos != still.0 {
+                still = (pos, Instant::now());
+            } else if let Some(pos) = pos.filter(|_| still.1.elapsed() > Duration::from_millis(150)) {
                 return pos;
             }
             assert!(start.elapsed() < Duration::from_secs(10), "{text} não apareceu");

@@ -55,10 +55,38 @@ impl PasCraftSessionManager {
         projects.filter(|p| p.is_file()).take(10).collect()
     }
 
+    /// Os grupos em que eles foram abertos.
+    pub fn recent_groups(&self) -> Vec<PathBuf> {
+        let mut groups: Vec<PathBuf> = Vec::new();
+        for group in self.session.projects.iter().filter_map(|p| p.group.as_ref()).filter(|g| g.is_file()) {
+            if !groups.contains(group) {
+                groups.push(group.clone());
+            }
+        }
+        groups
+    }
+
+    /// Qual destes foi aberto por último.
+    pub fn latest_of(&self, projects: &[PathBuf]) -> Option<PathBuf> {
+        let mut recent = self.session.projects.iter().filter_map(|p| p.project.as_ref());
+        recent.find(|p| projects.contains(p) && p.is_file()).cloned()
+    }
+
     /// Tira um projeto da lista dos recentes.
     pub fn forget(&mut self, project: &Path) -> Result<(), String> {
         self.session = Session::read(&self.file);
         self.session.forget(project);
+        self.write()
+    }
+
+    /// Leva o que estava aberto para os nomes novos dos arquivos.
+    pub fn rename(&mut self, moved: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+        if !self.started {
+            return Ok(());
+        }
+        self.session = Session::read(&self.file);
+        self.session.rename(moved);
+        self.saved = None;
         self.write()
     }
 

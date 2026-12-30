@@ -8,10 +8,12 @@ use eframe::egui::{self, RichText, Slider, Ui};
 
 use super::pascraft_paths_view::path_list;
 use super::pascraft_shortcuts_view::PasCraftShortcutsView;
+use super::pascraft_templates_view::PasCraftTemplatesView;
 use super::pascraft_theme as theme;
 use crate::controller::pascraft_lazarus::{bundled, lazarus_dir};
 use crate::controller::pascraft_options_manager::{export_theme, import_theme};
 use crate::model::pascraft_uses_order::{UsesOptions, UsesOrder};
+use crate::model::pascraft_format::FormatOptions;
 use crate::model::pascraft_fonts::{FontFile, code_fonts, font_info};
 use crate::model::pascraft_options::{
     EditorOptions, FONT_SIZE, INDENT, LINE_HEIGHT, MARGIN, MINIMAP_WIDTH, Options, Rgb, THEMES, Theme,
@@ -28,6 +30,8 @@ pub enum Page {
     Shortcuts,
     Uses,
     Library,
+    Templates,
+    Format,
 }
 
 #[derive(Default)]
@@ -35,6 +39,7 @@ pub struct PasCraftOptionsView {
     pub open: bool,
     pub shortcuts: PasCraftShortcutsView,
     pub page: Page,
+    pub templates: PasCraftTemplatesView,
     /// A pasta escolhida, até a janela principal usar.
     pub lazarus: Option<std::path::PathBuf>,
     /// As fontes do Windows, lidas na primeira vez que a página do editor aparece.
@@ -77,6 +82,22 @@ fn uses(ui: &mut Ui, options: &mut UsesOptions) {
     });
 }
 
+/// Como o "Formatar o código" deixa o arquivo.
+fn format(ui: &mut Ui, options: &mut FormatOptions, indent: usize) {
+    ui.checkbox(&mut options.lower_keywords, "Palavras reservadas em minúsculas, como em begin");
+    ui.checkbox(&mut options.spaces, "Espaços em volta dos operadores e depois das vírgulas");
+    ui.checkbox(&mut options.begin_line, "O begin e o else em uma linha só deles");
+    ui.checkbox(&mut options.blank_lines, "No máximo uma linha vazia seguida");
+    ui.add_space(6.0);
+    let text = format!(
+        "O recuo é o Espaços do Tab da página Editor: {indent}. Só mudam os espaços, as quebras de linha e as \
+         maiúsculas. Se a estrutura do código estiver incompleta, o arquivo fica como está."
+    );
+    ui.add(egui::Label::new(RichText::new(text).color(theme::weak_text())).wrap());
+    ui.separator();
+    ui.checkbox(&mut options.ask, "Perguntar antes de formatar");
+}
+
 /// As pastas que valem para todos os projetos.
 fn library(ui: &mut Ui, options: &mut Options) {
     let text = "Onde procurar units e includes em todos os projetos deste computador, como o Library \
@@ -103,11 +124,13 @@ impl PasCraftOptionsView {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_width(430.0);
+                ui.set_width(600.0);
                 ui.horizontal(|ui| {
                     for (page, text) in [
                         (Page::Appearance, "Aparência"),
                         (Page::Editor, "Editor"),
+                        (Page::Format, "Formatação"),
+                        (Page::Templates, "Templates"),
                         (Page::Shortcuts, "Atalhos"),
                         (Page::Uses, "Uses"),
                         (Page::Library, "Library Path"),
@@ -123,6 +146,8 @@ impl PasCraftOptionsView {
                     Page::Appearance => self.appearance(ui, options),
                     Page::Editor => self.editor(ui, &mut options.editor),
                     Page::Shortcuts => self.shortcuts.show(ui, &mut options.shortcuts),
+                    Page::Format => format(ui, &mut options.format, options.editor.indent),
+                    Page::Templates => self.templates.show(ui, &mut options.templates),
                     Page::Uses => uses(ui, &mut options.uses),
                     Page::Library => library(ui, options),
                 }
@@ -176,6 +201,8 @@ impl PasCraftOptionsView {
             }
             ui.end_row();
         });
+        ui.checkbox(&mut options.one_line_bar, "Menu e botões em uma linha só, como no Delphi")
+            .on_hover_text("Se a janela ficar estreita, voltam a ser duas linhas");
         ui.horizontal(|ui| {
             ui.label("Lazarus");
             ui.label(RichText::new(lazarus_dir().display().to_string()).color(theme::weak_text()));
@@ -345,6 +372,12 @@ impl PasCraftOptionsView {
         ui.checkbox(&mut editor.current_line, "Destacar a linha do cursor");
         ui.checkbox(&mut editor.line_changes, "Marcar as linhas modificadas");
         ui.checkbox(&mut editor.inline_problems, "Mostrar os erros e avisos ao lado do código");
+        ui.checkbox(&mut editor.guides, "Ligar cada begin ao end com uma linha colorida");
+        ui.checkbox(&mut editor.jumps, "Mostrar uma seta em break, continue, exit, raise e abort")
+            .on_hover_text("Verde: segue mais abaixo ou volta ao começo do laço. Vermelha: sobe como exceção");
+        ui.checkbox(&mut editor.folding, "Poder recolher rotinas e classes");
+        ui.checkbox(&mut editor.templates, "Completar blocos com Enter ou Tab, como em try")
+            .on_hover_text("begin, try, trye, repeat; e só com Tab: if, ife, for, forin, while, case");
         ui.add_space(8.0);
         let help = "Ctrl e a roda do mouse também mudam o tamanho da letra.";
         ui.label(RichText::new(help).color(theme::weak_text()));

@@ -87,9 +87,9 @@ impl PasCraftNewUnitView {
                     None => {
                         let file = match workspace.extension() {
                             Some(Extension::Package(_)) if draft.form.is_none() => {
-                                format!("Arquivo: {}.pas, no pacote", draft.unit.to_lowercase())
+                                format!("Arquivo: {}, no pacote", draft.file_name("pas"))
                             }
-                            _ => format!("Arquivo: {}.pas, na pasta do projeto", draft.unit.to_lowercase()),
+                            _ => format!("Arquivo: {}, na pasta do projeto", draft.file_name("pas")),
                         };
                         RichText::new(file).color(theme::weak_text())
                     }

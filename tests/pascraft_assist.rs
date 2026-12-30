@@ -5,7 +5,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{self, Event, Key, Modifiers, vec2};
 use pascraft::controller::pascraft_assistant::Question;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
@@ -60,18 +60,42 @@ fn completes_while_typing() {
     assert_eq!(selected(&window).as_deref(), Some("Caption"));
     window.key(Key::Enter);
     assert!(selected(&window).is_none());
-    window.type_text(" := 'Oi.';");
+    // A propriedade já vem com o :=, e quem o escreve de novo não o repete
+    assert!(window.code().contains("\n  Button1.Caption := \n"), "{}", window.code());
+    for text in [":", "=", " ", "'Oi.';"] {
+        window.type_text(text);
+    }
     window.settle();
     assert!(selected(&window).is_none(), "dentro de um texto não há o que completar");
     assert!(window.code().contains("\n  Button1.Caption := 'Oi.';\n"), "{}", window.code());
 
+    // Um ponto quer o que há dentro dela
+    window.type_text("\nButton1.capt");
+    window.settle();
+    window.key(Key::Enter);
+    window.type_text(".");
+    window.settle();
+    assert!(window.code().contains("\n  Button1.Caption.\n"), "{}", window.code());
+    window.key(Key::Escape);
+    for _ in 0.."Button1.Caption.".len() {
+        window.key(Key::Backspace);
+    }
+    // Em uma condição vai só o nome, e um objeto da propriedade também
+    window.type_text("if Button1.capt");
+    window.settle();
+    window.key(Key::Enter);
+    window.type_text(" = '' then Button1.Fon");
+    window.settle();
+    window.key(Key::Enter);
+    assert!(window.code().contains("\n  if Button1.Caption = '' then Button1.Font\n"), "{}", window.code());
+    window.type_text(";");
     window.type_text("\nShowMess");
     window.key_with(Key::Space, Modifiers::COMMAND);
     assert_eq!(selected(&window).as_deref(), Some("ShowMessage"));
     window.key(Key::Escape);
     assert!(selected(&window).is_none());
     // Para quem tem outro programa usando o Ctrl+Espaço
-    window.key_with(Key::J, Modifiers::COMMAND);
+    window.key_with(Key::Space, Modifiers::COMMAND | Modifiers::SHIFT);
     assert_eq!(selected(&window).as_deref(), Some("ShowMessage"));
     window.key(Key::Escape);
     window.key_with(Key::Space, Modifiers::COMMAND);
@@ -80,17 +104,19 @@ fn completes_while_typing() {
     assert_ne!(second, "ShowMessage");
     window.key(Key::ArrowUp);
     window.key(Key::Tab);
-    window.type_text("('a');\nSelf.cl");
+    // O nome vem com os parênteses e as aspas, e escrever o fim passa por cima do que já está lá
+    assert!(window.code().contains("\n  ShowMessage('');\n"), "{}", window.code());
+    window.type_text("a');\nSelf.cl");
     window.settle();
     assert!(selected(&window).is_some());
     window.type_text("ose");
-    // A palavra já está inteira: Enter quebra a linha
+    // Close não recebe nada: Enter põe o ; e quebra a linha
     window.key(Key::Enter);
     let code = window.code();
-    assert!(code.contains("\n  ShowMessage('a');\n  Self.Close\n  \n"), "{code}");
+    assert!(code.contains("\n  ShowMessage('a');\n  Self.Close;\n  \n"), "{code}");
     window.key(Key::Backspace);
     // Apagar o ponto fecha a lista
-    window.type_text(";\nSelf.");
+    window.type_text("\nSelf.");
     window.settle();
     assert!(selected(&window).is_some());
     window.key(Key::Backspace);
@@ -330,6 +356,73 @@ fn dims_what_will_not_be_compiled() {
     settings.custom = "-dMEU".into();
     window.run(Command::SetProject(Box::new(settings), Default::default()));
     assert_eq!(dimmed(&mut window), ["// dois"], "a opção do projeto vale");
+    drop(window);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn resizes_the_list_and_keeps_the_size() {
+    let dir = temp_dir("lista-tamanho");
+    let mut window = Window::new_project(&dir);
+    window.run(Command::ShowForm(false));
+    let list = |window: &Window| {
+        let list = window.view.editor.completion.as_ref().expect("a lista está aberta");
+        (list.area, list.rows)
+    };
+    let open = |window: &mut Window| {
+        window.key_with(Key::J, Modifiers::CTRL);
+        window.settle();
+    };
+    open(&mut window);
+    let (area, rows) = list(&window);
+    assert_eq!((area.width(), rows), (560.0, 10));
+    let corner = area.right_bottom() - vec2(2.0, 2.0);
+    let above = area.bottom() < window.view.editor.origin.unwrap().0.y;
+    assert!(!above);
+    window.frame(vec![Event::PointerMoved(corner)]);
+    window.button(corner, true);
+    for step in 1..=4 {
+        window.frame(vec![Event::PointerMoved(corner + vec2(-30.0, -21.0) * step as f32)]);
+    }
+    window.button(corner + vec2(-120.0, -84.0), false);
+    window.frame(vec![]);
+    let (new, rows) = list(&window);
+    assert_eq!(rows, 6, "{new:?}");
+    assert!((new.width() - 438.0).abs() < 3.0, "{new:?}");
+    // As teclas continuam na lista, e a próxima abre do mesmo tamanho
+    window.key(Key::PageDown);
+    assert!(window.view.editor.completion.is_some());
+    window.key(Key::Escape);
+    assert!(window.view.editor.completion.is_none());
+    open(&mut window);
+    assert_eq!(list(&window), (new, 6));
+    let options = &window.view.workspace.options.options.editor;
+    assert_eq!((options.list_width, options.list_rows), (new.width(), 6));
+    drop(window);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_caret_blinks_until_something_moves() {
+    let dir = temp_dir("piscar");
+    let mut window = Window::new_project(&dir);
+    window.run(Command::ShowForm(false));
+    let at = window.code_at(4, 2);
+    window.click(at);
+    let shown = |window: &mut Window| {
+        let output = window.frame_output(vec![]);
+        output.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Rect(r) => r.rect.width() == 2.0 && r.fill == pascraft::view::pascraft_theme::caret(),
+            _ => false,
+        })
+    };
+    // Cada quadro do teste vale 0,05 s
+    let seen: Vec<bool> = (0..60).map(|_| shown(&mut window)).collect();
+    let turns = seen.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!((3..=8).contains(&turns), "{seen:?}");
+    while shown(&mut window) {}
+    window.key(Key::ArrowRight);
+    assert!(shown(&mut window), "aceso logo depois de andar");
     drop(window);
     std::fs::remove_dir_all(dir).unwrap();
 }

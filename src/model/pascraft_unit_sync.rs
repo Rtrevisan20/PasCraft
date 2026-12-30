@@ -171,7 +171,7 @@ pub fn add_to_program(source: &str, unit: &str, form: Option<&str>) -> Result<St
     let mut changes = Vec::new();
     if let Some(uses) = tokens[..body].iter().position(|t| t.is("uses")) {
         let end = end(uses).ok_or("O \"uses\" do programa não termina.")?;
-        if !tokens[uses..end].iter().any(|t| t.is(unit)) {
+        if !uses_unit(source, unit) {
             let at = tokens[end].range.start;
             changes.push((at..at, format!(", {unit}")));
         }
@@ -310,6 +310,56 @@ pub fn remove_from_program(source: &str, unit: &str, form_class: Option<&str>) -
 /// `Application.CreateForm(TForm1, ...`
 fn creates(tokens: &[Token], class: &str) -> bool {
     tokens[0].is("Application") && tokens[2].is("CreateForm") && tokens[4].is(class)
+}
+
+/// Os formulários que o programa cria ao iniciar, na ordem: a classe e a variável.
+pub fn created_forms(source: &str) -> Vec<(String, String)> {
+    let tokens = code_tokens(source);
+    let calls = tokens.windows(9).filter(|w| is_creation(w));
+    calls.map(|w| (w[4].text.to_owned(), w[6].text.to_owned())).collect()
+}
+
+fn is_creation(w: &[Token]) -> bool {
+    creates(w, w[4].text) && w[5].text == "," && w[7].text == ")" && w[8].text == ";"
+}
+
+/// Troca a lista dos que o programa cria. O que houver entre eles fica onde está.
+pub fn set_created_forms(source: &str, forms: &[(String, String)]) -> Result<String, String> {
+    let tokens = code_tokens(source);
+    let calls: Vec<&[Token]> = tokens.windows(9).filter(|w| is_creation(w)).collect();
+    let mut changes = Vec::new();
+    for (index, w) in calls.iter().enumerate() {
+        match forms.get(index) {
+            Some((class, name)) => {
+                changes.push((w[4].range.start..w[6].range.end, format!("{class}, {name}")));
+            }
+            None => {
+                let range = w[0].range.start..w[8].range.end;
+                changes.push((whole_line(source, &range), String::new()));
+            }
+        }
+    }
+    let new = forms.get(calls.len()..).unwrap_or_default();
+    if !new.is_empty() {
+        let run = tokens
+            .windows(3)
+            .rposition(|w| w[0].is("Application") && w[1].text == "." && w[2].is("Run"));
+        let at = match (calls.last(), run) {
+            (Some(w), _) => w[0].range.start,
+            (None, Some(run)) => tokens[run].range.start,
+            _ => return Err("O programa não tem Application.Run para criar formulários.".into()),
+        };
+        let line = source[..at].rfind('\n').map_or(0, |line| line + 1);
+        let indent: String = source[line..at].chars().take_while(|c| c.is_whitespace()).collect();
+        let call = |(class, name): &(String, String)| format!("Application.CreateForm({class}, {name});");
+        let text: Vec<String> = new.iter().map(call).collect();
+        let text = text.join(&format!("\n{indent}"));
+        changes.push(match calls.last() {
+            Some(w) => (w[8].range.end..w[8].range.end, format!("\n{indent}{text}")),
+            None => (at..at, format!("{text}\n{indent}")),
+        });
+    }
+    Ok(apply(source, changes))
 }
 
 /// A unit tem uma variável com esta classe: `Form1: TForm1`.
@@ -871,5 +921,29 @@ mod tests {
         // Substituir todos os campos por outros
         let text = sync_fields(&text, "TForm1", &new, &[component("C", "TMemo", "")]).unwrap();
         assert!(text.contains("class(TForm)\n    C: TMemo;\n  private"), "{text}");
+    }
+
+    #[test]
+    fn changes_the_created_forms() {
+        let source = "program P;\nuses\n  Forms, A.B;\nbegin\n  Application.Initialize;\n  \
+                      Application.CreateForm(TA, A);\n  Prepara; // fica\n  \
+                      Application.CreateForm(TB, B);\n  Application.Run;\nend.\n";
+        let list = |text: &str| -> Vec<(String, String)> {
+            text.split_whitespace().map(|n| (format!("T{n}"), n.to_owned())).collect()
+        };
+        assert_eq!(created_forms(source), list("A B"));
+        for wanted in ["B A", "B", "A B C D", "", "C"] {
+            let new = set_created_forms(source, &list(wanted)).unwrap();
+            assert_eq!(created_forms(&new), list(wanted), "{new}");
+            assert!(new.contains("  Prepara; // fica\n"), "{new}");
+            assert!(!new.contains("\n\n"), "{new}");
+            // E de volta, mesmo sem nenhum para servir de lugar
+            let back = set_created_forms(&new, &list("A B")).unwrap();
+            assert_eq!(created_forms(&back), list("A B"));
+        }
+        assert_eq!(set_created_forms(source, &list("A B")).unwrap(), source);
+        assert!(set_created_forms("program P;\nbegin\nend.", &list("A")).is_err());
+        // Um nome com pontos que já está no uses não entra de novo
+        assert_eq!(add_to_program(source, "A.B", None).unwrap(), source);
     }
 }

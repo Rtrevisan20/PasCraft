@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, RichText, Ui};
 
+use super::pascraft_palette_view::{PasCraftPaletteView, Placing};
+use super::pascraft_format_view::PasCraftFormatView;
+use super::pascraft_use_unit_view::PasCraftUseUnitView;
 use super::pascraft_debug_view::PasCraftDebugView;
 use super::pascraft_designer_view::PasCraftDesignerView;
 use super::pascraft_edit_menu::{missing, text_items};
@@ -19,13 +22,14 @@ use super::pascraft_new_project_view::PasCraftNewProjectView;
 use super::pascraft_new_unit_view::{Kind as NewKind, PasCraftNewUnitView};
 use super::pascraft_options_view::{PasCraftOptionsView, Page as OptionsPage};
 use super::pascraft_packages_view::PasCraftPackagesView;
+use super::pascraft_project_tree::{PasCraftProjectTree, Wish, group_menu};
 use super::pascraft_project_view::PasCraftProjectView;
 use super::pascraft_remove_view::PasCraftRemoveView;
 use super::pascraft_rename_view::PasCraftRenameView;
 use super::pascraft_shortcuts_view::pressed;
 use super::pascraft_welcome_view::{Choice, PasCraftWelcomeView};
 use super::pascraft_widgets::{
-    bar, bold, card, file_icon, icon_button, list_row, primary_button, tab,
+    bar, card, icon_button, primary_button, tab,
 };
 use super::pascraft_unit_finder_view::PasCraftUnitFinderView;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
@@ -41,6 +45,18 @@ use crate::model::pascraft_options::{EditorOptions, Options};
 use crate::model::pascraft_layout::{Desk, Layout, Panel};
 use crate::model::pascraft_session::WindowState;
 use crate::model::pascraft_shortcuts::Shortcut;
+
+const PANEL_KEYS: [(Panel, Shortcut); 9] = [
+    (Panel::Project, Shortcut::PanelProject),
+    (Panel::Structure, Shortcut::PanelStructure),
+    (Panel::Inspector, Shortcut::PanelInspector),
+    (Panel::Palette, Shortcut::PanelPalette),
+    (Panel::Messages, Shortcut::PanelMessages),
+    (Panel::Search, Shortcut::PanelSearch),
+    (Panel::Variables, Shortcut::PanelVariables),
+    (Panel::Stack, Shortcut::PanelStack),
+    (Panel::Watches, Shortcut::PanelWatches),
+];
 
 pub struct PasCraftMainView {
     pub workspace: PasCraftWorkspace,
@@ -88,7 +104,14 @@ pub struct PasCraftMainView {
     /// Quadros até refazer a moldura da janela, depois de trocar o tema.
     refresh_frame: u8,
     tool: Option<String>,
-    palette_filter: String,
+    pub palette: PasCraftPaletteView,
+    project_tree: PasCraftProjectTree,
+    /// Até onde vai o menu, quando os botões ficam na linha dele.
+    menus_width: f32,
+    pub use_unit: PasCraftUseUnitView,
+    pub format: PasCraftFormatView,
+    /// O painel que espera o formulário aparecer.
+    wanted_panel: Option<Panel>,
     window_title: String,
     pub find: PasCraftFindView,
     /// Os painéis em volta do editor.
@@ -166,7 +189,12 @@ impl PasCraftMainView {
             loose_keys: Vec::new(),
             refresh_frame: 0,
             tool: None,
-            palette_filter: String::new(),
+            palette: PasCraftPaletteView::default(),
+            project_tree: PasCraftProjectTree::default(),
+            menus_width: 0.0,
+            use_unit: PasCraftUseUnitView::default(),
+            format: PasCraftFormatView::default(),
+            wanted_panel: None,
             window_title: String::new(),
             find: PasCraftFindView::default(),
             dock: PasCraftDockView::default(),
@@ -229,6 +257,34 @@ impl PasCraftMainView {
     }
 
     /// Verdadeiro se nada se perde ou se a pessoa aceitou descartar.
+    /// Antes de ir para outro projeto do grupo: se é para salvar. None: a pessoa desistiu.
+    fn save_before(&self) -> Option<bool> {
+        if !self.workspace.any_modified() {
+            return Some(false);
+        }
+        let answer = rfd::MessageDialog::new()
+            .set_title("PasCraft")
+            .set_description("Há mudanças que não foram salvas. Salvar antes de trocar de projeto?")
+            .set_buttons(rfd::MessageButtons::YesNoCancel)
+            .set_level(rfd::MessageLevel::Warning)
+            .show();
+        match answer {
+            rfd::MessageDialogResult::Yes => Some(true),
+            rfd::MessageDialogResult::No => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Fechar tudo, com o grupo, ou abrir outra coisa no lugar.
+    fn can_leave(&self) -> bool {
+        let question = "O grupo de projetos ainda não foi salvo, e a lista vai se perder. Continuar?";
+        (!self.workspace.group.is_unsaved() || ask(question)) && self.can_discard()
+    }
+
+    fn can_open(&self, project: &std::path::Path) -> bool {
+        if self.workspace.group.contains(project) { self.can_discard() } else { self.can_leave() }
+    }
+
     fn can_discard(&self) -> bool {
         !self.workspace.any_modified()
             || ask("Há mudanças que não foram salvas. Descartar todas?")
@@ -236,13 +292,14 @@ impl PasCraftMainView {
 
     fn open(&self) -> Option<PathBuf> {
         let file = rfd::FileDialog::new()
-            .add_filter("Projetos e código", &["lpi", "lpr", "pas", "pp", "inc", "lfm"])
+            .add_filter("Projetos e código", &["lpi", "lpg", "lpr", "pas", "pp", "inc", "lfm"])
             .add_filter("Todos", &["*"])
             .pick_file()?;
         let project = file.with_extension("lpi");
         // Abrir um projeto fecha os arquivos do anterior
-        let replaces = file.extension().is_some_and(|e| e == "lpi" || e == "lpr") && project.is_file();
-        (!replaces || self.can_discard()).then_some(file)
+        let is = |kind: &str| file.extension().is_some_and(|e| e.eq_ignore_ascii_case(kind));
+        let replaces = is("lpg") || (is("lpi") || is("lpr")) && project.is_file();
+        (!replaces || self.can_open(&project)).then_some(file)
     }
 
     /// Esc fecha a janela que está na frente, uma por vez, e não chega ao que está atrás.
@@ -264,6 +321,12 @@ impl PasCraftMainView {
         } else if self.find_unit.draft.is_some() {
             self.find_unit.draft = None;
             self.workspace.reveal_cursor = true;
+        } else if self.use_unit.draft.is_some() {
+            self.use_unit.draft = None;
+            self.workspace.reveal_cursor = true;
+        } else if self.format.draft.is_some() {
+            self.format.draft = None;
+            self.workspace.reveal_cursor = true;
         } else if self.rename.draft.is_some() {
             self.rename.draft = None;
         } else if self.new_unit.draft.is_some() {
@@ -280,13 +343,14 @@ impl PasCraftMainView {
     }
 
     /// A maioria dos itens faz o mesmo que um atalho: o clique vale como a tecla.
-    fn menu_bar(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
+    /// `one_line`: com os botões na mesma linha.
+    fn menu_bar(&mut self, ui: &mut Ui, one_line: bool, commands: &mut Vec<Command>) {
         let shortcuts = self.workspace.options.options.shortcuts.clone();
-        let mut keys = Vec::new();
-        let mut item = |ui: &mut Ui, text: &str, enabled: bool, shortcut: Shortcut| {
+        let keys = std::cell::RefCell::new(Vec::new());
+        let item = |ui: &mut Ui, text: &str, enabled: bool, shortcut: Shortcut| {
             let button = egui::Button::new(text).shortcut_text(shortcuts.label(shortcut));
             if ui.add_enabled(enabled, button).clicked() {
-                keys.push(shortcut);
+                keys.borrow_mut().push(shortcut);
                 ui.close();
             }
         };
@@ -322,11 +386,13 @@ impl PasCraftMainView {
                 item(ui, "Abrir...", true, Shortcut::Open);
                 ui.menu_button("Projetos recentes", |ui| self.recent(ui, commands));
                 ui.separator();
+                item(ui, "Usar unit do projeto...", has_document && has_project, Shortcut::UseUnit);
+                ui.separator();
                 item(ui, "Salvar", has_document, Shortcut::Save);
                 item(ui, "Salvar tudo", has_document, Shortcut::SaveAll);
                 ui.separator();
                 item(ui, "Fechar arquivo", has_document, Shortcut::Close);
-                if plain(ui, "Fechar projeto", any && !busy) && self.can_discard() {
+                if plain(ui, "Fechar projeto", any && !busy) && self.can_leave() {
                     commands.push(Command::CloseProject);
                 }
                 ui.separator();
@@ -361,6 +427,10 @@ impl PasCraftMainView {
                 ui.separator();
                 item(ui, "Autocompletar", code, Shortcut::Complete);
                 item(ui, "Procurar unit...", code, Shortcut::FindUnit);
+                item(ui, "Usar unit do projeto...", has_document && has_project, Shortcut::UseUnit);
+                item(ui, "Inserir um template...", code, Shortcut::Template);
+                item(ui, "Comentar ou descomentar", code, Shortcut::Comment);
+                item(ui, "Formatar o código...", code, Shortcut::Format);
                 item(ui, "Organizar o uses", code, Shortcut::OrganizeUses);
                 let unused = code && self.workspace.document().is_some_and(|d| !d.unused.is_empty());
                 if ui.add_enabled(unused, egui::Button::new("Tirar as units não usadas")).clicked() {
@@ -378,6 +448,9 @@ impl PasCraftMainView {
                 }
                 item(ui, "Dividir o editor", has_document, Shortcut::Split);
                 ui.separator();
+                item(ui, "Recolher ou abrir a rotina", code, Shortcut::Fold);
+                item(ui, "Recolher ou abrir todas as rotinas", code, Shortcut::FoldAll);
+                ui.separator();
                 item(ui, "Aumentar a letra", code, Shortcut::Bigger);
                 item(ui, "Diminuir a letra", code, Shortcut::Smaller);
                 item(ui, "Tamanho normal da letra", code, Shortcut::NormalSize);
@@ -387,7 +460,11 @@ impl PasCraftMainView {
                         let layout = self.workspace.options.options.layout_of(self.desk);
                         let called = self.only_editor.as_ref().is_none_or(|called| called.contains(&panel));
                         let mut open = !layout.is_closed(panel) && called;
-                        let item = ui.checkbox(&mut open, panel.title());
+                        let key = PANEL_KEYS.iter().find(|(p, _)| *p == panel).map(|(_, key)| *key);
+                        let key = key.map(|key| shortcuts.label(key)).unwrap_or_default();
+                        // A tecla fica à direita, como nos outros itens
+                        let key = RichText::new(key).color(theme::weak_text());
+                        let item = ui.checkbox(&mut open, (panel.title(), egui::Atom::grow(), key));
                         if item.changed() {
                             match &mut self.only_editor {
                                 _ if open => self.bring(panel),
@@ -415,6 +492,8 @@ impl PasCraftMainView {
                 });
                 let text = if self.only_editor.is_some() { "Mostrar os painéis" } else { "Só o editor" };
                 item(ui, text, true, Shortcut::OnlyEditor);
+                let options = &mut self.workspace.options.options;
+                ui.checkbox(&mut options.one_line_bar, "Menu e botões em uma linha só");
                 if plain(ui, "Restaurar layout padrão", true) {
                     let usual =
                         if self.desk == Desk::Debug { Layout::debugging() } else { Layout::default() };
@@ -431,6 +510,11 @@ impl PasCraftMainView {
                     ui.menu_button("Adicionar ao projeto", |ui| self.new_menu(ui, commands));
                 });
                 item(ui, "Compilar", can_build, Shortcut::Compile);
+                item(ui, "Compilar tudo (Build)", can_build, Shortcut::Build);
+                let project = self.workspace.project.as_ref().map(|p| p.file.clone());
+                if plain(ui, "Limpar (Clean)", has_project && !busy && !running) {
+                    commands.extend(project.map(Command::CleanProject));
+                }
                 ui.separator();
                 if let Some(extension) = self.workspace.extension() {
                     let package = matches!(extension, Extension::Package(_));
@@ -493,8 +577,14 @@ impl PasCraftMainView {
                 let version = concat!("PasCraft ", env!("CARGO_PKG_VERSION"));
                 ui.label(RichText::new(version).color(theme::weak_text()));
             });
+            self.menus_width = ui.min_rect().width().min(ui.cursor().left() - ui.max_rect().left());
+            if one_line {
+                self.keys.append(&mut keys.borrow_mut());
+                ui.separator();
+                self.toolbar(ui, true, commands);
+            }
         });
-        self.keys.extend(keys);
+        self.keys.extend(keys.into_inner());
         if self.keys.contains(&Shortcut::Packages) {
             self.packages.open = true;
         }
@@ -507,12 +597,14 @@ impl PasCraftMainView {
         }
     }
 
-    fn toolbar(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
+    /// `slim`: só os ícones, para caber na linha do menu.
+    fn toolbar(&mut self, ui: &mut Ui, slim: bool, commands: &mut Vec<Command>) {
         let keys = self.keys.clone();
         let shortcuts = self.workspace.options.options.shortcuts.clone();
         // Sem espaço para tudo, os botões de arquivo ficam só com o ícone; depois, quase todos
         let room = ui.available_width();
-        let (narrow, tiny) = (room < 980.0, room < 780.0);
+        let (narrow, tiny) = (room < 980.0, slim || room < 780.0);
+        let need = if self.workspace.debugger.is_some() || self.desk == Desk::Debug { 420.0 } else { 310.0 };
         ui.horizontal(|ui| {
             ui.add_space(4.0);
             let button = |ui: &mut Ui, icon: Tool, text: &str, enabled: bool, shortcut| {
@@ -557,9 +649,14 @@ impl PasCraftMainView {
             let busy = self.workspace.is_building();
             let running = self.workspace.is_running();
             let can_build = has_document && !busy && !running;
-            self.target(ui, !busy && !running, commands);
+            if !slim || room > need + 175.0 {
+                self.target(ui, !busy && !running, commands);
+            }
             if button(ui, Tool::Compile, "Compilar", can_build, Shortcut::Compile) {
                 commands.push(Command::Compile);
+            }
+            if can_build && keys.contains(&Shortcut::Build) {
+                commands.push(Command::Build);
             }
             let debugger = self.workspace.debugger.as_ref();
             let can_debug = can_build || debugger.is_some_and(|d| d.is_paused());
@@ -586,8 +683,13 @@ impl PasCraftMainView {
                     }
                 }
             }
-            let run = ui.add_enabled_ui(can_build, |ui| primary_button(ui, "Executar", true)).inner;
+            let run = ui.add_enabled_ui(can_build, |ui| match slim {
+                true => icon_button(ui, false, "", |painter, rect| icons::tool(painter, rect, Tool::Run)),
+                false => primary_button(ui, "Executar", true),
+            });
+            let run = run.inner;
             let hint = shortcuts.label(Shortcut::Run);
+            let hint = if slim { format!("Executar  {hint}").trim_end().to_owned() } else { hint };
             if with_hint(run, &hint).clicked() || (keys.contains(&Shortcut::Run) && can_build) {
                 commands.push(Command::Run);
             }
@@ -776,132 +878,155 @@ impl PasCraftMainView {
         ui.separator();
         if ui.button("Adicionar unit existente...").clicked() {
             ui.close();
-            let folder = self.workspace.project.as_ref().map(|p| p.folder().to_owned());
-            let files = rfd::FileDialog::new()
-                .add_filter("Units em Pascal", &["pas", "pp"])
-                .set_directory(folder.unwrap_or_default())
-                .pick_files();
-            commands.extend(files.map(Command::AddUnits));
+            commands.extend(self.pick_units().map(Command::AddUnits));
         }
     }
 
-    fn project(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
-        let Some(name) = self.workspace.project.as_ref().map(|p| p.name().to_owned()) else {
-            ui.label(RichText::new("Nenhum projeto aberto.").color(theme::weak_text()));
-            return;
-        };
-        let (mut options, mut close) = (false, false);
-        let title = egui::Label::new(RichText::new(name).font(bold(14.0))).truncate();
-        let row = egui::vec2(ui.available_width(), 26.0);
-        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.menu_button("+ Novo", |ui| self.new_menu(ui, commands));
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(title.sense(egui::Sense::click())).context_menu(|ui| {
-                    options |= ui.button("Opções do projeto...").clicked();
-                    close |= ui.button("Fechar projeto").clicked();
-                    if options || close {
-                        ui.close();
-                    }
+    fn pick_units(&self) -> Option<Vec<PathBuf>> {
+        let folder = self.workspace.project.as_ref().map(|p| p.folder().to_owned());
+        rfd::FileDialog::new()
+            .add_filter("Units em Pascal", &["pas", "pp"])
+            .set_directory(folder.unwrap_or_default())
+            .pick_files()
+    }
+
+    /// Os botões em cima da árvore, como no Delphi.
+    fn project_bar(&mut self, ui: &mut Ui, wishes: &mut Vec<Wish>, commands: &mut Vec<Command>) {
+        let has_project = self.workspace.project.is_some();
+        let grouped = self.workspace.group.projects.len() > 1;
+        let busy = self.workspace.is_building() || self.workspace.is_running();
+        ui.horizontal(|ui| {
+            // Os botões cabem mesmo no painel mais estreito
+            ui.spacing_mut().item_spacing.x = 1.0;
+            ui.spacing_mut().button_padding.x = 5.0;
+            let new = if ui.available_width() < 200.0 { "+" } else { "+ Novo" };
+            ui.add_enabled_ui(has_project, |ui| ui.menu_button(new, |ui| self.new_menu(ui, commands)))
+                .inner
+                .response
+                .on_hover_text("Nova unit ou formulário no projeto");
+            let button = |ui: &mut Ui, icon: Tool, hint: &str, enabled: bool| {
+                let button = ui.add_enabled_ui(enabled, |ui| {
+                    icon_button(ui, false, "", |painter, rect| icons::tool(painter, rect, icon))
                 });
-            });
+                button.inner.on_hover_text(hint).clicked()
+            };
+            if button(ui, Tool::AddProject, "Adicionar um projeto ao grupo", true) {
+                wishes.push(Wish::AddProject);
+            }
+            if button(ui, Tool::RemoveProject, "Remover do grupo o projeto ativo", grouped && !busy)
+                && let Some(project) = &self.workspace.project
+            {
+                wishes.push(Wish::RemoveProject(project.file.clone()));
+            }
+            if button(ui, Tool::Save, "Salvar o grupo", has_project) {
+                wishes.push(Wish::SaveGroup);
+            }
+            if button(ui, Tool::CompileAll, "Compilar todos os projetos do grupo", has_project && !busy) {
+                commands.push(Command::CompileGroup);
+            }
+            ui.menu_button("⋯", |ui| group_menu(ui, &self.workspace, wishes, commands))
+                .response
+                .on_hover_text("Mais opções do grupo");
         });
-        ui.add_space(4.0);
-        ui.spacing_mut().item_spacing.y = 2.0;
-        let Some(project) = &self.workspace.project else { return };
-        let active = self.workspace.document().map(|d| &d.path);
-        let (mut rename, mut remove) = (None, None);
-        for unit in &project.units {
-            let name = unit.file_name().unwrap_or_default().to_string_lossy();
-            let form = unit.with_extension("lfm").is_file();
-            let row = list_row(ui, active == Some(unit), &name, |painter, rect| {
-                if form {
-                    icons::component(painter, rect, "TPanel");
-                } else {
-                    file_icon(painter, rect, theme::weak_text());
-                }
-            });
-            if row.clicked() {
-                commands.push(Command::Open(unit.clone()));
-            }
-            if *unit == project.main {
-                continue;
-            }
-            row.context_menu(|ui| {
-                if ui.button("Renomear arquivo...").clicked() {
-                    rename = Some(unit.clone());
-                    ui.close();
-                }
-                if ui.button("Remover do projeto...").clicked() {
-                    ui.close();
-                    remove = Some(unit.clone());
-                }
-            });
-        }
-        if let Some(unit) = remove {
-            self.remove.open(&self.workspace, unit);
-        }
-        if let Some(unit) = rename {
-            self.rename.open_unit(unit);
-        }
-        if options {
-            self.project_options.open(ui.ctx(), &self.workspace);
-        }
-        if close && self.can_discard() {
-            commands.push(Command::CloseProject);
-        }
     }
 
     fn project_list(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
-        egui::ScrollArea::vertical().id_salt("project").auto_shrink(false).show(ui, |ui| {
-            self.project(ui, commands);
+        let mut wishes = Vec::new();
+        self.project_bar(ui, &mut wishes, commands);
+        ui.add_space(2.0);
+        let file = self.workspace.project.as_ref().map(|p| p.file.display().to_string());
+        // Em um painel baixo, a árvore precisa mais do lugar
+        let with_path = ui.available_height() > 150.0;
+        let height = if with_path { ui.available_height() - 24.0 } else { ui.available_height() };
+        let area = egui::ScrollArea::vertical().id_salt("project").auto_shrink(false).max_height(height);
+        area.show(ui, |ui| match &file {
+            Some(_) => wishes.extend(self.project_tree.show(ui, &mut self.workspace, commands)),
+            None => {
+                ui.label(RichText::new("Nenhum projeto aberto.").color(theme::weak_text()));
+            }
         });
+        // Onde ele está, como embaixo do painel do Delphi
+        if let Some(file) = file.filter(|_| with_path) {
+            let text = RichText::new(&file).small().color(theme::weak_text());
+            ui.add(egui::Label::new(text).truncate()).on_hover_text(file);
+        }
+        for wish in wishes {
+            self.grant(ui.ctx(), wish, commands);
+        }
     }
 
-    fn palette(&mut self, ui: &mut Ui) {
-        ui.add(
-            egui::TextEdit::singleline(&mut self.palette_filter)
-                .hint_text("Procurar")
-                .desired_width(f32::INFINITY),
-        );
-        let filter = self.palette_filter.trim().to_lowercase();
-        let palette = &self.workspace.designer.palette;
-        let mut pages: Vec<&str> = Vec::new();
-        for item in palette {
-            if !pages.contains(&item.page.as_str()) {
-                pages.push(&item.page);
-            }
-        }
-        let tool = &mut self.tool;
-        for (index, page) in pages.into_iter().enumerate() {
-            let items: Vec<_> = palette
-                .iter()
-                .filter(|i| i.page == page && i.class.to_lowercase().contains(&filter))
-                .collect();
-            if items.is_empty() {
-                continue;
-            }
-            let mut header = egui::CollapsingHeader::new(page).default_open(index == 0);
-            if !filter.is_empty() {
-                header = header.open(Some(true));
-            }
-            header.show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.spacing_mut().button_padding.y = 3.0;
-                for item in items {
-                    let selected = tool.as_ref() == Some(&item.class);
-                    let name = item.class.strip_prefix('T').unwrap_or(&item.class);
-                    let button = icon_button(ui, selected, name, |painter, rect| {
-                        icons::component(painter, rect, &item.class);
-                    });
-                    if button.on_hover_text(&item.class).clicked() {
-                        *tool = if selected { None } else { Some(item.class.clone()) };
-                    }
+    /// Faz o que foi pedido no painel do projeto.
+    fn grant(&mut self, ctx: &egui::Context, wish: Wish, commands: &mut Vec<Command>) {
+        let folder = self.workspace.project.as_ref().map(|p| p.folder().to_owned()).unwrap_or_default();
+        let groups = || rfd::FileDialog::new().add_filter("Grupo de projetos", &["lpg"]).set_directory(&folder);
+        match wish {
+            Wish::NewProject => self.new_project.open_in_group(&self.workspace),
+            Wish::AddProject => {
+                let file = rfd::FileDialog::new()
+                    .add_filter("Projetos do Lazarus", &["lpi"])
+                    .set_directory(folder.parent().unwrap_or(&folder))
+                    .pick_file();
+                if let Some(file) = file
+                    && let Some(save) = self.save_before()
+                {
+                    commands.push(Command::AddProject { project: file, save });
                 }
-            });
+            }
+            Wish::RemoveProject(project) => {
+                let active = self.workspace.project.as_ref().is_some_and(|p| p.file == project);
+                if let Some(save) = if active { self.save_before() } else { Some(false) } {
+                    commands.push(Command::RemoveProject { project, save });
+                }
+            }
+            Wish::Switch(project) => {
+                if let Some(save) = self.save_before() {
+                    commands.push(Command::SwitchProject { project, save });
+                }
+            }
+            Wish::OpenGroup => {
+                if let Some(file) = groups().pick_file()
+                    && self.can_leave()
+                {
+                    commands.push(Command::Open(file));
+                }
+            }
+            Wish::SaveGroup if self.workspace.group.file.is_some() => {
+                commands.extend(self.workspace.group.file.clone().map(Command::SaveGroup));
+            }
+            Wish::SaveGroup | Wish::SaveGroupAs => {
+                let name = match &self.workspace.group.file {
+                    Some(file) => file.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    None => "Grupo1.lpg".to_owned(),
+                };
+                commands.extend(groups().set_file_name(name).save_file().map(Command::SaveGroup));
+            }
+            Wish::Close => {
+                if self.can_leave() {
+                    commands.push(Command::CloseProject);
+                }
+            }
+            Wish::Options => self.project_options.open(ctx, &self.workspace),
+            Wish::New(kind) => self.new_unit.open(kind, &self.workspace),
+            Wish::AddUnits => commands.extend(self.pick_units().map(Command::AddUnits)),
+            Wish::Rename(unit) => self.rename.open_unit(unit),
+            Wish::RenameProject(file) => self.rename.open_project(file),
+            Wish::Remove(unit) => self.remove.open(&self.workspace, unit),
         }
-        ui.add_space(8.0);
-        let help = "Escolha um e clique no formulário.";
-        ui.label(RichText::new(help).small().color(theme::weak_text()));
+    }
+
+    fn palette(&mut self, ui: &mut Ui, commands: &mut Vec<Command>) {
+        let palette = &self.workspace.designer.palette;
+        match self.palette.show(ui, palette, &mut self.tool) {
+            Some(Placing::At(class, pos)) => {
+                self.designer.dropped = Some((class, pos));
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            }
+            Some(Placing::Free(class)) => {
+                let (parent, left, top) = self.workspace.designer.design.free_place();
+                commands.push(Command::Design(Action::Add { class, parent, left, top }));
+            }
+            None => {}
+        }
     }
 
     /// Os painéis que têm o que mostrar agora.
@@ -923,6 +1048,39 @@ impl PasCraftMainView {
     fn bring(&mut self, panel: Panel) {
         self.only_editor.iter_mut().for_each(|called| called.push(panel));
         self.dock.bring(self.workspace.options.options.layout_of(self.desk), panel);
+    }
+
+    /// Os atalhos que trazem cada painel.
+    fn panel_keys(&mut self, form: bool, commands: &mut Vec<Command>) {
+        // Um recolhido só abre quando o formulário dele já está na tela
+        if let Some(panel) = self.wanted_panel
+            && self.ready_panels(form).contains(&panel)
+        {
+            self.wanted_panel = None;
+            self.call(panel);
+        }
+        for (panel, shortcut) in PANEL_KEYS {
+            if !self.keys.contains(&shortcut) {
+                continue;
+            }
+            let has_form = !self.on_welcome && self.workspace.document().is_some_and(|d| d.form.is_some());
+            let of_form = matches!(panel, Panel::Structure | Panel::Inspector | Panel::Palette);
+            if of_form && !form && has_form {
+                commands.push(Command::ShowForm(true));
+                self.wanted_panel = Some(panel);
+                continue;
+            } else if !self.ready_panels(form).contains(&panel) {
+                self.workspace.status = format!("{}: {}.", panel.title(), panel.when().trim_end_matches('.'));
+                continue;
+            }
+            self.call(panel);
+        }
+    }
+
+    /// Traz um painel pedido pelo teclado.
+    fn call(&mut self, panel: Panel) {
+        self.bring(panel);
+        self.palette.focus |= panel == Panel::Palette;
     }
 
     fn show_desk(&mut self, desk: Desk) {
@@ -986,9 +1144,7 @@ impl PasCraftMainView {
                 self.inspector.show(ui, &self.workspace.designer, &mut actions);
                 commands.extend(actions.into_iter().map(Command::Design));
             }
-            Panel::Palette => {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.palette(ui));
-            }
+            Panel::Palette => self.palette(ui, commands),
             Panel::Messages => self.messages(ui, commands),
             Panel::Search => {
                 if let Some(results) = &self.workspace.search.results {
@@ -1203,8 +1359,20 @@ impl PasCraftMainView {
         for project in recent {
             let name = project.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let button = ui.button(name).on_hover_text(project.display().to_string());
-            if button.clicked() && self.can_discard() {
+            if button.clicked() && self.can_open(&project) {
                 commands.push(Command::Open(project));
+            }
+        }
+        let groups = self.workspace.session.recent_groups();
+        if !groups.is_empty() {
+            ui.separator();
+            ui.label(RichText::new("Grupos").small().color(theme::weak_text()));
+        }
+        for group in groups {
+            let name = group.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let button = ui.button(name).on_hover_text(group.display().to_string());
+            if button.clicked() && self.can_leave() {
+                commands.push(Command::Open(group));
             }
         }
     }
@@ -1235,7 +1403,7 @@ impl PasCraftMainView {
             Some(Choice::New) => self.new_project.open(&self.workspace),
             Some(Choice::Open) => commands.extend(self.open().map(Command::Open)),
             Some(Choice::Recent(file)) => {
-                if self.can_discard() {
+                if self.can_open(&file) {
                     commands.push(Command::Open(file));
                 }
             }
@@ -1395,6 +1563,9 @@ impl PasCraftMainView {
             (Shortcut::Counterpart, Command::Ask(Question::Counterpart)),
             (Shortcut::Declaration, Command::Ask(Question::Declaration)),
             (Shortcut::OrganizeUses, Command::OrganizeUses),
+            (Shortcut::Comment, Command::ToggleComment),
+            (Shortcut::Fold, Command::ToggleFold(None)),
+            (Shortcut::FoldAll, Command::ToggleFolds),
             (Shortcut::Back, Command::Back),
             (Shortcut::Breakpoint, Command::ToggleBreakpoint(None)),
         ] {
@@ -1415,9 +1586,14 @@ impl PasCraftMainView {
             search: self.find.highlight(),
             fixes,
             shortcuts: Some(&options.options.shortcuts),
+            templates: &options.options.templates,
             values: debugger.as_ref().filter(|d| d.is_paused()).map(|d| &d.values),
         };
         let options = &mut options.options.editor;
+        if focused && self.keys.contains(&Shortcut::Template) {
+            self.editor.insert_template(document, options.indent, marks.templates);
+            *reveal_cursor = true;
+        }
         let mut step = 0.0;
         for (shortcut, value) in [(Shortcut::Bigger, 1.0), (Shortcut::Smaller, -1.0)] {
             if focused && self.keys.contains(&shortcut) {
@@ -1433,6 +1609,9 @@ impl PasCraftMainView {
         };
         let requests = editor.show(ui, document, answer, reveal, &marks, options);
         options.font_size += step + requests.font_step;
+        if let Some(size) = requests.list_size {
+            (options.list_width, options.list_rows) = size;
+        }
         commands.extend(requests.question.map(Command::Ask));
         self.menu_keys.extend(requests.shortcut);
         commands.extend(requests.command);
@@ -1460,7 +1639,11 @@ impl PasCraftMainView {
             );
             if ask(&question) {
                 // Compilar salva sem perguntar de novo, então grava antes
-                if matches!(retry, Command::Compile | Command::Run | Command::Debug) {
+                if matches!(
+                    retry,
+                    Command::Compile | Command::Build | Command::Run | Command::Debug | Command::CompileGroup
+                        | Command::CompileProjects { .. }
+                ) {
                     self.workspace.run(Command::SaveAll { overwrite: true });
                 }
                 self.workspace.run(retry);
@@ -1510,9 +1693,14 @@ impl PasCraftMainView {
             && self.workspace.document().is_some_and(|d| d.show_form);
         ui.painter().rect_filled(ui.max_rect(), 0.0, theme::chrome());
         let menus = egui::Panel::top("menus").frame(bar()).show_separator_line(false);
-        menus.show(ui, |ui| self.menu_bar(ui, &mut commands));
-        let toolbar = egui::Panel::top("toolbar").frame(bar()).show_separator_line(false);
-        toolbar.show(ui, |ui| self.toolbar(ui, &mut commands));
+        // Sem lugar para os dois, ficam em duas linhas mesmo assim
+        let need = if self.workspace.debugger.is_some() || self.desk == Desk::Debug { 420.0 } else { 310.0 };
+        let one_line = self.workspace.options.options.one_line_bar && ui.available_width() - self.menus_width > need;
+        menus.show(ui, |ui| self.menu_bar(ui, one_line, &mut commands));
+        if !one_line {
+            let toolbar = egui::Panel::top("toolbar").frame(bar()).show_separator_line(false);
+            toolbar.show(ui, |ui| self.toolbar(ui, false, &mut commands));
+        }
         let (debugger, watches) = (self.workspace.debugger.as_ref(), &self.workspace.watches);
         self.debug.follow(ui.ctx(), debugger, watches, &mut commands);
         let status = egui::Panel::bottom("status").frame(bar()).show_separator_line(false);
@@ -1527,6 +1715,9 @@ impl PasCraftMainView {
             self.toggle_only_editor();
         }
         self.follow_events();
+        self.panel_keys(form, &mut commands);
+        // Solto fora do formulário, o componente não espera por ele
+        let dropped = self.designer.dropped.is_some();
         let mut ready = self.ready_panels(form);
         if let Some(called) = &self.only_editor {
             ready.retain(|panel| called.contains(panel));
@@ -1545,6 +1736,9 @@ impl PasCraftMainView {
             Part::Window => self.window_keys(ui.ctx(), form),
         });
         self.dock = dock;
+        if dropped {
+            self.designer.dropped = None;
+        }
         // O Inspetor saiu da tela com um valor digitado: vale como sair do campo
         if form && !inspected {
             let mut actions = Vec::new();
@@ -1567,9 +1761,13 @@ impl PasCraftMainView {
         self.packages.show(ui.ctx(), &mut workspace.packages, &workspace.plugins, &mut commands);
 
         if let Some((folder, name, kind)) = self.new_project.show(ui.ctx())
-            && self.can_discard()
+            && (if self.new_project.in_group { self.can_discard() } else { self.can_leave() })
         {
-            commands.push(Command::NewProject(folder.join(&name).join(name), kind));
+            let file = folder.join(&name).join(name);
+            commands.push(match self.new_project.in_group {
+                true => Command::NewInGroup(file, kind),
+                false => Command::NewProject(file, kind),
+            });
             self.workspace.options.options.projects = Some(folder);
             self.new_project.draft = None;
         }
@@ -1580,6 +1778,18 @@ impl PasCraftMainView {
         self.find_unit.show(ui.ctx(), &self.workspace, &mut commands);
         // Ao fechar, o teclado volta para o código
         self.workspace.reveal_cursor |= searching && self.find_unit.draft.is_none();
+        if self.keys.contains(&Shortcut::UseUnit) && !self.on_welcome {
+            self.use_unit.open(&mut self.workspace);
+        }
+        let using = self.use_unit.draft.is_some();
+        self.use_unit.show(ui.ctx(), &mut commands);
+        self.workspace.reveal_cursor |= using && self.use_unit.draft.is_none() && !form;
+        if self.keys.contains(&Shortcut::Format) && !form && !self.on_welcome {
+            self.format.open(&self.workspace, &mut commands);
+        }
+        let asking = self.format.draft.is_some();
+        self.format.show(ui.ctx(), &mut self.workspace.options.options.format.ask, &mut commands);
+        self.workspace.reveal_cursor |= asking && self.format.draft.is_none();
         self.new_unit.show(ui.ctx(), &self.workspace, &mut commands);
         self.rename.show(ui.ctx(), &self.workspace, &mut commands);
         self.remove.show(ui.ctx(), &mut commands);
@@ -1594,8 +1804,7 @@ impl PasCraftMainView {
             && let Command::Design(Action::SetProperty { value, .. }) = commands.remove(index)
             && let Some(unit) = self.workspace.document().map(|d| d.path.clone())
         {
-            self.rename.open_form(&mut self.workspace, unit, Some(value));
-            ui.ctx().request_repaint();
+            commands.push(Command::RenameForm { unit, name: value });
         }
         self.options.show(ui.ctx(), &mut self.workspace.options.options);
         self.apply_options(ui.ctx());
@@ -1606,10 +1815,12 @@ impl PasCraftMainView {
                 Command::SearchProject(_) => {
                     self.bring(Panel::Search);
                 }
-                Command::Compile | Command::Run | Command::Debug => {
+                Command::Compile | Command::Build | Command::Run | Command::Debug | Command::CompileGroup
+                | Command::CompileProjects { .. } => {
                     self.bring(Panel::Messages);
                 }
-                Command::Activate(_) | Command::Open(_) | Command::NewProject(..) | Command::ShowForm(_)
+                Command::NewInGroup(..) | Command::AddProject { .. } | Command::SwitchProject { .. }
+                | Command::Activate(_) | Command::Open(_) | Command::NewProject(..) | Command::ShowForm(_)
                 | Command::GoTo { .. } | Command::Select { .. } | Command::RestoreVersion(_) => {
                     self.on_welcome = false;
                     self.history_of = None;

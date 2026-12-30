@@ -12,13 +12,14 @@ use crate::controller::pascraft_workspace::{Command, IconChange, PasCraftWorkspa
 use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_icon::{default_icon, preview};
 use crate::model::pascraft_outputs::{join_target, split_target};
-use crate::model::pascraft_project::{EXE_FOLDER, Macros, UNIT_FOLDER, expand_macros};
+use crate::model::pascraft_project::{EXE_FOLDER, Macros, ProjectForm, UNIT_FOLDER, expand_macros};
 use crate::model::pascraft_settings::{DPI, LEVELS, Settings, VERSION_TEXTS};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub enum Page {
     #[default]
     Application,
+    Forms,
     Version,
     Compiler,
     Paths,
@@ -39,7 +40,181 @@ pub struct Draft {
     folder: PathBuf,
     name: String,
     picture: Option<TextureHandle>,
+    pub forms: FormsDraft,
     error: String,
+}
+
+type Created = (String, String);
+
+/// Quais formulários o programa cria ao iniciar, e qual é o principal.
+#[derive(Default)]
+pub struct FormsDraft {
+    all: Vec<ProjectForm>,
+    pub created: Vec<Created>,
+    before: Vec<Created>,
+    /// As classes marcadas nas duas listas.
+    marked: Vec<String>,
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+impl FormsDraft {
+    fn new(workspace: &PasCraftWorkspace) -> Self {
+        let created = workspace.created_forms();
+        Self { all: workspace.project_forms(), before: created.clone(), created, marked: Vec::new() }
+    }
+
+    fn is_created(&self, class: &str) -> bool {
+        self.created.iter().any(|(c, _)| same(c, class))
+    }
+
+    fn is_module(&self, class: &str) -> bool {
+        self.all.iter().any(|f| f.module && same(&f.class, class))
+    }
+
+    /// O primeiro que não é um módulo de dados: o programa termina ao fechar ele.
+    fn main(&self) -> Option<usize> {
+        self.created.iter().position(|(class, _)| !self.is_module(class))
+    }
+
+    pub fn set_main(&mut self, class: &str) {
+        let Some(form) = self.all.iter().find(|f| same(&f.class, class)) else { return };
+        let form = (form.class.clone(), form.name.clone());
+        self.created.retain(|(c, _)| !same(c, class));
+        let at = self.main().unwrap_or(self.created.len());
+        self.created.insert(at, form);
+    }
+
+    /// Passa os marcados, ou todos, para a outra lista.
+    pub fn transfer(&mut self, create: bool, all: bool) {
+        let marked = |class: &str| all || self.marked.iter().any(|m| same(m, class));
+        if create {
+            let new = self.all.iter().filter(|f| !self.is_created(&f.class) && marked(&f.class));
+            let new: Vec<Created> = new.map(|f| (f.class.clone(), f.name.clone())).collect();
+            self.created.extend(new);
+        } else {
+            let kept = self.created.iter().filter(|(class, _)| !marked(class)).cloned().collect();
+            self.created = kept;
+        }
+    }
+
+    /// Os marcados sobem ou descem uma posição.
+    fn shift(&mut self, up: bool) {
+        let is_marked = |form: &Created| self.marked.iter().any(|m| same(m, &form.0));
+        let list = &mut self.created;
+        if up {
+            for i in 1..list.len() {
+                if is_marked(&list[i]) && !is_marked(&list[i - 1]) {
+                    list.swap(i, i - 1);
+                }
+            }
+        } else {
+            for i in (1..list.len()).rev() {
+                if is_marked(&list[i - 1]) && !is_marked(&list[i]) {
+                    list.swap(i, i - 1);
+                }
+            }
+        }
+    }
+
+    /// Verdadeiro se um item recebeu dois cliques.
+    fn list(&mut self, ui: &mut Ui, id: &str, title: &str, rows: &[Created]) -> bool {
+        let mut double = false;
+        ui.vertical(|ui| {
+            ui.set_width(225.0);
+            ui.label(title);
+            let border = egui::Stroke::new(1.0, theme::border());
+            egui::Frame::new().fill(theme::field()).stroke(border).inner_margin(4.0).show(ui, |ui| {
+                let area = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false);
+                area.max_height(230.0).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    for (class, name) in rows {
+                        let on = self.marked.contains(class);
+                        let size = vec2(ui.available_width(), 0.0);
+                        let row = ui.add(egui::Button::selectable(on, name).truncate().min_size(size));
+                        if row.double_clicked() {
+                            self.marked = vec![class.clone()];
+                            double = true;
+                        } else if row.clicked() {
+                            // Com Ctrl, vários de uma vez
+                            if !ui.input(|i| i.modifiers.command) {
+                                self.marked = vec![class.clone()];
+                            } else if on {
+                                self.marked.retain(|m| m != class);
+                            } else {
+                                self.marked.push(class.clone());
+                            }
+                        }
+                    }
+                });
+            });
+        });
+        double
+    }
+
+    fn show(&mut self, ui: &mut Ui) {
+        if self.all.is_empty() && self.created.is_empty() {
+            ui.label(RichText::new("Este projeto não tem formulários.").color(theme::weak_text()));
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.label("Formulário principal");
+            let main = self.main().map(|at| self.created[at].clone());
+            let text = main.as_ref().map_or("(nenhum)", |(_, name)| name).to_owned();
+            let mut chosen = None;
+            egui::ComboBox::from_id_salt("main form").width(300.0).selected_text(text).show_ui(ui, |ui| {
+                for form in self.all.iter().filter(|f| !f.module) {
+                    let on = main.as_ref().is_some_and(|(class, _)| same(class, &form.class));
+                    if ui.selectable_label(on, &form.name).clicked() {
+                        chosen = Some(form.class.clone());
+                    }
+                }
+            });
+            if let Some(class) = chosen {
+                self.set_main(&class);
+            }
+        });
+        ui.add_space(8.0);
+        ui.horizontal_top(|ui| {
+            let created = self.created.clone();
+            if self.list(ui, "created forms", "Criados ao iniciar", &created) {
+                self.transfer(false, false);
+            }
+            ui.vertical(|ui| {
+                ui.set_width(34.0);
+                ui.add_space(40.0);
+                for (text, hint, create, all) in [
+                    ("<", "Criar ao iniciar", true, false),
+                    (">", "Não criar ao iniciar", false, false),
+                    ("<<", "Criar todos", true, true),
+                    (">>", "Não criar nenhum", false, true),
+                ] {
+                    let button = ui.add_sized(vec2(32.0, 24.0), egui::Button::new(text));
+                    if button.on_hover_text(hint).clicked() {
+                        self.transfer(create, all);
+                    }
+                }
+                ui.add_space(8.0);
+                for (text, hint, up) in [("↑", "Criar antes", true), ("↓", "Criar depois", false)] {
+                    let button = ui.add_sized(vec2(32.0, 24.0), egui::Button::new(text));
+                    if button.on_hover_text(hint).clicked() {
+                        self.shift(up);
+                    }
+                }
+            });
+            let free = self.all.iter().filter(|f| !self.is_created(&f.class));
+            let free: Vec<Created> = free.map(|f| (f.class.clone(), f.name.clone())).collect();
+            if self.list(ui, "available forms", "Disponíveis", &free) {
+                self.transfer(true, false);
+            }
+        });
+        ui.add_space(6.0);
+        let help = "O principal é criado primeiro, e o programa termina ao fechar ele. Os disponíveis só \
+                    existem depois que o seu código os cria.";
+        ui.label(RichText::new(help).small().color(theme::weak_text()));
+    }
 }
 
 #[derive(Default)]
@@ -105,6 +280,7 @@ impl PasCraftProjectView {
             includes: split(&settings.include_paths),
             picture: texture(ctx, icon.as_deref().unwrap_or(default_icon())),
             settings,
+            forms: FormsDraft::new(workspace),
             icon: change,
             folder: project.folder().to_owned(),
             name: project.name(),
@@ -134,6 +310,7 @@ impl PasCraftProjectView {
                 ui.horizontal(|ui| {
                     for (page, text) in [
                         (Page::Application, "Aplicativo"),
+                        (Page::Forms, "Formulários"),
                         (Page::Version, "Versão"),
                         (Page::Compiler, "Compilador"),
                         (Page::Paths, "Pastas"),
@@ -149,6 +326,7 @@ impl PasCraftProjectView {
                     .max_height(height)
                     .show(ui, |ui| match self.page {
                         Page::Application => draft.application(ui),
+                        Page::Forms => draft.forms.show(ui),
                         Page::Version => draft.version(ui),
                         Page::Compiler => draft.compiler(ui),
                         Page::Paths => draft.paths(ui, workspace),
@@ -157,6 +335,9 @@ impl PasCraftProjectView {
                 ui.horizontal(|ui| {
                     if primary_button(ui, "Salvar opções", false).clicked() {
                         commands.push(draft.command());
+                        if draft.forms.created != draft.forms.before {
+                            commands.push(Command::SetForms(draft.forms.created.clone()));
+                        }
                         done = true;
                     }
                     done |= ui.button("Cancelar").clicked();

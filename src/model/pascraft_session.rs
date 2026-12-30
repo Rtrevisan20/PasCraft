@@ -36,6 +36,9 @@ pub struct ProjectState {
     pub removed: Vec<PathBuf>,
     /// O modo escolhido, como Release. None: o principal.
     pub mode: Option<String>,
+    /// O grupo aberto com ele: o arquivo, se já foi salvo, e os projetos.
+    pub group: Option<PathBuf>,
+    pub group_projects: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -69,6 +72,20 @@ impl Session {
 
     pub fn forget(&mut self, project: &Path) {
         self.projects.retain(|p| p.project.as_deref() != Some(project));
+    }
+
+    /// Arquivos que mudaram de nome, onde quer que apareçam.
+    pub fn rename(&mut self, moved: &[(PathBuf, PathBuf)]) {
+        for state in &mut self.projects {
+            let files = state.files.iter_mut().map(|f| &mut f.path);
+            let places = state.breakpoints.iter_mut().map(|(file, _)| file);
+            let all = files.chain(places).chain(&mut state.project).chain(&mut state.group_projects);
+            for path in all {
+                if let Some((_, new)) = moved.iter().find(|(old, _)| old == path) {
+                    path.clone_from(new);
+                }
+            }
+        }
     }
 
     pub fn state_of(&self, project: &Path) -> Option<&ProjectState> {

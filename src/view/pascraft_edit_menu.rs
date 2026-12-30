@@ -128,7 +128,11 @@ pub fn context(ui: &mut Ui, buffer: &mut TextBuffer, shortcuts: &Shortcuts) -> (
             (Shortcut::Declaration, "Ir para a declaração"),
             (Shortcut::Counterpart, "Ir entre a declaração e o corpo"),
             (Shortcut::FindUnit, "Procurar unit..."),
+            (Shortcut::UseUnit, "Usar unit do projeto..."),
             (Shortcut::OrganizeUses, "Organizar o uses"),
+            (Shortcut::Comment, "Comentar ou descomentar"),
+            (Shortcut::Template, "Inserir um template..."),
+            (Shortcut::Format, "Formatar o código..."),
         ],
     ] {
         ui.separator();

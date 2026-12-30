@@ -1,6 +1,6 @@
 //! Controller: compila e executa o projeto, sem parar a janela.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use super::pascraft_lazarus::can_build;
 use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::PackageFinder;
+use crate::model::pascraft_project_list::same_path;
 use crate::model::pascraft_project::Project;
 use crate::model::pascraft_resource::{self, project_resource};
 use crate::model::pascraft_settings::Settings;
@@ -34,7 +35,8 @@ pub struct Build {
 }
 
 impl Build {
-    pub fn start(project: Project, lazarus: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
+    /// `rebuild`: compila de novo também o que não mudou.
+    pub fn start(project: Project, lazarus: PathBuf, rebuild: bool, wake: impl Fn() + Send + 'static) -> Self {
         let (sender, events) = mpsc::channel();
         let child = Arc::new(Mutex::new(None));
         let shared = child.clone();
@@ -43,7 +45,7 @@ impl Build {
                 let _ = sender.send(event);
                 wake();
             };
-            let success = compile(&project, &lazarus, &shared, &send).unwrap_or_else(|error| {
+            let success = compile(&project, &lazarus, rebuild, &shared, &send).unwrap_or_else(|error| {
                 send(BuildEvent::Message(Message::new(Severity::Error, error)));
                 false
             });
@@ -116,6 +118,7 @@ fn decode(bytes: &[u8], page: u32) -> String {
 fn compile(
     project: &Project,
     lazarus: &Path,
+    rebuild: bool,
     shared: &Mutex<Option<Child>>,
     send: &dyn Fn(BuildEvent),
 ) -> Result<bool, String> {
@@ -145,6 +148,9 @@ fn compile(
         })
         .arg("-vewnhb")
         .arg(if project.graphical { "-WG" } else { "-WC" });
+    if rebuild {
+        command.arg("-B");
+    }
     if packages.uses_lcl {
         command.args(["-dLCL", "-dLCLwin32"]);
     }
@@ -186,6 +192,34 @@ fn compile(
     Ok(child.wait().map_err(|e| e.to_string())?.success())
 }
 
+/// Apaga o executável e o que o FPC gerou, na plataforma e no modo do projeto. Uma unit
+/// compilada sem o código por perto fica: ninguém conseguiria gerá-la de novo.
+pub fn clean(project: &Project) -> Result<usize, String> {
+    let kind = |path: &Path| path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let name = |path: &Path| path.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    let folders = [project.folder()].into_iter().chain(project.unit_paths.iter().map(|p| &**p));
+    let near = folders.flat_map(std::fs::read_dir).flatten().flatten().map(|e| e.path());
+    let sources: HashSet<String> = near
+        .filter(|p| matches!(kind(p).as_str(), "pas" | "pp" | "lpr" | "dpr"))
+        .chain(project.units.iter().filter(|u| u.is_file()).cloned())
+        .map(|p| name(&p))
+        .collect();
+    let compiled = std::fs::read_dir(&project.unit_output).into_iter().flatten().flatten().map(|e| e.path());
+    let mut files: Vec<PathBuf> = compiled
+        .filter(|p| matches!(kind(p).as_str(), "ppu" | "o" | "or" | "rsj" | "rst" | "compiled"))
+        .filter(|p| sources.contains(&name(p)))
+        .collect();
+    if matches!(kind(&project.executable).as_str(), "exe" | "dll") {
+        files.extend([project.executable.clone(), project.executable.with_extension("dbg")]);
+    }
+    let mut count = 0;
+    for file in files.iter().filter(|f| f.is_file()) {
+        std::fs::remove_file(file).map_err(|e| format!("{} não foi apagado: {e}", file.display()))?;
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// O FPC guarda a hora do código com precisão de 2 segundos: salvar logo depois de compilar
 /// passaria despercebido, e o programa sairia com o código antigo. Apaga as units compiladas
 /// que podem estar nessa situação. Ele também não nota que as opções mudaram: nesse caso, todas.
@@ -203,6 +237,8 @@ fn drop_stale_units(project: &Project) {
     let mut includes = SystemTime::UNIX_EPOCH;
     let folders = [project.folder()].into_iter().chain(project.unit_paths.iter().map(|p| &**p));
     let folders = folders.chain(project.include_paths.iter().map(|p| &**p));
+    // O FPC deixa uma cópia do .lfm junto das units compiladas, sempre mais nova do que elas
+    let folders = folders.filter(|p| !same_path(p, &project.unit_output));
     for entry in folders.flat_map(std::fs::read_dir).flatten().flatten() {
         let path = entry.path();
         let extension = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();

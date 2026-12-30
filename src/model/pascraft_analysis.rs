@@ -1,6 +1,6 @@
 //! Model: entende o código em volta do cursor. Completa nomes e acha declarações.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -64,6 +64,8 @@ pub struct Item {
     pub kind: SymbolKind,
     /// Quanto menor, mais perto do cursor o nome foi declarado.
     pub rank: u8,
+    /// Uma propriedade que costuma receber um valor inteiro.
+    pub assigns: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -532,7 +534,8 @@ impl<'a> Analysis<'a> {
                         let ty = symbol.ty.clone();
                         let (params, detail) = (symbol.params.clone(), symbol.detail.clone());
                         let near = (*found.symbol).clone();
-                        let symbol = Symbol { ty, params, detail, place, ..near };
+                        let writable = symbol.writable || near.writable;
+                        let symbol = Symbol { ty, params, detail, place, writable, ..near };
                         // O lugar é o da declaração mais próxima; o tipo, o do ancestral
                         let unit = with_files(&owner.unit, &found.unit);
                         *found = Found { unit, symbol: Arc::new(symbol) };
@@ -1037,9 +1040,14 @@ impl<'a> Analysis<'a> {
                     Visibility::Private => near,
                 };
                 if visible {
-                    if member.kind == SymbolKind::Property && matches!(member.ty, TypeExpr::None) {
-                        let found = self.member(ty, &member.name).map(|f| f.symbol);
-                        list.symbol(found.as_ref().unwrap_or(member), rank);
+                    if member.kind == SymbolKind::Property {
+                        let here = Found { unit: owner.unit.clone(), symbol: member.clone() };
+                        let found = if matches!(member.ty, TypeExpr::None) { self.member(ty, &member.name) } else { None };
+                        let found = found.unwrap_or(here);
+                        if list.symbol(&found.symbol, rank) {
+                            let assigns = self.takes_value(&found, &mut list.classes);
+                            list.items.last_mut().expect("acabou de entrar").assigns = assigns;
+                        }
                     } else {
                         list.symbol(member, rank);
                     }
@@ -1053,6 +1061,26 @@ impl<'a> Analysis<'a> {
                 list.symbol(member, rank);
             }
         }
+    }
+
+    /// A propriedade recebe um valor. Em um objeto que é só dela, como `Font` ou `Lines`, o
+    /// costume é mudar o que há dentro; um componente, como em `DataSource`, vai inteiro.
+    fn takes_value(&mut self, property: &Found, classes: &mut HashMap<String, bool>) -> bool {
+        let symbol = &property.symbol;
+        if !symbol.writable || !symbol.params.is_empty() {
+            return false;
+        }
+        let TypeExpr::Named(name) = &symbol.ty else { return true };
+        let key = name.to_lowercase();
+        if let Some(known) = classes.get(&key) {
+            return *known;
+        }
+        let ty = Type { unit: property.unit.clone(), expr: symbol.ty.clone(), name: String::new() };
+        let family = self.ancestors(&ty);
+        let class = family.first().is_some_and(|(_, s)| s.kind == StructKind::Class);
+        let takes = !class || family.iter().any(|(t, _)| same(&t.name, "TComponent"));
+        classes.insert(key, takes);
+        takes
     }
 
     /// Tudo que pode ser escrito em uma posição sem ponto.
@@ -1092,6 +1120,7 @@ impl<'a> Analysis<'a> {
                     detail: String::new(),
                     kind: SymbolKind::Unit,
                     rank: 4,
+                    assigns: false,
                 });
             }
         }
@@ -1144,25 +1173,29 @@ struct List {
     items: Vec<Item>,
     seen: HashSet<String>,
     only_types: bool,
+    /// Os tipos das propriedades já vistos, e se elas recebem um valor inteiro.
+    classes: HashMap<String, bool>,
 }
 
 impl List {
-    fn add(&mut self, name: &str, detail: &str, kind: SymbolKind, rank: u8) {
+    /// Falso se ele não entra na lista.
+    fn add(&mut self, name: &str, detail: &str, kind: SymbolKind, rank: u8) -> bool {
         if self.only_types && kind != SymbolKind::Type {
-            return;
+            return false;
         }
         // Nomes repetidos: vale o mais próximo
         if !self.seen.insert(name.to_lowercase()) {
-            return;
+            return false;
         }
-        self.items.push(Item { name: name.to_owned(), detail: detail.to_owned(), kind, rank });
+        let (name, detail) = (name.to_owned(), detail.to_owned());
+        self.items.push(Item { name, detail, kind, rank, assigns: false });
+        true
     }
 
-    fn symbol(&mut self, symbol: &Symbol, rank: u8) {
+    fn symbol(&mut self, symbol: &Symbol, rank: u8) -> bool {
         // Rotinas internas do compilador na unit System
-        if !symbol.name.to_ascii_lowercase().starts_with("fpc_") {
-            self.add(&symbol.name, &symbol.detail, symbol.kind, rank);
-        }
+        !symbol.name.to_ascii_lowercase().starts_with("fpc_")
+            && self.add(&symbol.name, &symbol.detail, symbol.kind, rank)
     }
 }
 
@@ -1229,6 +1262,25 @@ procedure TLista.Faz(Param: TRec); var Local: Byte; begin ";
         for code in ["1.|", "nada.|", "'a|'", "{ Param.| }", "// Param.|", ".|", "Local.|"] {
             assert!(at(code).is_empty(), "{code}: {:?}", at(code));
         }
+    }
+
+    #[test]
+    fn knows_which_properties_take_a_value() {
+        let text = "unit U; interface type
+TComponent = class end; TFonte = class end; TOutro = class(TComponent) end;
+TBase = class protected
+ property Titulo: string read F write F; property Fonte: TFonte read F write F;
+ property Outro: TOutro read F write F; property Total: Integer read F;
+ property Itens[I: Integer]: string read F write F; property AoMudar: TProc write F;
+end;
+TNovo = class(TBase) public property Titulo; property Fonte; property Outro; end;
+implementation procedure P(N: TNovo; B: TBase); begin X.|";
+        let list = |name: &str| {
+            let items = ask(&text.replace("X.", &format!("{name}.")), |a, c| a.complete(c)).items;
+            items.into_iter().filter(|i| i.assigns).map(|i| i.name).collect::<Vec<_>>()
+        };
+        assert_eq!(list("B"), ["AoMudar", "Outro", "Titulo"]);
+        assert!(list("N").contains(&"Titulo".to_owned()) && !list("N").contains(&"Fonte".to_owned()));
     }
 
     #[test]

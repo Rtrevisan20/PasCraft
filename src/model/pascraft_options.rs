@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::pascraft_layout::{Desk, Layout};
+use super::pascraft_format::FormatOptions;
 use super::pascraft_shortcuts::Shortcuts;
+use super::pascraft_templates::Template;
 use super::pascraft_uses_order::UsesOptions;
 
 /// Uma cor em 0xRRGGBB. Nos arquivos, "#RRGGBB".
@@ -198,6 +200,17 @@ pub struct EditorOptions {
     pub line_changes: bool,
     /// O texto dos erros e avisos ao lado da linha. Só desenhado: não entra no arquivo.
     pub inline_problems: bool,
+    /// Uma linha de cada `begin` até o `end` dele, com uma cor por nível.
+    pub guides: bool,
+    /// A seta ao lado de `break`, `exit`, `raise` e outros, que diz para onde o programa vai.
+    pub jumps: bool,
+    /// O tamanho da lista do autocompletar: a largura e quantas linhas.
+    pub list_width: f32,
+    pub list_rows: usize,
+    /// A caixa que recolhe uma rotina ou uma classe.
+    pub folding: bool,
+    /// `try` e Enter viram o bloco inteiro.
+    pub templates: bool,
     pub minimap: bool,
     pub minimap_width: f32,
     /// Espaços de um Tab.
@@ -217,6 +230,12 @@ impl Default for EditorOptions {
             wrap: false,
             line_changes: true,
             inline_problems: true,
+            guides: true,
+            jumps: true,
+            list_width: 560.0,
+            list_rows: 10,
+            folding: true,
+            templates: true,
             minimap: false,
             minimap_width: 110.0,
             indent: 2,
@@ -239,11 +258,16 @@ pub struct Options {
     pub themes: Vec<Theme>,
     /// Tamanho de toda a janela.
     pub zoom: f32,
+    /// O menu e os botões na mesma linha, como no Delphi.
+    pub one_line_bar: bool,
     /// Ao iniciar, abre o que estava aberto.
     pub reopen: bool,
     pub editor: EditorOptions,
     pub shortcuts: Shortcuts,
     pub uses: UsesOptions,
+    pub format: FormatOptions,
+    /// Os templates criados ou importados pela pessoa.
+    pub templates: Vec<Template>,
     /// Onde fica cada painel, em todos os projetos.
     #[serde(deserialize_with = "layout_or_usual")]
     pub layout: Layout,
@@ -276,10 +300,13 @@ impl Default for Options {
             library: Vec::new(),
             projects: None,
             zoom: 1.0,
+            one_line_bar: false,
             reopen: true,
             editor: EditorOptions::default(),
             shortcuts: Shortcuts::default(),
             uses: UsesOptions::default(),
+            format: FormatOptions::default(),
+            templates: Vec::new(),
             layout: Layout::default(),
             debug_layout: None,
             follow_debugger: true,

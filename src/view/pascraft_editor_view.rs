@@ -9,23 +9,28 @@ use eframe::egui::{
 };
 
 use super::pascraft_completion_view::PasCraftCompletionView;
+use crate::model::pascraft_call::ASSIGN;
 use super::pascraft_edit_menu as menu;
 use super::{pascraft_minimap_view as minimap, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_workspace::{Command, Document};
 use crate::model::pascraft_analysis::Completion;
-use crate::model::pascraft_highlight::{Kind, State, tokens};
+use crate::model::pascraft_blocks::{Blocks, JumpKind};
+use crate::model::pascraft_highlight::{Kind, Language, State, tokens};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_missing::Fix;
 use crate::model::pascraft_options::EditorOptions;
 use crate::model::pascraft_search::Query;
 use crate::model::pascraft_shortcuts::{Shortcut, Shortcuts};
+use crate::model::pascraft_templates::{Expansion, Template, all, expand, insert, word_start};
 use crate::model::pascraft_text::{Pos, TextBuffer};
 use crate::model::pascraft_wrap::{Rows, Segment, segment_of, segments};
 
 const GUTTER_PADDING: f32 = 10.0;
 /// Espaço dos pontos de parada, à esquerda dos números.
 const GUTTER_MARKS: f32 = 10.0;
+/// Espaço da caixa que recolhe, entre os números e o texto.
+const GUTTER_FOLDS: f32 = 13.0;
 
 /// O que a depuração mostra no editor.
 #[derive(Default)]
@@ -41,6 +46,8 @@ pub struct EditorMarks<'a> {
     pub shortcuts: Option<&'a Shortcuts>,
     /// O texto procurado, para destacar.
     pub search: Option<&'a Query>,
+    /// Os templates da pessoa.
+    pub templates: &'a [Template],
     /// As units que resolvem os erros.
     pub fixes: &'a [Fix],
 }
@@ -68,6 +75,56 @@ pub struct EditorRequests {
     pub evaluate: Option<String>,
     /// Ctrl e a roda do mouse: quanto o tamanho da letra muda.
     pub font_step: f32,
+    /// A lista do autocompletar ganhou outro tamanho: a largura e as linhas.
+    pub list_size: Option<(f32, usize)>,
+}
+
+/// Uma posição que continua certa enquanto se escreve antes ou depois dela.
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    FromStart(Pos),
+    /// Quantas linhas faltam para o fim do arquivo, e bytes para o fim da linha.
+    FromEnd(usize, usize),
+}
+
+impl Place {
+    fn from_end(pos: Pos, lines: &[String]) -> Self {
+        Self::FromEnd(lines.len() - pos.line, lines[pos.line].len() - pos.byte)
+    }
+
+    fn pos(self, lines: &[String]) -> Option<Pos> {
+        match self {
+            Self::FromStart(pos) => Some(pos),
+            Self::FromEnd(line, byte) => {
+                let line = lines.len().checked_sub(line)?;
+                Some(Pos::new(line, lines.get(line)?.len().checked_sub(byte)?))
+            }
+        }
+    }
+}
+
+struct Fields {
+    /// O campo de agora: o texto que ele tinha e onde começa.
+    now: Option<(String, Pos)>,
+    /// O que foi escrito em cada um que já passou. Outro com o mesmo texto recebe o mesmo.
+    filled: Vec<(String, String)>,
+    /// Os próximos: onde estão e o texto de cada um.
+    next: Vec<(Place, String)>,
+    last: Place,
+    /// A linha do campo de agora. Sair dela desiste.
+    line: usize,
+}
+
+impl Fields {
+    /// Os que ainda estão como foram criados.
+    fn waiting(&self, lines: &[String]) -> Vec<(Pos, usize)> {
+        let place = |(place, text): &(Place, String)| {
+            let pos = place.pos(lines)?;
+            let same = lines[pos.line].get(pos.byte..)?.starts_with(text.as_str());
+            same.then_some((pos, pos.byte + text.len()))
+        };
+        self.next.iter().filter_map(place).collect()
+    }
 }
 
 #[derive(Default)]
@@ -79,6 +136,14 @@ pub struct PasCraftEditorView {
     /// Canto do texto e tamanho de uma letra, no último quadro.
     pub origin: Option<(Pos2, Vec2)>,
     pub completion: Option<PasCraftCompletionView>,
+    /// O que a lista pôs depois do cursor, na linha dele: digitar por cima só anda.
+    closing: Option<(usize, String)>,
+    /// O `:=` que a lista pôs antes do cursor, e o que falta para quem o escreve de novo.
+    assigned: Option<(Pos, &'static str)>,
+    /// Os campos de um trecho pronto que ainda faltam preencher.
+    fields: Option<Fields>,
+    /// Os blocos do arquivo, e a versão dele a que se referem.
+    blocks: (Option<(u64, u64)>, Blocks),
     /// Pedidos feitos neste quadro.
     requests: EditorRequests,
     font: FontId,
@@ -87,6 +152,8 @@ pub struct PasCraftEditorView {
     pub rows: Rows,
     /// Rolagem pedida pelo minimapa.
     jump: Option<f32>,
+    /// Onde o cursor estava e desde quando: ele pisca a partir daí.
+    still: (Option<(u64, u64, Pos)>, f64),
     /// Giro da roda que ainda não completou um passo.
     wheel: f32,
 }
@@ -138,6 +205,33 @@ pub fn state_at(document: &mut Document, index: usize) -> State {
     states.at(buffer.lines(), index, &mut dirty, *language)
 }
 
+/// De quanto em quanto tempo o cursor pisca, em segundos. None: o Windows está com isso desligado.
+fn blink_time() -> Option<f64> {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        safe fn GetCaretBlinkTime() -> u32;
+    }
+    match GetCaretBlinkTime() {
+        0 => Some(0.53),
+        u32::MAX => None,
+        time => Some(f64::from(time) / 1000.0),
+    }
+}
+
+/// A seta depois de um comando que sai de onde está.
+fn arrow(painter: &egui::Painter, center: Pos2, size: f32, kind: JumpKind) {
+    let (up, color) = match kind {
+        JumpKind::Down => (false, theme::added()),
+        JumpKind::Back => (true, theme::added()),
+        JumpKind::Raise => (true, theme::error()),
+    };
+    let (half, side) = (size / 2.0, if up { -1.0 } else { 1.0 });
+    let at = |x: f32, y: f32| center + vec2(x * half, y * half * side);
+    let head = vec![at(-0.85, 0.0), at(0.85, 0.0), at(0.0, 1.0)];
+    painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
+    painter.rect_filled(Rect::from_two_pos(at(-0.35, 0.1), at(0.35, -1.0)), 0.0, color);
+}
+
 /// O que está em um ponto da tela.
 struct Hit {
     pos: Pos,
@@ -146,14 +240,51 @@ struct Hit {
 }
 
 impl PasCraftEditorView {
-    fn update_rows(&mut self, document: &Document) {
-        let limit = self.rows.limit();
-        self.rows.update((document.id, document.buffer.revision), document.buffer.lines(), limit);
+    fn update_rows(&mut self, document: &mut Document) {
+        self.lay_rows(document, self.rows.limit());
+    }
+
+    fn lay_rows(&mut self, document: &mut Document, limit: Option<usize>) {
+        let version = (document.id, document.buffer.revision);
+        if self.blocks.0 != Some(version) {
+            let pascal = document.language == Language::Pascal;
+            let blocks = if pascal { Blocks::new(document.buffer.lines()) } else { Blocks::default() };
+            self.blocks = (Some(version), blocks);
+        }
+        let blocks = &self.blocks.1;
+        let line = document.buffer.cursor().line;
+        self.open_folds(&mut document.buffer, line);
+        let folds = document.buffer.folded.iter().filter_map(|line| blocks.fold_at(*line));
+        let hidden = folds.map(|f| (f.from + 1, f.to)).collect();
+        self.rows.update(version, document.buffer.lines(), limit, hidden);
+    }
+
+    /// O cursor e a linha em que o programa parou nunca ficam escondidos.
+    fn open_folds(&self, buffer: &mut TextBuffer, line: usize) {
+        let hides = |from: &usize| {
+            self.blocks.1.fold_at(*from).is_some_and(|f| (f.from + 1..=f.to).contains(&line))
+        };
+        buffer.folded.retain(|from| !hides(from));
     }
 
     /// Quanto uma parte da linha anda para o lado, em relação à linha inteira.
     fn shift(&self, galley: &Galley, line: &str, part: &Segment) -> f32 {
         part.indent as f32 * self.char_width - x_of(galley, line, part.from)
+    }
+
+    /// O cursor aparece neste instante. Mexer nele ou escrever o deixa aceso por um tempo.
+    fn caret_on(&mut self, ui: &Ui, document: &Document) -> bool {
+        let (now, focused) = ui.input(|i| (i.time, i.focused));
+        let place = Some((document.id, document.buffer.revision, document.buffer.cursor()));
+        if self.still.0 != place {
+            self.still = (place, now);
+        }
+        // Com outro programa na frente não há por que redesenhar a janela
+        let Some(blink) = blink_time().filter(|_| focused) else { return true };
+        let turns = ((now - self.still.1) / blink).max(0.0);
+        let left = (1.0 - turns.fract()) * blink;
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.01)));
+        (turns as u64).is_multiple_of(2)
     }
 
     /// Distância do começo do texto e linha da tela em que uma posição aparece.
@@ -207,14 +338,18 @@ impl PasCraftEditorView {
         });
         self.char_width = char_width;
         let limit = options.wrap.then_some(options.margin);
-        self.rows.update(
-            (document.id, document.buffer.revision),
-            document.buffer.lines(),
-            limit,
-        );
+        if !options.folding {
+            document.buffer.folded.clear();
+        }
+        self.lay_rows(document, limit);
+        if let Some(line) = marks.execution.filter(|line| self.rows.is_hidden(*line)) {
+            self.open_folds(&mut document.buffer, line);
+            self.lay_rows(document, limit);
+        }
         let digits = document.buffer.lines().len().to_string().len().max(3);
         let digits = if options.line_numbers { digits } else { 0 };
-        let gutter = GUTTER_MARKS + digits as f32 * char_width + GUTTER_PADDING * 2.0;
+        let folds = if options.folding { GUTTER_FOLDS } else { 0.0 };
+        let gutter = GUTTER_MARKS + digits as f32 * char_width + GUTTER_PADDING * 2.0 + folds;
         if ui.rect_contains_pointer(ui.max_rect()) {
             self.wheel += ui.input(|i| i.zoom_delta()).ln();
             let steps = (self.wheel / 0.1).trunc();
@@ -262,7 +397,13 @@ impl PasCraftEditorView {
                     && let Some(pos) = response.interact_pointer_pos().filter(|p| in_gutter(*p))
                 {
                     let row = ((pos.y - text.y) / row).max(0.0) as usize;
-                    self.requests.breakpoint = Some(self.rows.line_at(row).0);
+                    let line = self.rows.line_at(row).0;
+                    let on_box = pos.x > clip.left() + gutter - GUTTER_FOLDS - 3.0;
+                    if options.folding && on_box && self.blocks.1.fold_at(line).is_some() {
+                        self.requests.command = Some(Command::ToggleFold(Some(line)));
+                    } else {
+                        self.requests.breakpoint = Some(line);
+                    }
                 }
                 let mut moved = std::mem::take(reveal);
                 if moved {
@@ -308,11 +449,12 @@ impl PasCraftEditorView {
                         );
                     });
                     let page = ((clip.height() / row) as usize).saturating_sub(1).max(1);
-                    moved |= self.keyboard(ui, document, page, options.indent);
+                    moved |= self.keyboard(ui, document, page, options, marks.templates);
                 }
 
                 self.update_rows(document);
-                let fixed = self.paint(ui, document, text, row, gutter, response.has_focus(), marks, options);
+                let caret_on = response.has_focus() && self.caret_on(ui, document);
+                let fixed = self.paint(ui, document, text, row, gutter, caret_on, marks, options);
                 if fixed.is_some() {
                     self.requests.command = fixed;
                     response.request_focus();
@@ -327,11 +469,23 @@ impl PasCraftEditorView {
                     self.completion = None;
                 }
                 if let Some(list) = &mut self.completion
-                    && list.show(ui, caret, char_width, document)
+                    && list.show(ui, caret, char_width, document, (options.list_width, options.list_rows))
                 {
+                    self.closing = list.closing.take();
+                    self.assigned = list.assigned.take().map(|pos| (pos, ASSIGN));
+                    let chosen = list.chosen.take();
                     self.completion = None;
+                    if let Some(name) = chosen {
+                        self.choose_template(&mut document.buffer, &name, options.indent, marks.templates);
+                        moved = true;
+                    }
                     response.request_focus();
                     ui.ctx().request_repaint();
+                }
+                let resized = self.completion.as_mut().and_then(|list| list.resized.take());
+                if resized.is_some() {
+                    self.requests.list_size = resized;
+                    response.request_focus();
                 }
                 if moved {
                     // A calha cobre o começo da área visível
@@ -464,13 +618,27 @@ impl PasCraftEditorView {
     }
 
     /// Devolve verdadeiro se a tela precisa acompanhar o cursor.
-    fn keyboard(&mut self, ui: &Ui, document: &mut Document, page: usize, indent: usize) -> bool {
+    fn keyboard(
+        &mut self,
+        ui: &Ui,
+        document: &mut Document,
+        page: usize,
+        options: &EditorOptions,
+        own: &[Template],
+    ) -> bool {
+        let indent = options.indent;
         let mut moved = false;
         for event in ui.input(|i| i.events.clone()) {
             if let Some(list) = &mut self.completion {
                 let (used, open) = list.key(&event, document);
                 if !open {
+                    self.closing = list.closing.take();
+                    self.assigned = list.assigned.take().map(|pos| (pos, ASSIGN));
+                    let chosen = list.chosen.take();
                     self.completion = None;
+                    if let Some(name) = chosen {
+                        self.choose_template(&mut document.buffer, &name, indent, own);
+                    }
                 }
                 if used {
                     moved = true;
@@ -478,6 +646,14 @@ impl PasCraftEditorView {
                 }
             }
             let buffer = &mut document.buffer;
+            if self.type_over(&event, buffer) {
+                moved = true;
+                continue;
+            }
+            if self.next_field(&event, buffer) || options.templates && self.template(&event, buffer, indent, own) {
+                moved = true;
+                continue;
+            }
             let mut keep_x = false;
             let handled = match event {
                 Event::Text(text) | Event::Ime(ImeEvent::Commit(text)) => {
@@ -532,6 +708,155 @@ impl PasCraftEditorView {
         moved
     }
 
+    /// O `:=` já veio com a propriedade: quem o escreve de novo não o repete, e um ponto o tira.
+    fn assign_over(&mut self, event: &Event, buffer: &mut TextBuffer) -> bool {
+        let Some((pos, rest)) = self.assigned else { return false };
+        let Event::Text(text) = event else { return false };
+        self.assigned = None;
+        let before = buffer.lines().get(pos.line).and_then(|line| line.get(..pos.byte));
+        if buffer.cursor() != pos || buffer.selection().is_some() || !before.is_some_and(|b| b.ends_with(ASSIGN)) {
+            return false;
+        }
+        let left = [rest, rest.trim_start()].into_iter().find_map(|rest| rest.strip_prefix(text.as_str()));
+        if let Some(left) = left {
+            self.assigned = (!left.is_empty()).then_some((pos, left));
+            return true;
+        }
+        if matches!(text.as_str(), "." | "[") && rest == ASSIGN {
+            buffer.replace(Pos::new(pos.line, pos.byte - ASSIGN.len()), pos, "");
+        }
+        false
+    }
+
+    /// `('` e `');` vieram com a lista: escrever o fim, ou Tab, passa por eles em vez de repetir.
+    fn type_over(&mut self, event: &Event, buffer: &mut TextBuffer) -> bool {
+        if self.assign_over(event, buffer) {
+            return true;
+        }
+        let Some((line, rest)) = &mut self.closing else { return false };
+        let cursor = buffer.cursor();
+        let after = &buffer.lines()[cursor.line.min(buffer.lines().len() - 1)][cursor.byte..];
+        if cursor.line != *line || buffer.selection().is_some() || !after.ends_with(rest.as_str()) {
+            self.closing = None;
+            return false;
+        }
+        let steps = match event {
+            Event::Text(text) if after == rest.as_str() && rest.starts_with(text.as_str()) => text.len(),
+            Event::Key { key: Key::Tab, pressed: true, modifiers: Modifiers::NONE, .. } => after.len(),
+            _ => return false,
+        };
+        if steps == 0 {
+            return false;
+        }
+        buffer.move_to(Pos::new(cursor.line, cursor.byte + steps), false);
+        match steps < rest.len() {
+            true => drop(rest.drain(..steps)),
+            false => self.closing = None,
+        }
+        true
+    }
+
+    /// `try` e Enter ou Tab viram o bloco inteiro.
+    fn template(&mut self, event: &Event, buffer: &mut TextBuffer, indent: usize, own: &[Template]) -> bool {
+        let Event::Key { key: key @ (Key::Enter | Key::Tab), pressed: true, modifiers: Modifiers::NONE, .. } = event
+        else {
+            return false;
+        };
+        if buffer.selection().is_some() || buffer.read_only {
+            return false;
+        }
+        let found = expand(buffer.lines(), buffer.cursor(), indent, *key == Key::Enter, own);
+        found.map(|found| self.put_template(buffer, found)).is_some()
+    }
+
+    /// O que Ctrl+J faz: um nome já escrito vira o template, e sem ele vem a lista.
+    pub fn insert_template(&mut self, document: &mut Document, indent: usize, own: &[Template]) {
+        let buffer = &mut document.buffer;
+        if buffer.read_only || document.language != Language::Pascal {
+            return;
+        }
+        if let Some((_, to)) = buffer.selection() {
+            buffer.move_to(to, false);
+        }
+        let cursor = buffer.cursor();
+        let line = &buffer.lines()[cursor.line];
+        let word = line[word_start(line, cursor.byte)..cursor.byte].to_owned();
+        match insert(buffer.lines(), cursor, &word, indent, own) {
+            Some(found) => {
+                self.completion = None;
+                self.put_template(buffer, found);
+            }
+            None => self.completion = PasCraftCompletionView::templates(document, all(own)),
+        }
+    }
+
+    fn choose_template(&mut self, buffer: &mut TextBuffer, name: &str, indent: usize, own: &[Template]) {
+        if let Some(found) = insert(buffer.lines(), buffer.cursor(), name, indent, own) {
+            self.put_template(buffer, found);
+        }
+    }
+
+    fn put_template(&mut self, buffer: &mut TextBuffer, found: Expansion) {
+        buffer.replace(found.start, found.end, &found.text);
+        let lines = buffer.lines();
+        let mut next: Vec<(Place, String)> = Vec::new();
+        for (from, to) in &found.fields {
+            next.push((Place::from_end(*from, lines), lines[from.line][from.byte..to.byte].to_owned()));
+        }
+        // Preencher um campo muda só o que vem depois dele
+        let after = found.fields.last().is_none_or(|(from, _)| *from < found.last);
+        let last = if after { Place::from_end(found.last, lines) } else { Place::FromStart(found.last) };
+        buffer.move_to(found.last, false);
+        if !next.is_empty() {
+            self.fields = Some(Fields { now: None, filled: Vec::new(), next, last, line: found.last.line });
+            self.advance(buffer, false);
+        }
+    }
+
+    /// Tab vai para o próximo campo, e Enter para o fim deles.
+    fn next_field(&mut self, event: &Event, buffer: &mut TextBuffer) -> bool {
+        let Some(fields) = &self.fields else { return false };
+        let Event::Key { key, pressed: true, modifiers: Modifiers::NONE, .. } = event else { return false };
+        if *key == Key::Escape || buffer.cursor().line != fields.line {
+            self.fields = None;
+            return false;
+        }
+        matches!(key, Key::Tab | Key::Enter) && self.advance(buffer, *key == Key::Enter)
+    }
+
+    fn advance(&mut self, buffer: &mut TextBuffer, finish: bool) -> bool {
+        let Some(fields) = &mut self.fields else { return false };
+        let cursor = buffer.cursor();
+        if let Some((text, from)) = fields.now.take()
+            && cursor.line == from.line
+            && let Some(written) = buffer.lines()[cursor.line].get(from.byte..cursor.byte)
+            && written != text
+        {
+            fields.filled.push((text, written.to_owned()));
+        }
+        while let Some((pos, end)) = fields.waiting(buffer.lines()).first().copied() {
+            // Os que mudaram antes deste ficam para trás
+            let lines = buffer.lines();
+            let at = fields.next.iter().position(|(place, _)| place.pos(lines) == Some(pos));
+            let Some((_, text)) = fields.next.drain(..=at.unwrap_or(0)).next_back() else { break };
+            let end = Pos::new(pos.line, end);
+            if let Some((_, written)) = fields.filled.iter().find(|(before, _)| *before == text) {
+                buffer.replace(pos, end, written);
+            } else if !finish {
+                fields.line = pos.line;
+                fields.now = Some((text, pos));
+                buffer.select(pos, end);
+                return true;
+            }
+        }
+        let last = fields.last.pos(buffer.lines());
+        self.fields = None;
+        if let Some(last) = last {
+            buffer.move_to(last, false);
+        }
+        last.is_some()
+    }
+
     fn vertical(&mut self, ui: &Ui, document: &mut Document, step: usize, up: bool, extend: bool) {
         // Uma tecla anterior deste mesmo quadro pode ter mudado o texto
         self.update_rows(document);
@@ -557,7 +882,7 @@ impl PasCraftEditorView {
         text: Pos2,
         row: f32,
         gutter: f32,
-        focused: bool,
+        caret_on: bool,
         marks: &EditorMarks,
         options: &EditorOptions,
     ) -> Option<Command> {
@@ -567,7 +892,10 @@ impl PasCraftEditorView {
         let visible = |y: f32| ((y - text.y) / row).max(0.0) as usize;
         let first = self.rows.line_at(visible(clip.top())).0;
         let last = self.rows.line_at(visible(clip.bottom())).0.min(count - 1);
-        let text_clip = Rect::from_min_max(pos2(clip.left() + gutter, clip.top()), clip.max);
+        let folds = if options.folding { GUTTER_FOLDS } else { 0.0 };
+        // Uma folga para a linha dos blocos que começam na primeira coluna
+        let text_clip = Rect::from_min_max(pos2(clip.left() + gutter - 4.0, clip.top()), clip.max);
+        let waiting = self.fields.as_ref().map(|f| f.waiting(document.buffer.lines())).unwrap_or_default();
         let painter = ui.painter().with_clip_rect(clip);
         let code = ui.painter().with_clip_rect(text_clip);
         let cursor = document.buffer.cursor();
@@ -586,7 +914,7 @@ impl PasCraftEditorView {
             code.vline(x, clip.y_range(), egui::Stroke::new(1.0, theme::border()));
         }
         let mut shapes = Vec::new();
-        for index in first..=last {
+        for index in (first..=last).filter(|index| !self.rows.is_hidden(*index)) {
             let state = state_at(document, index);
             let line = &document.buffer.lines()[index];
             let parts = segments(line, self.rows.limit());
@@ -632,7 +960,12 @@ impl PasCraftEditorView {
                         Rect::from_min_max(pos2(x(start), top), pos2(x(end) + more, top + row));
                     code.rect_filled(rect, 0.0, theme::selection());
                 }
-                if index == cursor.line && focused && number == cursor_part {
+                for (pos, end) in waiting.iter().filter(|(pos, _)| pos.line == index) {
+                    let rect = Rect::from_min_max(pos2(x(pos.byte), top + 1.0), pos2(x(*end), top + row - 1.0));
+                    let border = egui::Stroke::new(1.0, theme::accent().gamma_multiply(0.7));
+                    code.rect(rect, 2.0, theme::selection().gamma_multiply(0.5), border, egui::StrokeKind::Outside);
+                }
+                if index == cursor.line && caret_on && number == cursor_part {
                     let caret = Rect::from_min_size(pos2(x(cursor.byte), top), vec2(2.0, row));
                     code.rect_filled(caret, 0.0, theme::caret());
                 }
@@ -656,8 +989,35 @@ impl PasCraftEditorView {
                     code.with_clip_rect(cut.intersect(text_clip))
                 };
                 shown.galley(pos2(left, top + offset), galley.clone(), theme::caret());
+                let jumps = self.blocks.1.jumps.iter().filter(|j| options.jumps && j.at.line == index);
+                let mut after = x(line.len());
+                for jump in jumps.filter(|j| segment_of(&parts, j.at.byte.min(line.len())) == number) {
+                    // Com mais código ou um comentário depois, vai para o fim da linha
+                    let last = line.get(jump.at.byte..).is_none_or(|rest| rest.trim().is_empty());
+                    let from = if last { x(jump.at.byte) } else { after + self.char_width * 0.5 };
+                    let size = (row * 0.62).round();
+                    arrow(&code, pos2(from + 3.0 + size / 2.0, top + row / 2.0), size, jump.kind);
+                    after = from + size;
+                }
+                let folded = last_part && document.buffer.folded.contains(&index)
+                    && self.blocks.1.fold_at(index).is_some();
+                if folded {
+                    let at = pos2(x(line.len()) + self.char_width, top + 2.0);
+                    let rect = Rect::from_min_size(at, vec2(self.char_width * 3.0, row - 4.0));
+                    let id = ui.scope_id().with(("folded", document.id, index));
+                    let more = ui.interact(rect.intersect(text_clip), id, Sense::click_and_drag());
+                    let more = more.on_hover_text("Abrir").on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let color = if more.hovered() { theme::accent() } else { theme::weak_text() };
+                    let border = egui::Stroke::new(1.0, color);
+                    code.rect_stroke(rect, 2.0, border, egui::StrokeKind::Inside);
+                    code.text(rect.center(), Align2::CENTER_CENTER, "...", self.font.clone(), color);
+                    if more.clicked() {
+                        chosen = Some(Command::ToggleFold(Some(index)));
+                    }
+                }
                 if last_part && options.inline_problems {
-                    let from = pos2(x(line.len()) + self.char_width * 3.0, top);
+                    let space = if folded { 7.0 } else { 3.0 };
+                    let from = pos2(x(line.len()) + self.char_width * space, top);
                     let place = Rect::from_min_max(from, pos2(clip.right() - 14.0, top + row));
                     let pressed = self.inline_problem(ui, &code, place, index, document, marks.fixes);
                     chosen = pressed.or(chosen);
@@ -667,7 +1027,7 @@ impl PasCraftEditorView {
             if marks.line_changes
                 && let Some(color) = theme::line_change(document.changes.of(index))
             {
-                let at = pos2(clip.left() + gutter - 6.0, top);
+                let at = pos2(clip.left() + gutter - folds - 6.0, top);
                 painter.rect_filled(Rect::from_min_size(at, vec2(3.0, height)), 0.0, color);
             }
             if let Some((_, valid)) = marks.breakpoints.iter().find(|(line, _)| *line == index) {
@@ -683,7 +1043,7 @@ impl PasCraftEditorView {
             }
             let current = index == cursor.line;
             painter.text(
-                pos2(clip.left() + gutter - GUTTER_PADDING, top + row / 2.0),
+                pos2(clip.left() + gutter - folds - GUTTER_PADDING, top + row / 2.0),
                 Align2::RIGHT_CENTER,
                 index + 1,
                 FontId::monospace(options.font_size - 1.0),
@@ -695,7 +1055,59 @@ impl PasCraftEditorView {
             );
         }
         painter.set(bands, egui::Shape::Vec(shapes));
+        let middle = |line: usize| text.y + (self.rows.first(line) as f32 + 0.5) * row;
+        if options.guides {
+            self.paint_guides(&code, document, text.x, first..=last, &middle);
+        }
+        if options.folding {
+            let x = (clip.left() + gutter - 9.0).round() + 0.5;
+            let stroke = egui::Stroke::new(1.0, theme::line_number());
+            for fold in self.blocks.1.folds.iter().filter(|f| (first..=last).contains(&f.from)) {
+                if self.rows.is_hidden(fold.from) {
+                    continue;
+                }
+                let folded = document.buffer.folded.contains(&fold.from);
+                let center = pos2(x, middle(fold.from).round() + 0.5);
+                let area = Rect::from_center_size(center, Vec2::splat(9.0));
+                painter.rect(area, 0.0, theme::background(), stroke, egui::StrokeKind::Middle);
+                painter.hline(x - 2.5..=x + 2.5, center.y, egui::Stroke::new(1.0, theme::text()));
+                if folded {
+                    painter.vline(x, center.y - 2.5..=center.y + 2.5, egui::Stroke::new(1.0, theme::text()));
+                }
+            }
+        }
         chosen
+    }
+
+    /// Uma linha de cada begin até o end dele, na coluna em que a linha dele começa.
+    fn paint_guides(
+        &self,
+        painter: &egui::Painter,
+        document: &Document,
+        left: f32,
+        shown: std::ops::RangeInclusive<usize>,
+        middle: &dyn Fn(usize) -> f32,
+    ) {
+        let lines = document.buffer.lines();
+        let half = self.origin.map_or(8.0, |(_, cell)| cell.y / 2.0);
+        for block in &self.blocks.1.blocks {
+            let (from, to) = (block.from.line, block.to.line);
+            if from == to || from > *shown.end() || to < *shown.start() || self.rows.is_hidden(from) {
+                continue;
+            }
+            let start = lines[from].len() - lines[from].trim_start().len();
+            let tabs = lines[from][..start].matches('\t').count();
+            let x = left + (start + tabs * 3) as f32 * self.char_width - 2.5;
+            let stroke = egui::Stroke::new(1.0, theme::guide(block.level));
+            // Em `if A then begin` o traço começa embaixo da linha
+            let first = block.from.byte == start;
+            let (top, bottom) = (middle(from) + if first { 3.0 - half } else { half }, middle(to) + half - 3.0);
+            painter.vline(x, top..=bottom, stroke);
+            painter.hline(x..=x + 4.0, bottom, stroke);
+            if first {
+                painter.hline(x..=x + 4.0, top, stroke);
+            }
+        }
     }
 
     /// O erro ou aviso da linha, desenhado depois do código, com os botões que o resolvem.
@@ -789,6 +1201,12 @@ fn problem_range(problem: &Message, line: &str) -> (usize, usize) {
         start = line[..start].trim_end_matches(word).len();
         return (start, line.trim_end().len());
     }
+    // Uma unit com pontos no nome conta inteira
+    let full = &rest[..rest.find(|c| !word(c) && c != '.').unwrap_or(rest.len())];
+    let full = full.trim_end_matches('.');
+    if full.contains('.') && problem.text.contains(full) {
+        return (start, start + full.len());
+    }
     (start, start + length.max(single))
 }
 
@@ -844,6 +1262,16 @@ fn key_pressed(buffer: &mut TextBuffer, key: Key, modifiers: Modifiers, indent: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn underlines_the_whole_unit_name() {
+        let line = "  Teste.View.Clientes, Outra;";
+        let mut problem = Message::new(Severity::Warning, "A unit Teste.View.Clientes não é usada.");
+        problem.column = 3;
+        assert_eq!(problem_range(&problem, line), (2, 21));
+        problem.text = "Identifier not found \"Teste\"".into();
+        assert_eq!(problem_range(&problem, line), (2, 7));
+    }
 
     #[test]
     fn finds_the_expression_under_the_mouse() {

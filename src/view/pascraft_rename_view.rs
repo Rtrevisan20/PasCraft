@@ -1,4 +1,4 @@
-//! View: a janela que troca o nome de um formulário ou do arquivo de uma unit.
+//! View: a janela que troca o nome de um formulário, do arquivo de uma unit ou do projeto.
 
 use std::path::PathBuf;
 
@@ -13,6 +13,8 @@ pub enum Target {
     Form,
     /// O arquivo .pas, e a unit junto.
     Unit,
+    /// O .lpi, o programa e o executável.
+    Project,
 }
 
 pub struct Draft {
@@ -36,6 +38,11 @@ impl PasCraftRenameView {
         let old = unit.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         self.draft = Some(Draft { target: Target::Unit, unit, name: old.clone(), old, checked: None });
         self.focus = true;
+    }
+
+    pub fn open_project(&mut self, file: PathBuf) {
+        self.open_unit(file);
+        self.draft.iter_mut().for_each(|draft| draft.target = Target::Project);
     }
 
     /// `name`: o nome já escrito no Inspetor, ou None para partir do atual.
@@ -62,6 +69,7 @@ impl PasCraftRenameView {
         let (mut open, mut done) = (true, false);
         let title = match draft.target {
             Target::Form => draft.old.clone(),
+            Target::Project => format!("o projeto {}", draft.old),
             Target::Unit => draft.unit.file_name().unwrap_or_default().to_string_lossy().into(),
         };
         egui::Window::new(format!("Renomear {title}"))
@@ -89,6 +97,7 @@ impl PasCraftRenameView {
                 if draft.checked.as_ref().is_none_or(|(name, _)| *name != draft.name) {
                     let problem = match draft.target {
                         Target::Form => workspace.check_rename(&draft.unit, &draft.name).err(),
+                        Target::Project => workspace.check_project_name(&draft.unit, &draft.name).err(),
                         Target::Unit => workspace.check_unit_name(&draft.unit, &draft.name).err(),
                     };
                     draft.checked = Some((draft.name.clone(), problem));
@@ -100,6 +109,11 @@ impl PasCraftRenameView {
                         Target::Form => format!(
                             "A classe passa a ser T{}. O nome muda no projeto todo, e os \
                              arquivos mudados são salvos.",
+                            draft.name
+                        ),
+                        Target::Project => format!(
+                            "O projeto, o programa e o executável passam a se chamar {}. A pasta \
+                             não muda, e os arquivos abertos são salvos.",
                             draft.name
                         ),
                         Target::Unit => format!(
@@ -123,6 +137,7 @@ impl PasCraftRenameView {
                         commands.push(match draft.target {
                             Target::Form => Command::RenameForm { unit, name },
                             Target::Unit => Command::RenameUnit { unit, name },
+                            Target::Project => Command::RenameProject { project: unit, name },
                         });
                         done = true;
                     }
