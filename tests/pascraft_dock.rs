@@ -136,6 +136,13 @@ fn closing_the_results_ends_the_search() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// O painel aberto por cima do editor some alguns quadros depois do clique fora dele.
+fn leave(window: &mut Window) {
+    for _ in 0..5 {
+        window.frame(vec![]);
+    }
+}
+
 fn pin(window: &mut Window, place: Place) {
     window.click(pos2(place.right - 42.0, place.top + 21.0));
 }
@@ -171,6 +178,7 @@ fn hidden_panels_open_over_the_editor() {
     assert_eq!(window.view.dock.over, Some(Panel::Palette));
     let at = window.at(64.0, 80.0);
     window.click(at);
+    leave(&mut window);
     assert_eq!(window.view.dock.over, None);
     assert_eq!(window.position("Button1"), (64, 80));
 
@@ -210,6 +218,7 @@ fn hidden_panels_open_over_the_editor() {
                 close(&mut window, over);
             }
         }
+        leave(&mut window);
         window.settle();
         assert!(window.lfm().contains(&format!("'{tag}'")), "{tag}: {}", window.lfm());
         assert_eq!(window.view.dock.over, None);

@@ -21,5 +21,6 @@ pub mod pascraft_rename_view;
 pub mod pascraft_shortcuts_view;
 pub mod pascraft_structure_view;
 pub mod pascraft_theme;
+pub mod pascraft_unit_finder_view;
 pub mod pascraft_welcome_view;
 pub mod pascraft_widgets;

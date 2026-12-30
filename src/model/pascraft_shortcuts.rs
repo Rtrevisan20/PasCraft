@@ -79,7 +79,9 @@ impl Chord {
             return Some("Use Ctrl, Alt ou uma tecla de F1 a F12.".into());
         }
         let system = self.alt && !self.ctrl && self.key == "F4";
-        if self.ctrl && !self.alt && EDITOR.contains(&self.key.as_str()) || system {
+        // Com Shift, o A é da busca de units, como no Delphi
+        let editor = EDITOR.contains(&self.key.as_str()) && !(self.shift && self.key == "A");
+        if self.ctrl && !self.alt && editor || system {
             return Some(format!("{} já é usado pelo editor ou pelo Windows.", self.label()));
         }
         None
@@ -153,6 +155,7 @@ shortcuts! {
     Complete       "Código"     "Autocompletar"                        "Ctrl+Space"      "Ctrl+Space"      "Ctrl+Space"
     Declaration    "Código"     "Ir para a declaração"                 "Alt+Up"          "Alt+Up"          "F12"
     Counterpart    "Código"     "Ir entre a declaração e o corpo"      "Ctrl+Shift+Up"   "Ctrl+Shift+Up"   "Ctrl+Shift+Up"
+    FindUnit       "Código"     "Procurar unit"                        "Ctrl+Shift+A"    "Ctrl+Shift+A"    "Ctrl+Shift+A"
     Back           "Código"     "Voltar"                               "Alt+Left"        "Alt+Left"        "Alt+Left"
     Bigger         "Código"     "Aumentar a letra"                     "Ctrl+Plus"       "Ctrl+Plus"       "Ctrl+Plus"
     Smaller        "Código"     "Diminuir a letra"                     "Ctrl+Minus"      "Ctrl+Minus"      "Ctrl+Minus"

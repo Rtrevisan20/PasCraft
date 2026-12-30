@@ -66,6 +66,7 @@ pub fn context(ui: &mut Ui, buffer: &mut TextBuffer, shortcuts: &Shortcuts) -> (
         &[
             (Shortcut::Declaration, "Ir para a declaração"),
             (Shortcut::Counterpart, "Ir entre a declaração e o corpo"),
+            (Shortcut::FindUnit, "Procurar unit..."),
         ],
     ] {
         ui.separator();

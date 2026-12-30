@@ -27,6 +27,7 @@ use super::pascraft_welcome_view::{Choice, PasCraftWelcomeView};
 use super::pascraft_widgets::{
     bar, bold, card, file_icon, icon_button, list_row, primary_button, tab,
 };
+use super::pascraft_unit_finder_view::PasCraftUnitFinderView;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_debugger::Step;
@@ -67,6 +68,7 @@ pub struct PasCraftMainView {
     pub new_unit: PasCraftNewUnitView,
     pub rename: PasCraftRenameView,
     pub remove: PasCraftRemoveView,
+    pub find_unit: PasCraftUnitFinderView,
     pub project_options: PasCraftProjectView,
     /// O projeto do último quadro.
     last_project: Option<PathBuf>,
@@ -143,6 +145,7 @@ impl PasCraftMainView {
             new_unit: PasCraftNewUnitView::default(),
             rename: PasCraftRenameView::default(),
             remove: PasCraftRemoveView::default(),
+            find_unit: PasCraftUnitFinderView::default(),
             project_options: PasCraftProjectView::default(),
             last_project: None,
             tab_places: Vec::new(),
@@ -246,6 +249,8 @@ impl PasCraftMainView {
             self.packages.open = false;
         } else if self.remove.draft.is_some() {
             self.remove.draft = None;
+        } else if self.find_unit.draft.is_some() {
+            self.find_unit.draft = None;
         } else if self.rename.draft.is_some() {
             self.rename.draft = None;
         } else if self.new_unit.draft.is_some() {
@@ -342,6 +347,7 @@ impl PasCraftMainView {
                 item(ui, "Procurar no projeto...", has_document, Shortcut::FindInProject);
                 ui.separator();
                 item(ui, "Autocompletar", code, Shortcut::Complete);
+                item(ui, "Procurar unit...", code, Shortcut::FindUnit);
                 item(ui, "Ir para a declaração", code, Shortcut::Declaration);
                 item(ui, "Ir entre a declaração e o corpo", code, Shortcut::Counterpart);
                 item(ui, "Voltar", code, Shortcut::Back);
@@ -1366,6 +1372,10 @@ impl PasCraftMainView {
             self.workspace.options.options.projects = Some(folder);
             self.new_project.draft = None;
         }
+        if self.keys.contains(&Shortcut::FindUnit) && !form && !self.on_welcome {
+            self.find_unit.open(&mut self.workspace);
+        }
+        self.find_unit.show(ui.ctx(), &self.workspace, &mut commands);
         self.new_unit.show(ui.ctx(), &self.workspace, &mut commands);
         self.rename.show(ui.ctx(), &self.workspace, &mut commands);
         self.remove.show(ui.ctx(), &mut commands);

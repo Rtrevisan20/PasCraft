@@ -26,5 +26,7 @@ pub mod pascraft_session;
 pub mod pascraft_settings;
 pub mod pascraft_shortcuts;
 pub mod pascraft_text;
+pub mod pascraft_unit_index;
 pub mod pascraft_unit_sync;
+pub mod pascraft_uses;
 pub mod pascraft_wrap;

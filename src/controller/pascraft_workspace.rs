@@ -17,6 +17,7 @@ use super::pascraft_package_manager::PasCraftPackageManager;
 use super::pascraft_plugin_manager::PasCraftPluginManager;
 use super::pascraft_project_search::PasCraftProjectSearch;
 use super::pascraft_session_manager::PasCraftSessionManager;
+use super::pascraft_unit_finder::PasCraftUnitFinder;
 use super::pascraft_versions::{PasCraftVersions, Version};
 use crate::model::pascraft_build_modes::{Platform, change_all};
 use crate::model::pascraft_outputs::{set_platform, split_modes};
@@ -48,6 +49,7 @@ use crate::model::pascraft_unit_sync::{
     add_method, add_to_program, declares, empty_methods, mentions, missing_methods, parent_class,
     add_resource, remove_from_program, rename_names, rename_unit, set_program_title, sync_fields, unit_name, used_units, uses_unit,
 };
+use crate::model::pascraft_uses::{Section, add as add_to_uses, has_sections};
 
 /// O editor dividido em dois. O arquivo ativo fica no lado em que a pessoa está.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -133,6 +135,8 @@ pub enum Command {
     ClearSearch,
     /// Pergunta sobre o código no cursor.
     Ask(Question),
+    /// Põe uma unit no `uses` do arquivo ativo.
+    AddUnit { unit: String, section: Section },
     /// Volta para onde o cursor estava antes de ir a uma declaração.
     Back,
     InstallPackage(PathBuf),
@@ -241,6 +245,10 @@ pub struct PasCraftWorkspace {
     /// Pacotes que os componentes novos pedem e o .lpi ainda não tem.
     new_packages: Vec<PackageRef>,
     assistant: PasCraftAssistant,
+    /// Tudo o que as units do projeto, dos pacotes e do FPC oferecem.
+    pub units: PasCraftUnitFinder,
+    /// Quando adiantar a leitura delas, sem atrapalhar a abertura do projeto.
+    units_due: Option<Instant>,
     check: PasCraftCheck,
     /// Resposta para o editor mostrar, com o documento.
     pub completion: Option<(u64, Completion)>,
@@ -332,6 +340,8 @@ impl PasCraftWorkspace {
             plugin_edit: None,
             new_packages: Vec::new(),
             assistant: PasCraftAssistant::new(lazarus_dir(), wake.clone()),
+            units: PasCraftUnitFinder::new(config, lazarus_dir(), wake.clone()),
+            units_due: None,
             check: PasCraftCheck::new(lazarus_dir(), wake.clone()),
             completion: None,
             history: Vec::new(),
@@ -378,6 +388,7 @@ impl PasCraftWorkspace {
         use_lazarus(Some(folder));
         self.packages.lazarus_changed();
         self.assistant = PasCraftAssistant::new(lazarus_dir(), self.wake.clone());
+        self.units.lazarus_changed(lazarus_dir());
         self.check = PasCraftCheck::new(lazarus_dir(), self.wake.clone());
         self.designer.set_packages(self.packages.refs());
     }
@@ -633,6 +644,7 @@ impl PasCraftWorkspace {
             Command::ReplaceInProject { query, with } => self.replace_in_project(&query, &with),
             Command::ClearSearch => self.search.clear(),
             Command::Ask(question) => self.ask(question),
+            Command::AddUnit { unit, section } => self.add_unit_to_uses(&unit, section),
             Command::Back => {
                 if let Some((file, pos)) = self.history.pop() {
                     self.go_to(&file, pos);
@@ -1071,6 +1083,53 @@ impl PasCraftWorkspace {
         self.assistant.ask(request);
     }
 
+    /// Atualiza o índice das units. `hurry`: a pessoa está esperando por ele.
+    pub fn refresh_units(&mut self, hurry: bool) {
+        self.units_due = None;
+        let Some(document) = self.document().filter(|d| d.language == Language::Pascal) else {
+            return;
+        };
+        let path = document.path.clone();
+        let overlays = self.documents.iter().filter(|d| d.buffer.modified()).map(|d| Overlay {
+            path: d.path.clone(),
+            revision: d.buffer.revision,
+            text: Arc::from(d.buffer.text()),
+        });
+        let overlays = overlays.collect();
+        self.units.refresh(&path, self.project.as_ref(), overlays, hurry);
+    }
+
+    /// Diz por que o arquivo ativo não pode receber uma unit no `uses`.
+    pub fn can_add_unit(&self) -> Result<(), String> {
+        let document = self.document().ok_or("Abra o código que vai usar a unit.")?;
+        if document.language != Language::Pascal || has_extension(&document.path, &["inc"]) {
+            return Err("Só uma unit ou um programa em Pascal tem uses.".into());
+        }
+        if document.buffer.read_only {
+            return Err("Este arquivo é somente leitura.".into());
+        }
+        Ok(())
+    }
+
+    fn add_unit_to_uses(&mut self, unit: &str, section: Section) {
+        let result = self.can_add_unit().and_then(|()| {
+            let code = self.document().map(|d| d.buffer.text()).unwrap_or_default();
+            Ok((add_to_uses(&code, unit, section)?, code))
+        });
+        self.status = match (result, self.active) {
+            (Ok((new, old)), Some(index)) => {
+                replace_changed_part(&mut self.documents[index].buffer, &old, &new);
+                if has_sections(&new) {
+                    format!("{unit} está no uses da {}.", section.title())
+                } else {
+                    format!("{unit} está no uses.")
+                }
+            }
+            (Err(problem), _) => problem,
+            _ => return,
+        };
+    }
+
     /// Pergunta de novo o que não será compilado, se um código na tela mudou.
     fn ask_inactive(&mut self) {
         if self.assistant.busy() {
@@ -1463,6 +1522,7 @@ impl PasCraftWorkspace {
         });
         self.activate(self.documents.len() - 1);
         self.ask(Question::WarmUp);
+        self.units_due = Some(Instant::now() + Duration::from_secs(2));
     }
 
     fn activate(&mut self, index: usize) {
@@ -2694,6 +2754,10 @@ impl PasCraftWorkspace {
         self.poll_debugger();
         self.poll_plugins();
         self.poll_assistant();
+        self.units.poll();
+        if self.units_due.is_some_and(|due| due <= Instant::now()) {
+            self.refresh_units(false);
+        }
         self.ask_inactive();
         self.poll_check();
         self.search.poll();

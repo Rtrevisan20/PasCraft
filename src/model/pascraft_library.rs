@@ -42,6 +42,7 @@ enum Version {
 pub struct Library {
     /// Nome em minúsculas e arquivo.
     units: HashMap<String, PathBuf>,
+    fpc_source: PathBuf,
     includes: HashMap<String, PathBuf>,
     /// As do projeto e dos pacotes, onde arquivos aparecem e somem.
     folders: Vec<PathBuf>,
@@ -58,7 +59,12 @@ pub struct Library {
 impl Library {
     /// `folders`: as do projeto e dos pacotes, que têm prioridade sobre o FPC.
     pub fn new(folders: &[PathBuf], fpc_source: &Path, defines: Vec<String>) -> Self {
-        let mut library = Self { defines, folders: folders.to_vec(), ..Default::default() };
+        let mut library = Self {
+            defines,
+            folders: folders.to_vec(),
+            fpc_source: fpc_source.to_owned(),
+            ..Default::default()
+        };
         for folder in folders {
             library.add_folder(folder);
         }
@@ -150,6 +156,19 @@ impl Library {
             self.names = None;
         }
         true
+    }
+
+    /// O arquivo de cada unit.
+    pub fn sources(&self) -> impl Iterator<Item = &PathBuf> {
+        self.units.values()
+    }
+
+    pub fn fpc_source(&self) -> &Path {
+        &self.fpc_source
+    }
+
+    pub fn defines(&self) -> &[String] {
+        &self.defines
     }
 
     pub fn path(&self, unit: &str) -> Option<&PathBuf> {

@@ -92,7 +92,7 @@ impl PasCraftAssistant {
 
 /// O que muda as pastas onde o código é procurado.
 #[derive(PartialEq)]
-struct Setup {
+pub(super) struct Setup {
     folders: Vec<PathBuf>,
     /// As units do projeto: uma nova pode ter o nome de outra do FPC.
     files: Vec<PathBuf>,
@@ -102,11 +102,11 @@ struct Setup {
 }
 
 impl Setup {
-    fn new(request: &Request) -> Self {
-        let mut folders = vec![request.path.parent().unwrap_or(Path::new("")).to_owned()];
+    pub(super) fn new(path: &Path, project: Option<&Project>) -> Self {
+        let mut folders = vec![path.parent().unwrap_or(Path::new("")).to_owned()];
         let (mut files, mut packages, mut defines) = (Vec::new(), Vec::new(), Vec::new());
         let mut platform = Platform::default();
-        if let Some(project) = &request.project {
+        if let Some(project) = project {
             folders.insert(0, project.folder().to_owned());
             folders.extend(project.units.iter().filter_map(|u| Some(u.parent()?.to_owned())));
             folders.extend(project.unit_paths.iter().chain(&project.include_paths).cloned());
@@ -125,7 +125,11 @@ impl Setup {
         Self { folders: unique, files, packages, defines, platform }
     }
 
-    fn library(&self, lazarus: &Path) -> Library {
+    pub(super) fn platform_name(&self) -> &'static str {
+        if self.platform == Platform::Win32 { "win32" } else { "win64" }
+    }
+
+    pub(super) fn library(&self, lazarus: &Path) -> Library {
         let packages = PackageFinder::for_user(lazarus).for_platform(self.platform).resolve(&self.packages);
         let mut folders = self.folders.clone();
         folders.extend(packages.sources);
@@ -148,7 +152,7 @@ impl Setup {
 fn work(lazarus: &Path, requests: &Receiver<Request>, answers: &Sender<Answer>, wake: &Wake) {
     let mut current: Option<(Setup, Library)> = None;
     while let Ok(request) = requests.recv() {
-        let setup = Setup::new(&request);
+        let setup = Setup::new(&request.path, request.project.as_ref());
         if current.as_ref().is_none_or(|(old, _)| *old != setup) {
             let library = setup.library(lazarus);
             current = Some((setup, library));

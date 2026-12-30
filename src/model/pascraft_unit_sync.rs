@@ -8,18 +8,18 @@ use std::ops::Range;
 use super::pascraft_design::Component;
 use super::pascraft_highlight::{Kind, Language, State, tokens};
 
-struct Token<'a> {
-    text: &'a str,
-    range: Range<usize>,
+pub(super) struct Token<'a> {
+    pub(super) text: &'a str,
+    pub(super) range: Range<usize>,
 }
 
 impl Token<'_> {
-    fn is(&self, word: &str) -> bool {
+    pub(super) fn is(&self, word: &str) -> bool {
         self.text.eq_ignore_ascii_case(word)
     }
 }
 
-fn code_tokens(source: &str) -> Vec<Token<'_>> {
+pub(super) fn code_tokens(source: &str) -> Vec<Token<'_>> {
     let mut result = Vec::new();
     let mut state = State::Code;
     let mut offset = 0;
@@ -81,7 +81,7 @@ fn find_class(tokens: &[Token], class: &str) -> Option<FormClass> {
 }
 
 /// Aplica as trocas de trás para a frente, para as posições continuarem valendo.
-fn apply(source: &str, mut changes: Vec<(Range<usize>, String)>) -> String {
+pub(super) fn apply(source: &str, mut changes: Vec<(Range<usize>, String)>) -> String {
     changes.sort_by_key(|(range, _)| std::cmp::Reverse((range.start, range.end)));
     let mut result = source.to_owned();
     for (range, text) in changes {

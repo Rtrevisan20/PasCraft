@@ -67,5 +67,6 @@ Filename: "{app}\pascraft.exe"; Description: "{cm:LaunchProgram,PasCraft}"; Flag
 [UninstallDelete]
 ; O que a IDE compila sozinha. As opções e a lista de pacotes ficam
 Type: filesandordirs; Name: "{localappdata}\PasCraft\host"
+Type: filesandordirs; Name: "{localappdata}\PasCraft\index"
 Type: filesandordirs; Name: "{localappdata}\PasCraft\debugger"
 Type: filesandordirs; Name: "{localappdata}\PasCraft\plugins"
