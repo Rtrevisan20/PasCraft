@@ -138,15 +138,22 @@ pub fn blocks(text: &str) -> Option<Vec<(&str, &str)>> {
     (!result.is_empty()).then_some(result)
 }
 
+/// O evento e o método de uma linha como `OnClick = Button1Click`.
+fn link(line: &str) -> Option<(&str, &str)> {
+    let (_, name, value) = property(line)?;
+    let event = name.rsplit('.').next().unwrap_or(name);
+    let is_event = event.strip_prefix("On").is_some_and(|e| e.starts_with(char::is_uppercase));
+    (is_event && is_name(value)).then_some((event, value))
+}
+
+/// Todos os eventos ligados, na ordem do texto.
+pub fn links(lfm: &str) -> Vec<(&str, &str)> {
+    lfm.lines().filter_map(link).collect()
+}
+
 /// Tira os eventos que chamam métodos que não existem no código de destino.
 pub fn keep_links(text: &str, exists: impl Fn(&str) -> bool) -> String {
-    let lost = |line: &str| {
-        property(line).is_some_and(|(_, name, value)| {
-            let event = name.rsplit('.').next().unwrap_or(name);
-            let event = event.strip_prefix("On").is_some_and(|e| e.starts_with(char::is_uppercase));
-            event && is_name(value) && !exists(value)
-        })
-    };
+    let lost = |line: &str| link(line).is_some_and(|(_, method)| !exists(method));
     text.lines().filter(|line| !lost(line)).map(|line| format!("{line}\r\n")).collect()
 }
 

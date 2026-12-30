@@ -77,6 +77,7 @@ type
     function EventMethods: TJSONArray;
     function LinkEvent(const AName, AProp, AMethod: String): TJSONObject;
     procedure SetProp(const AName, AProp, AValue: String);
+    procedure RenameMethods(AList: TJSONArray);
     function ComponentsToJSON: TJSONArray;
     function PropsToJSON(const AName: String): TJSONArray;
     property Form: TPasCraftDesignForm read FForm;
@@ -1078,6 +1079,22 @@ begin
     end;
   if Done = 0 then
     raise EPasCraftHost.Create(TakeWarning);
+end;
+
+{ Os eventos passam a chamar os métodos com o nome novo. A IDE troca o nome deles no código }
+procedure TPasCraftFormModel.RenameMethods(AList: TJSONArray);
+var
+  I, J: Integer;
+begin
+  if AList = nil then
+    Exit;
+  for I := 0 to FEvents.Count - 1 do
+    for J := 0 to AList.Count - 1 do
+      if SameText(FEvents.ValueFromIndex[I], AList.Objects[J].Get('old', '')) then
+      begin
+        FEvents[I] := FEvents.Names[I] + '=' + AList.Objects[J].Get('new', '');
+        Break;
+      end;
 end;
 
 procedure TPasCraftFormModel.SetOne(const AName, AProp, AValue: String);

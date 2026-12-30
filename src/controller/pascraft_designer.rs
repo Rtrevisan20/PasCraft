@@ -45,6 +45,8 @@ pub enum Action {
     Redo,
     /// `gesture` como em Move; 0 é sempre um passo próprio.
     SetProperty { name: String, prop: String, value: String, gesture: u64 },
+    /// Troca o nome de um componente e, no mesmo passo, o dos métodos que os eventos chamam.
+    Rename { name: String, value: String, methods: Vec<(String, String)> },
     /// Um clique nas abas de um TPageControl, em um ponto da imagem.
     ShowPage { name: String, x: i32, y: i32 },
     Delete(String),
@@ -106,6 +108,8 @@ pub struct FormChange {
     pub class: String,
     pub old: Vec<Component>,
     pub new: Vec<Component>,
+    /// O texto do formulário, antes e depois.
+    pub lfm: (String, String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -418,6 +422,11 @@ impl PasCraftDesigner {
                 json!({"cmd": "set", "name": name, "prop": prop, "value": value,
                        "selected": selected})
             }
+            Action::Rename { name, value, methods } => {
+                let list = methods.iter().map(|(old, new)| json!({"old": old, "new": new}));
+                json!({"cmd": "set", "name": name, "prop": "Name", "value": value,
+                       "methods": list.collect::<Vec<_>>(), "selected": selected})
+            }
             Action::Delete(name) => json!({"cmd": "delete", "name": name}),
         };
         self.send(command, request);
@@ -503,6 +512,7 @@ impl PasCraftDesigner {
                         class: reply.form_class.clone(),
                         old: form.components.clone(),
                         new: reply.components.clone(),
+                        lfm: (form.lfm.clone(), lfm.clone()),
                     });
                 }
             }

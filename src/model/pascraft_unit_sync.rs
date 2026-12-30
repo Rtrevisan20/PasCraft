@@ -394,6 +394,16 @@ pub fn rename_unit(source: &str, old: &str, new: &str, files: &[&str]) -> String
     apply(source, changes)
 }
 
+/// O nome de antes e o de agora, se a única mudança foi a troca do nome de um componente.
+pub fn renamed<'a>(old: &'a [Component], new: &'a [Component]) -> Option<(&'a str, &'a str)> {
+    let gone = |list: &'a [Component], other: &[Component]| {
+        let mut left = list.iter().filter(|c| !other.iter().any(|o| o.name.eq_ignore_ascii_case(&c.name)));
+        left.next().filter(|_| left.next().is_none())
+    };
+    let (before, after) = gone(old, new).zip(gone(new, old))?;
+    (before.class == after.class).then_some((before.name.as_str(), after.name.as_str()))
+}
+
 /// Leva para o código a diferença entre os componentes de antes e de agora.
 /// Devolve None se a classe do formulário não está nesta unit.
 pub fn sync_fields(

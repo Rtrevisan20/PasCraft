@@ -139,6 +139,7 @@ begin
     'set':
       begin
         FModel.SetProp(Name, ACommand.Get('prop', ''), ACommand.Get('value', ''));
+        FModel.RenameMethods(ACommand.Get('methods', TJSONArray(nil)));
         if SameText(ACommand.Get('prop', ''), 'Name') then
           AReply.Add('added', ACommand.Get('value', '')); // continua selecionado
       end;

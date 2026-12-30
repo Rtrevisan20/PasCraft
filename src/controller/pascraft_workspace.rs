@@ -26,6 +26,7 @@ use crate::model::pascraft_files;
 use crate::model::pascraft_highlight::{Language, LineStates};
 use crate::model::pascraft_library::Overlay;
 use crate::model::pascraft_changes::LineChanges;
+use crate::model::pascraft_component_rename::{method_renames, rename_members, renamed_links};
 use crate::model::pascraft_icon;
 use crate::model::pascraft_lfm::{FormRename, form_name, inherited_class, keep_links, rename_form};
 use crate::model::pascraft_messages::{Message, Severity};
@@ -50,7 +51,8 @@ use crate::model::pascraft_orphans::{self, assigns, has_component, orphans};
 use crate::model::pascraft_unit_index::UnitIndex;
 use crate::model::pascraft_unit_sync::{
     add_method, add_to_program, declares, empty_methods, mentions, missing_methods, parent_class,
-    add_resource, remove_from_program, rename_names, rename_unit, set_program_title, sync_fields, unit_name, used_units, uses_unit,
+    add_resource, remove_from_program, rename_names, rename_unit, renamed, set_program_title, sync_fields,
+    unit_name, used_units, uses_unit,
 };
 use crate::model::pascraft_unused::{Around, acting, named_in, names_of, removable};
 use crate::model::pascraft_uses::{Section, add as add_to_uses, has_sections};
@@ -782,6 +784,15 @@ impl PasCraftWorkspace {
                     })
                 };
                 self.designer.run(Action::Paste(keep_links(&text, exists)));
+            }
+            Command::Design(Action::SetProperty { name, prop, value, .. })
+                if prop == "Name" && !name.is_empty() =>
+            {
+                let code = self.document().map(|d| d.buffer.text()).unwrap_or_default();
+                let form = self.document().and_then(|d| self.designer.form(d.id));
+                let class = &self.designer.design.form_class;
+                let methods = form.map(|f| method_renames(&code, &f.lfm, class, &name, &value));
+                self.designer.run(Action::Rename { name, value, methods: methods.unwrap_or_default() });
             }
             Command::Design(action) => self.designer.run(action),
         }
@@ -3067,7 +3078,16 @@ impl PasCraftWorkspace {
             document.checked = u64::MAX;
             let source = document.buffer.text();
             match sync_fields(&source, &change.class, &change.old, &change.new) {
-                Some(text) => replace_changed_part(&mut document.buffer, &source, &text),
+                Some(mut text) => {
+                    if let Some((old, new)) = renamed(&change.old, &change.new) {
+                        let (before, after) = &change.lfm;
+                        let mut names = renamed_links(before, after, old, new);
+                        names.push((old.to_owned(), new.to_owned()));
+                        let form = form_name(after).map_or("", |(name, _)| name);
+                        text = rename_members(&text, form, &change.class, &names);
+                    }
+                    replace_changed_part(&mut document.buffer, &source, &text);
+                }
                 None => {
                     self.status =
                         format!("A classe {} não está em {}.", change.class, document.name());

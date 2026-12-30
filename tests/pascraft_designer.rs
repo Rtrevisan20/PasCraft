@@ -932,3 +932,52 @@ fn a_field_without_its_component_does_not_compile() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Como no Delphi: Button1Click passa a ser btn1Click, no código e no formulário.
+#[test]
+fn renaming_a_component_renames_its_events() {
+    use pascraft::model::pascraft_messages::Severity;
+    let dir = temp_dir("nome dos eventos");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 40.0);
+    let link = Action::LinkEvent { name: "Button1".into(), prop: "OnClick".into(), method: String::new() };
+    window.run(Command::Design(link));
+    window.settle();
+    let index = window.view.workspace.active.unwrap();
+    let old = window.code().replace("begin\n\nend;", "begin\n  Button1.Caption := 'Button1';\nend;");
+    let old = old.replace("begin\n  \nend;", "begin\n  Button1.Caption := 'Button1';\nend;");
+    assert!(old.contains("Button1.Caption") && old.contains("TForm1.Button1Click"), "{old}");
+    let buffer = &mut window.view.workspace.documents[index].buffer;
+    buffer.select_all();
+    buffer.insert(&old);
+    window.run(Command::ShowForm(true));
+    window.settle();
+
+    let select = |window: &mut Window, name: &str| {
+        window.run(Command::Design(Action::Select(name.into())));
+        window.settle();
+    };
+    select(&mut window, "Button1");
+    window.set("Name", "btn1");
+    window.settle();
+    let new = old.replace("Button1", "btn1").replace("'btn1'", "'Button1'");
+    assert_eq!(window.code(), new);
+    let lfm = window.lfm();
+    assert!(lfm.contains("object btn1: TButton") && lfm.contains("OnClick = btn1Click"), "{lfm}");
+
+    // Desfazer e refazer levam os dois juntos
+    window.run(Command::Design(Action::Undo));
+    window.settle();
+    assert_eq!(window.code(), old);
+    assert!(window.lfm().contains("OnClick = Button1Click"));
+    window.run(Command::Design(Action::Redo));
+    window.settle();
+    assert_eq!(window.code(), new);
+
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().all(|m| m.severity != Severity::Error), "{messages:?}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -1,4 +1,5 @@
 pub mod pascraft_analysis;
+pub mod pascraft_component_rename;
 pub mod pascraft_build_modes;
 pub mod pascraft_changes;
 pub mod pascraft_design;
