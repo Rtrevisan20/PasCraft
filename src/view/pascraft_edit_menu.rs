@@ -3,6 +3,7 @@
 use eframe::egui::{self, Ui};
 
 use crate::controller::pascraft_workspace::Command;
+use crate::model::pascraft_missing::Fix;
 use crate::model::pascraft_shortcuts::{Shortcut, Shortcuts};
 use crate::model::pascraft_text::TextBuffer;
 
@@ -52,6 +53,21 @@ pub fn copy(ui: &Ui, buffer: &TextBuffer) {
     if buffer.selection().is_some() {
         ui.ctx().copy_text(buffer.selected_text().replace('\n', "\r\n"));
     }
+}
+
+/// Um botão para cada unit que resolve o erro.
+pub fn missing(ui: &mut Ui, fix: &Fix) -> Option<Command> {
+    let mut chosen = None;
+    for (at, unit) in fix.units.iter().enumerate() {
+        let text = if at == 0 { format!("Pôr {unit} no uses") } else { format!("ou {unit}") };
+        let hint = format!("A unit {unit} tem {}", fix.name);
+        if ui.button(text).on_hover_text(hint).clicked() {
+            let Some(file) = fix.message.file.clone() else { continue };
+            let (line, column) = (fix.message.line, fix.message.column);
+            chosen = Some(Command::AddMissing { file, unit: unit.clone(), section: fix.section, line, column });
+        }
+    }
+    chosen
 }
 
 /// O que fazer com as units não usadas. `unit`: a que está no cursor. `count`: quantas podem sair juntas.

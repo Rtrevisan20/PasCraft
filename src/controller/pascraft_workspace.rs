@@ -45,6 +45,7 @@ use crate::model::pascraft_extension::{
 };
 use crate::model::pascraft_settings::Settings;
 use crate::model::pascraft_text::{Pos, TextBuffer};
+use crate::model::pascraft_missing::{Fix, fixes, missing_in};
 use crate::model::pascraft_unit_index::UnitIndex;
 use crate::model::pascraft_unit_sync::{
     add_method, add_to_program, declares, empty_methods, mentions, missing_methods, parent_class,
@@ -140,6 +141,8 @@ pub enum Command {
     Ask(Question),
     /// Põe uma unit no `uses` do arquivo ativo.
     AddUnit { unit: String, section: Section },
+    /// Põe no `uses` a unit que falta para este erro, no arquivo dele.
+    AddMissing { file: PathBuf, unit: String, section: Section, line: usize, column: usize },
     /// Põe em ordem os `uses` do arquivo ativo.
     OrganizeUses,
     /// Tira do `uses` do arquivo ativo uma unit não usada, ou todas elas.
@@ -287,6 +290,8 @@ pub struct PasCraftWorkspace {
     units_due: Option<Instant>,
     /// As units e as opções com que as não usadas foram marcadas.
     marked: (Arc<UnitIndex>, UsesOptions),
+    /// As units que resolvem os erros à vista, no código e no painel de mensagens.
+    pub fixes: Vec<Fix>,
     /// O arquivo que espera a leitura das units para ter o `uses` organizado.
     organizing: Option<u64>,
     check: PasCraftCheck,
@@ -396,6 +401,7 @@ impl PasCraftWorkspace {
             units: PasCraftUnitFinder::new(config, lazarus_dir(), wake.clone()),
             units_due: None,
             marked: Default::default(),
+            fixes: Vec::new(),
             organizing: None,
             check: PasCraftCheck::new(lazarus_dir(), wake.clone()),
             completion: None,
@@ -701,6 +707,15 @@ impl PasCraftWorkspace {
             Command::ClearSearch => self.search.clear(),
             Command::Ask(question) => self.ask(question),
             Command::AddUnit { unit, section } => self.add_unit_to_uses(&unit, section),
+            Command::AddMissing { file, unit, section, line, column } => {
+                // No arquivo que já está à vista o cursor fica onde está
+                if !self.document().is_some_and(|d| !d.show_form && same_path(&d.path, &file)) {
+                    self.execute(Command::GoTo { file: file.clone(), line, column });
+                }
+                if self.document().is_some_and(|d| same_file(&d.path, &file)) {
+                    self.add_unit_to_uses(&unit, section);
+                }
+            }
             Command::RemoveUnused(unit) => self.remove_unused(unit.as_deref()),
             Command::IgnoreUnused(unit) => {
                 self.status = format!("{unit} não será mais avisada. A lista fica nas opções da IDE, em Uses.");
@@ -1204,6 +1219,43 @@ impl PasCraftWorkspace {
             self.organize_uses();
             self.status = done;
         }
+        if added && let Some(index) = self.active {
+            self.documents[index].shift_problems(&mut self.breakpoints);
+            self.find_fixes();
+        }
+    }
+
+    /// Procura as units que têm os nomes que o compilador não achou.
+    fn find_fixes(&mut self) {
+        let shown = self.documents.iter().flat_map(|d| &d.problems).chain(&self.messages);
+        let mut files: Vec<(&Path, Vec<&Message>)> = Vec::new();
+        for message in shown.filter(|m| missing_in(&m.text).is_some()) {
+            let Some(file) = &message.file else { continue };
+            match files.iter_mut().find(|(path, _)| path == file) {
+                Some((_, list)) if list.contains(&message) => {}
+                Some((_, list)) => list.push(message),
+                None => files.push((file, vec![message])),
+            }
+        }
+        let index = self.units.index();
+        let mut found = Vec::new();
+        for (path, messages) in files {
+            let open = self.documents.iter().find(|d| same_path(&d.path, path));
+            let include = has_extension(path, &["inc"]);
+            if include || open.is_some_and(|d| d.buffer.read_only) {
+                continue;
+            }
+            if let Some(source) = self.source_of(path) {
+                found.extend(fixes(&source, path, &messages, &index));
+            }
+        }
+        self.fixes = found;
+    }
+
+    /// As units que resolvem este erro.
+    pub fn fix_of(&self, message: &Message) -> Option<&Fix> {
+        missing_in(&message.text)?;
+        self.fixes.iter().find(|fix| fix.message == *message)
     }
 
     /// Sublinha as units que podem sair do `uses`.
@@ -1405,6 +1457,13 @@ impl PasCraftWorkspace {
                 document.problems.extend(foreign);
             }
             self.mark_unused(id);
+            self.find_fixes();
+            // Uma unit nova, ou nenhuma ainda lida: o índice pode estar atrasado
+            let missing = |m: &Message| missing_in(&m.text).is_some() && self.fix_of(m).is_none();
+            let late = self.documents.iter().any(|d| d.id == id && d.problems.iter().any(missing));
+            if late && self.units_due.is_none() && !self.units.busy() {
+                self.units_due = Some(Instant::now());
+            }
         }
         let options = &self.options.options.uses;
         if self.marked.1 != *options || !Arc::ptr_eq(&self.marked.0, &self.units.index()) {
@@ -1412,17 +1471,25 @@ impl PasCraftWorkspace {
             for id in self.documents.iter().map(|d| d.id).collect::<Vec<_>>() {
                 self.mark_unused(id);
             }
+            self.find_fixes();
         }
         let Some(index) = self.active else { return };
         let document = &mut self.documents[index];
         let revision = document.buffer.revision;
         if document.seen.0 != revision {
             document.seen = (revision, Instant::now());
+            let moved = document.problem_lines != document.buffer.lines().len();
             document.shift_problems(&mut self.breakpoints);
+            // Os erros mudaram de linha
+            if moved && !self.fixes.is_empty() {
+                self.find_fixes();
+            }
         }
+        let document = &self.documents[index];
         let pascal = document.language == Language::Pascal
             && !has_extension(&document.path, &["inc"])
             && !document.buffer.read_only;
+        let document = &mut self.documents[index];
         if !pascal {
             document.checked = revision;
         }
@@ -2855,6 +2922,7 @@ impl PasCraftWorkspace {
         for id in self.documents.iter().map(|d| d.id).collect::<Vec<_>>() {
             self.mark_unused(id);
         }
+        self.find_fixes();
     }
 
     fn go_to_first_error(&mut self) {

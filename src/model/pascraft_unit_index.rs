@@ -114,6 +114,9 @@ impl UnitNames {
     }
 }
 
+/// As units que só existem em um sistema.
+const SYSTEM: [&str; 6] = ["windows", "messages", "baseunix", "unix", "linux", "unixtype"];
+
 const HELPER: char = 'H';
 const HEADER: &str = "PasCraft units 2";
 
@@ -287,6 +290,35 @@ impl UnitIndex {
         self.entries[entry].start as usize..end - 1
     }
 
+    /// Quem tem este nome, inteiro. Os mais prováveis primeiro.
+    pub fn exact(&self, name: &str) -> Vec<Found> {
+        let line = format!("{}\n", name.to_ascii_lowercase());
+        let starts = |at: &usize| *at == 0 || self.lower.as_bytes()[at - 1] == b'\n';
+        let found = self.lower.match_indices(&line).map(|(at, _)| at).filter(starts);
+        let mut found: Vec<usize> =
+            found.map(|at| self.entries.partition_point(|e| e.start as usize <= at) - 1).collect();
+        found.sort_by_key(|number| {
+            let entry = &self.entries[*number];
+            let unit = &self.units[entry.unit as usize];
+            // A Windows também tem um Max: antes dela, a Math, que serve em todo sistema
+            let system = SYSTEM.contains(&unit.lower.as_str()) || unit.lower.starts_with("jwa");
+            (unit.origin != Origin::Project, system, entry.kind, Reverse(unit.popularity), *number)
+        });
+        found.into_iter().map(|number| self.found(number)).collect()
+    }
+
+    fn found(&self, number: usize) -> Found {
+        let entry = &self.entries[number];
+        let unit = &self.units[entry.unit as usize];
+        Found {
+            name: self.text[self.range(number)].to_owned(),
+            kind: entry.kind,
+            unit: unit.name.clone(),
+            path: unit.path.clone(),
+            origin: unit.origin,
+        }
+    }
+
     /// Os mais prováveis primeiro. Várias palavras: todas têm de aparecer, no nome ou na unit.
     pub fn search(&self, query: &str, limit: usize) -> Vec<Found> {
         let query = query.to_ascii_lowercase();
@@ -316,18 +348,7 @@ impl UnitIndex {
             found.truncate(limit);
         }
         found.sort_unstable();
-        let result = |(_, number): (_, usize)| {
-            let entry = &self.entries[number];
-            let unit = &self.units[entry.unit as usize];
-            Found {
-                name: self.text[self.range(number)].to_owned(),
-                kind: entry.kind,
-                unit: unit.name.clone(),
-                path: unit.path.clone(),
-                origin: unit.origin,
-            }
-        };
-        found.into_iter().map(result).collect()
+        found.into_iter().map(|(_, number)| self.found(number)).collect()
     }
 }
 

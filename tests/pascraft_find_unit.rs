@@ -165,6 +165,12 @@ fn organizes_without_changing_the_program() {
     // Um desfazer volta tudo; e adicionar já organiza, se a pessoa pediu
     set_code(&mut window, code);
     window.key_with(Key::U, modifiers);
+    // A compilação com erro levou o editor até ele: volta ao começo, e a rolagem leva alguns quadros
+    cursor_at(&mut window, "unit Unit1;");
+    window.view.workspace.reveal_cursor = true;
+    for _ in 0..30 {
+        window.frame(vec![]);
+    }
     let editor = window.code_at(0, 3);
     window.click(editor);
     window.key_with(Key::Z, Modifiers::COMMAND);
@@ -388,6 +394,97 @@ fn finds_what_boss_installs() {
     use pascraft::model::pascraft_messages::Severity;
     let messages = &window.view.workspace.messages;
     assert!(!messages.iter().any(|m| m.severity == Severity::Error), "{messages:?}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_missing_unit_is_one_click_away() {
+    use pascraft::model::pascraft_messages::Severity;
+    let folder = temp_dir("unit que falta");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.run(Command::ShowForm(false));
+    window.settle();
+    let code = "unit Unit1;\n\n{$mode objfpc}{$H+}\n\ninterface\n\nuses\n  Classes, SysUtils, Forms;\n\n\
+                type\n  TForm1 = class(TForm)\n  end;\n\nvar\n  Form1: TForm1;\n\nimplementation\n\n{$R *.lfm}\n\n\
+                procedure Y;\nvar\n  S: String;\nbegin\n  S := ReverseString('a');\n  S := SysUtils.Nada;\n  S := IntToStr(Max(1, 2));\nend;\n\nend.\n";
+    set_code(&mut window, code);
+    // A pessoa não abriu a busca: as units são lidas por causa do erro
+    let start = Instant::now();
+    while window.view.workspace.fixes.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60), "{:?}", window.document().problems);
+        std::thread::sleep(Duration::from_millis(5));
+        window.frame(vec![]);
+    }
+    wait_check(&mut window);
+    let names = |window: &Window| window.view.workspace.fixes.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&window), ["ReverseString", "Max"], "SysUtils.Nada não tem conserto");
+    assert_eq!(window.view.workspace.fixes[0].units[0], "StrUtils");
+    assert_eq!(window.view.workspace.fixes[1].units[0], "Math");
+
+    // Botão direito sobre o nome
+    let line = |window: &Window, word: &str| {
+        let code = window.code();
+        let (line, text) = code.lines().enumerate().find(|(_, l)| l.contains(word)).unwrap();
+        (line, text.find(word).unwrap() + 2)
+    };
+    let (row, column) = line(&window, "ReverseString");
+    let place = window.code_at(row, column);
+    window.right_click(place);
+    let item = window.find_text("Pôr StrUtils no uses").expect("o menu não oferece a unit");
+    window.click(item);
+    assert!(window.code().contains("implementation\n\nuses\n  StrUtils;"), "{}", window.code());
+    assert_eq!(names(&window), ["Max"], "sem esperar a verificação");
+
+    // Na barra de baixo, com o cursor na linha do erro
+    wait_check(&mut window);
+    cursor_at(&mut window, "Max(");
+    window.view.workspace.status.clear();
+    let cursor = window.document().buffer.cursor();
+    let button = window.find_text("Pôr Math no uses").expect("a barra não oferece a unit");
+    window.click(button);
+    assert!(window.code().contains("StrUtils, Math;"), "{}", window.code());
+    assert_eq!(window.document().buffer.cursor().line, cursor.line, "o cursor saiu do lugar");
+
+    // No painel de mensagens, com o arquivo do erro fechado
+    set_code(&mut window, &code.replace("  S := SysUtils.Nada;\n", ""));
+    window.run(Command::SaveAll { overwrite: false });
+    window.run(Command::Compile);
+    window.settle();
+    // O painel é baixo e mostra o fim da lista
+    let up = |window: &mut Window| {
+        let title = window.find_text("Mensagens").unwrap();
+        window.wheel(title + eframe::egui::vec2(0.0, 50.0), eframe::egui::Event::MouseWheel {
+            source: eframe::egui::MouseWheelSource::Wheel,
+            unit: eframe::egui::MouseWheelUnit::Point,
+            delta: eframe::egui::vec2(0.0, 400.0),
+            phase: eframe::egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        });
+    };
+    // A pasta deste teste tem acento, e o FPC não escreve em UTF-8
+    let files: Vec<_> = window.view.workspace.messages.iter().filter_map(|m| m.file.clone()).collect();
+    assert!(!files.is_empty() && files.iter().all(|f| f.is_file()), "{files:?}");
+    window.run(Command::Open(folder.join("demo.lpr")));
+    let unit = window.view.workspace.documents.iter().position(|d| d.name() == "unit1.pas").unwrap();
+    window.run(Command::Close(unit));
+    window.frame(vec![]);
+    up(&mut window);
+    let button = window.find_text("Pôr StrUtils no uses").expect("as mensagens não oferecem a unit");
+    window.click(button);
+    assert_eq!(window.document().name(), "unit1.pas");
+    assert!(window.code().contains("uses\n  StrUtils;"), "{}", window.code());
+    // O outro erro ainda está nas mensagens, em linhas que já mudaram
+    window.view.workspace.status.clear();
+    up(&mut window);
+    let button = window.find_text("Pôr Math no uses").expect("o segundo erro perdeu a unit");
+    window.click(button);
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(!messages.iter().any(|m| m.severity == Severity::Error), "{messages:?}");
+    assert!(window.view.workspace.fixes.is_empty());
     drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }

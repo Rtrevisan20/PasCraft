@@ -7,7 +7,7 @@ use eframe::egui::{self, Key, RichText, Ui};
 
 use super::pascraft_debug_view::PasCraftDebugView;
 use super::pascraft_designer_view::PasCraftDesignerView;
-use super::pascraft_edit_menu::text_items;
+use super::pascraft_edit_menu::{missing, text_items};
 use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
 use super::pascraft_dock_view::{Part, PasCraftDockView};
 use super::pascraft_structure_view::{PasCraftStructureView, order_buttons};
@@ -927,12 +927,24 @@ impl PasCraftMainView {
                 let text = RichText::new(text).color(theme::severity_color(message.severity));
                 match &message.file {
                     Some(file) => {
-                        if ui.selectable_label(false, text).clicked() {
-                            commands.push(Command::GoTo {
-                                file: file.clone(),
-                                line: message.line,
-                                column: message.column,
-                            });
+                        let row = |ui: &mut Ui| {
+                            if ui.selectable_label(false, text).clicked() {
+                                commands.push(Command::GoTo {
+                                    file: file.clone(),
+                                    line: message.line,
+                                    column: message.column,
+                                });
+                            }
+                        };
+                        match self.workspace.fix_of(message) {
+                            Some(fix) => {
+                                let chosen = ui.horizontal(|ui| {
+                                    row(ui);
+                                    missing(ui, fix)
+                                });
+                                commands.extend(chosen.inner);
+                            }
+                            None => row(ui),
                         }
                     }
                     None => {
@@ -964,11 +976,14 @@ impl PasCraftMainView {
             }
             if let Some(document) = self.workspace.document().filter(|d| !d.show_form) {
                 let cursor = document.buffer.cursor();
-                let here = document.problems.iter().find(|p| p.line == cursor.line + 1);
+                let here = document.problems.iter().filter(|p| p.line == cursor.line + 1);
+                // Se há mais de um na linha, vale o que tem conserto
+                let here = here.min_by_key(|p| self.workspace.fix_of(p).is_none());
                 if let Some(problem) = here
                     && self.workspace.status.is_empty()
                 {
                     ui.colored_label(theme::severity_color(problem.severity), &problem.text);
+                    commands.extend(self.workspace.fix_of(problem).and_then(|fix| missing(ui, fix)));
                 }
                 let line = &document.buffer.lines()[cursor.line];
                 let column = line[..cursor.byte].chars().count() + 1;
@@ -1219,6 +1234,7 @@ impl PasCraftMainView {
             execution,
             debugger,
             options,
+            fixes,
             ..
         } = &mut self.workspace;
         let document = &mut documents[index];
@@ -1245,6 +1261,7 @@ impl PasCraftMainView {
             execution: execution.as_ref().filter(|e| e.0 == document.path).map(|e| e.1),
             line_changes: options.options.editor.line_changes,
             search: self.find.highlight(),
+            fixes,
             shortcuts: Some(&options.options.shortcuts),
             values: debugger.as_ref().filter(|d| d.is_paused()).map(|d| &d.values),
         };

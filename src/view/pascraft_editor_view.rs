@@ -16,6 +16,7 @@ use crate::controller::pascraft_workspace::{Command, Document};
 use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_highlight::{Kind, State, tokens};
 use crate::model::pascraft_messages::{Message, Severity};
+use crate::model::pascraft_missing::Fix;
 use crate::model::pascraft_options::EditorOptions;
 use crate::model::pascraft_search::Query;
 use crate::model::pascraft_shortcuts::{Shortcut, Shortcuts};
@@ -40,6 +41,18 @@ pub struct EditorMarks<'a> {
     pub shortcuts: Option<&'a Shortcuts>,
     /// O texto procurado, para destacar.
     pub search: Option<&'a Query>,
+    /// As units que resolvem os erros.
+    pub fixes: &'a [Fix],
+}
+
+/// As units que resolvem o erro que está nesta posição.
+fn fix_at<'a>(document: &Document, fixes: &'a [Fix], line: usize, byte: usize) -> Option<&'a Fix> {
+    let content = document.buffer.lines().get(line)?;
+    let here = |fix: &&Fix| {
+        let (from, to) = problem_range(&fix.message, content);
+        fix.message.line == line + 1 && (from..=to).contains(&byte) && document.problems.contains(&fix.message)
+    };
+    fixes.iter().find(here)
 }
 
 /// O que a pessoa pediu ao editor em um quadro.
@@ -262,8 +275,18 @@ impl PasCraftEditorView {
                     // Uma que roda ao iniciar não sai com as outras: o menu dela não fala nas outras
                     let alone = unused.as_ref().is_some_and(|unit| document.acting.contains(unit));
                     let count = if alone { 0 } else { document.unused.len() };
+                    let cursor = document.buffer.cursor();
+                    let fix = fix_at(document, marks.fixes, cursor.line, cursor.byte);
                     response.context_menu(|ui| {
-                        self.requests.command = menu::unused(ui, unused.as_deref(), count);
+                        if let Some(fix) = fix {
+                            self.requests.command = menu::missing(ui, fix);
+                            if self.requests.command.is_some() {
+                                ui.close();
+                            }
+                            ui.separator();
+                        }
+                        let unused = menu::unused(ui, unused.as_deref(), count);
+                        self.requests.command = self.requests.command.take().or(unused);
                         let (shortcut, used) = menu::context(ui, &mut document.buffer, shortcuts);
                         self.requests.shortcut = shortcut;
                         if used {
@@ -376,7 +399,10 @@ impl PasCraftEditorView {
             let (from, to) = problem_range(p, content);
             p.line == line + 1 && near && (from..=to).contains(&byte)
         });
-        let here: Vec<&str> = here.map(|p| p.text.as_str()).collect();
+        let mut here: Vec<String> = here.map(|p| p.text.clone()).collect();
+        if let Some(fix) = fix_at(document, marks.fixes, line, byte).filter(|_| near) {
+            here.push(format!("Botão direito: pôr {} no uses.", fix.units.join(" ou ")));
+        }
         if !here.is_empty() {
             response.clone().on_hover_text_at_pointer(here.join("\n"));
         }

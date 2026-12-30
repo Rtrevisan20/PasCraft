@@ -76,8 +76,19 @@ fn kill_tree(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// A saída do FPC usa a página de código do Windows quando não é UTF-8.
-fn decode(bytes: &[u8]) -> String {
+/// A página de código do Windows e a do console, para `decode`.
+const ANSI: u32 = 0;
+const CONSOLE: u32 = 1;
+
+/// Uma mensagem do FPC. Os caminhos com acento vêm na página do console; o resto pode vir na outra.
+fn read_message(line: &[u8], folder: &Path) -> Option<Message> {
+    let read = |page| Message::parse(&decode(line, page), folder);
+    let found = |m: &Message| m.file.as_ref().is_some_and(|f| f.is_file());
+    read(CONSOLE).filter(found).or_else(|| read(ANSI))
+}
+
+/// A saída do FPC usa a página de código `page` quando não é UTF-8.
+fn decode(bytes: &[u8], page: u32) -> String {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MultiByteToWideChar(
@@ -98,7 +109,7 @@ fn decode(bytes: &[u8]) -> String {
     // Nessas páginas, um caractere nunca ocupa mais unidades do que bytes
     let mut wide = vec![0u16; bytes.len()];
     // SAFETY: os ponteiros e tamanhos são os dos vetores acima, vivos durante a chamada.
-    let count = unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), len) };
+    let count = unsafe { MultiByteToWideChar(page, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), len) };
     String::from_utf16_lossy(&wide[..usize::try_from(count).unwrap_or(0)])
 }
 
@@ -165,7 +176,7 @@ fn compile(
     let mut output = BufReader::new(output);
     let mut line = Vec::new();
     while output.read_until(b'\n', &mut line).map_err(|e| e.to_string())? > 0 {
-        if let Some(message) = Message::parse(&decode(&line), project.folder()) {
+        if let Some(message) = read_message(&line, project.folder()) {
             send(BuildEvent::Message(message));
         }
         line.clear();
