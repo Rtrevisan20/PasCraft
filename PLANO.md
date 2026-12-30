@@ -29,7 +29,7 @@
 9. **Designer completo. Feito.** Vários de uma vez, copiar e colar, alinhar, menu no formulário, coleções, nós e itens.
 10. **Componentes personalizáveis, protótipo. Feito.** Um botão e um painel: 0,16 ms por botão e 20 ms por um painel de 1920x1080 com sombra.
 11. **Primeira versão para baixar. Pronta.** Instalador, `.zip`, README em inglês, o Free Pascal e a LCL junto com a IDE, pacotes já instalados, formulários herdados, projetos de console, página de boas-vindas editor dividido em dois, adicionar, remover e renomear no projeto, menus, opções do projeto (ícone, versão, compilador), 32 e 64 bits, Debug e Release com uma pasta para cada combinação, como no Delphi, histórico de versões de cada arquivo, pastas de busca (projeto e globais, compatíveis com o Boss), guias de alinhamento e abas que mudam de lugar.
-12. **Painéis encaixáveis.** Arrastar, agrupar em abas, esconder na borda e soltar em janela própria, com o comportamento do HDDock.
+12. **Painéis encaixáveis. Pronta, na versão 0.2.0.** Arrastar, agrupar em abas, esconder na borda e soltar em janela própria, com o comportamento do HDDock.
 
 ## Como vamos trabalhar
 - Cada etapa termina com testes automáticos e com você testando antes do commit.
