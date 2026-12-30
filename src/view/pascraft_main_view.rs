@@ -30,7 +30,7 @@ use super::pascraft_widgets::{
 use super::pascraft_unit_finder_view::PasCraftUnitFinderView;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
-use crate::controller::pascraft_debugger::Step;
+use crate::controller::pascraft_debugger::{DebugStatus, Step};
 use crate::controller::pascraft_designer::{Action, HostStatus};
 use crate::controller::pascraft_lazarus::use_lazarus;
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
@@ -416,8 +416,8 @@ impl PasCraftMainView {
                 let text = if self.only_editor.is_some() { "Mostrar os painéis" } else { "Só o editor" };
                 item(ui, text, true, Shortcut::OnlyEditor);
                 if plain(ui, "Restaurar layout padrão", true) {
-                    let usual = Layout::default();
-                    let usual = if self.desk == Desk::Debug { usual.for_debugging() } else { usual };
+                    let usual =
+                        if self.desk == Desk::Debug { Layout::debugging() } else { Layout::default() };
                     *self.workspace.options.options.layout_of(self.desk) = usual;
                     self.dock.reset();
                 }
@@ -457,6 +457,10 @@ impl PasCraftMainView {
                 item(ui, "Continuar até o cursor", paused, Shortcut::RunToCursor);
                 ui.separator();
                 item(ui, "Ponto de parada", code, Shortcut::Breakpoint);
+                let mut stop = self.workspace.stop_on_exceptions;
+                if ui.checkbox(&mut stop, "Parar nas exceções").changed() {
+                    commands.push(Command::StopOnExceptions(stop));
+                }
             });
             ui.menu_button("Ferramentas", |ui| {
                 item(ui, "Pacotes e plugins...", true, Shortcut::Packages);
@@ -563,6 +567,25 @@ impl PasCraftMainView {
             if button(ui, Tool::Debug, text, can_debug, Shortcut::Debug) {
                 commands.push(Command::Debug);
             }
+            // Os passos ficam só com o ícone, e só quando podem servir
+            if debugger.is_some() || self.desk == Desk::Debug {
+                let paused = debugger.is_some_and(|d| d.is_paused());
+                let runs = debugger.is_some_and(|d| d.status == DebugStatus::Running);
+                for (icon, shortcut, step, enabled) in [
+                    (Tool::Pause, Shortcut::Pause, Step::Pause, runs),
+                    (Tool::StepOver, Shortcut::StepOver, Step::Over, paused),
+                    (Tool::StepInto, Shortcut::StepInto, Step::Into, paused),
+                    (Tool::StepOut, Shortcut::StepOut, Step::Out, paused),
+                ] {
+                    let button = ui.add_enabled_ui(enabled, |ui| {
+                        icon_button(ui, false, "", |painter, rect| icons::tool(painter, rect, icon))
+                    });
+                    let hint = format!("{}  {}", shortcut.label(), shortcuts.label(shortcut));
+                    if button.inner.on_hover_text(hint.trim_end()).clicked() {
+                        commands.push(Command::Step(step));
+                    }
+                }
+            }
             let run = ui.add_enabled_ui(can_build, |ui| primary_button(ui, "Executar", true)).inner;
             let hint = shortcuts.label(Shortcut::Run);
             if with_hint(run, &hint).clicked() || (keys.contains(&Shortcut::Run) && can_build) {
@@ -585,7 +608,27 @@ impl PasCraftMainView {
             if busy {
                 ui.spinner();
             }
+            if ui.available_width() > 124.0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(4.0);
+                    self.desk_list(ui);
+                });
+            }
         });
+    }
+
+    /// Qual dos layouts está na tela, no canto, como no Delphi.
+    fn desk_list(&mut self, ui: &mut Ui) {
+        let list = egui::ComboBox::from_id_salt("desk").width(104.0).selected_text(self.desk.title());
+        let list = list.show_ui(ui, |ui| {
+            for desk in Desk::ALL {
+                if ui.selectable_label(self.desk == desk, desk.title()).clicked() {
+                    self.show_desk(desk);
+                    self.desk_followed = false;
+                }
+            }
+        });
+        list.response.on_hover_text("Layout dos painéis");
     }
 
     /// Para qual Windows compilar, e em que modo, como no Delphi.
@@ -869,7 +912,9 @@ impl PasCraftMainView {
             Panel::Structure | Panel::Inspector | Panel::Palette => form,
             Panel::Messages => !self.workspace.messages.is_empty(),
             Panel::Search => search.results.is_some() || search.is_running(),
-            Panel::Debug => self.workspace.debugger.is_some(),
+            Panel::Variables | Panel::Stack | Panel::Watches => {
+                self.workspace.debugger.is_some() || self.desk == Desk::Debug
+            }
         };
         Panel::ALL.into_iter().filter(ready).collect()
     }
@@ -911,9 +956,11 @@ impl PasCraftMainView {
                 self.show_desk(Desk::Edit);
             }
             let layout = self.workspace.options.options.layout_of(self.desk);
-            if debugging && !layout.is_closed(Panel::Debug) {
-                layout.open(Panel::Debug);
-                self.only_editor.iter_mut().for_each(|called| called.push(Panel::Debug));
+            if debugging && !layout.is_closed(Panel::Variables) {
+                if self.desk == Desk::Edit {
+                    layout.open(Panel::Variables);
+                }
+                self.only_editor.iter_mut().for_each(|called| called.push(Panel::Variables));
             }
         }
         self.was_debugging = debugging;
@@ -948,13 +995,11 @@ impl PasCraftMainView {
                     show_results(ui, results, commands);
                 }
             }
-            Panel::Debug => {
-                if let Some(debugger) = &self.workspace.debugger {
-                    let (watches, stop) = (&self.workspace.watches, self.workspace.stop_on_exceptions);
-                    let shortcuts = &self.workspace.options.options.shortcuts;
-                    self.debug.show(ui, debugger, watches, stop, shortcuts, commands);
-                }
+            Panel::Variables => {
+                self.debug.variables(ui, self.workspace.debugger.as_ref(), commands);
             }
+            Panel::Stack => self.debug.stack(ui, commands),
+            Panel::Watches => self.debug.watches(ui, &self.workspace.watches, commands),
         }
     }
 
@@ -1468,6 +1513,8 @@ impl PasCraftMainView {
         menus.show(ui, |ui| self.menu_bar(ui, &mut commands));
         let toolbar = egui::Panel::top("toolbar").frame(bar()).show_separator_line(false);
         toolbar.show(ui, |ui| self.toolbar(ui, &mut commands));
+        let (debugger, watches) = (self.workspace.debugger.as_ref(), &self.workspace.watches);
+        self.debug.follow(ui.ctx(), debugger, watches, &mut commands);
         let status = egui::Panel::bottom("status").frame(bar()).show_separator_line(false);
         status.show(ui, |ui| self.status(ui, &mut commands));
         if std::mem::take(&mut self.workspace.wants_attention) {

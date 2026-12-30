@@ -14,19 +14,27 @@ pub enum Panel {
     Palette,
     Messages,
     Search,
-    Debug,
+    /// Até a versão 0.1 as três partes da depuração eram um painel só.
+    #[serde(alias = "Debug")]
+    Variables,
+    Stack,
+    Watches,
 }
 
 impl Panel {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Project,
         Self::Structure,
         Self::Inspector,
         Self::Palette,
         Self::Messages,
         Self::Search,
-        Self::Debug,
+        Self::Variables,
+        Self::Stack,
+        Self::Watches,
     ];
+    /// Os que só servem para depurar.
+    pub const DEBUG: [Self; 3] = [Self::Variables, Self::Stack, Self::Watches];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -36,7 +44,9 @@ impl Panel {
             Self::Palette => "Componentes",
             Self::Messages => "Mensagens",
             Self::Search => "Resultados",
-            Self::Debug => "Depuração",
+            Self::Variables => "Variáveis locais",
+            Self::Stack => "Pilha de chamadas",
+            Self::Watches => "Expressões",
         }
     }
 
@@ -47,7 +57,7 @@ impl Panel {
             Self::Structure | Self::Inspector | Self::Palette => "Aparece com um formulário aberto",
             Self::Messages => "Aparece quando há mensagens",
             Self::Search => "Aparece depois de procurar no projeto",
-            Self::Debug => "Aparece ao depurar",
+            Self::Variables | Self::Stack | Self::Watches => "Aparece ao depurar",
         }
     }
 
@@ -60,7 +70,7 @@ impl Panel {
             Self::Palette => (200.0, 200.0),
             Self::Messages => (300.0, 130.0),
             Self::Search => (340.0, 200.0),
-            Self::Debug => (340.0, 240.0),
+            Self::Variables | Self::Stack | Self::Watches => (340.0, 240.0),
         }
     }
 }
@@ -99,6 +109,13 @@ pub struct Group {
     /// Fora da janela principal, em uma só dele.
     #[serde(default)]
     pub float: Option<Float>,
+}
+
+impl Group {
+    fn new(region: Region, panels: &[Panel], weight: f32) -> Self {
+        let (panels, active) = (panels.to_vec(), panels[0]);
+        Self { region, panels, active, weight, hidden: false, float: None }
+    }
 }
 
 /// Uma janela solta.
@@ -160,24 +177,20 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        let group = |region, panels: &[Panel], weight| Group {
-            region,
-            panels: panels.to_vec(),
-            active: panels[0],
-            weight,
-            hidden: false,
-            float: None,
-        };
         let states = Panel::ALL.map(|panel| {
             let (width, height) = panel.usual_size();
             State { panel, width, height, closed: false }
         });
         Self {
             groups: vec![
-                group(Region::Left, &[Panel::Project, Panel::Structure], 0.28),
-                group(Region::Left, &[Panel::Inspector], 0.72),
-                group(Region::Right, &[Panel::Palette, Panel::Debug], 1.0),
-                group(Region::Below, &[Panel::Messages, Panel::Search], 1.0),
+                Group::new(Region::Left, &[Panel::Project, Panel::Structure], 0.28),
+                Group::new(Region::Left, &[Panel::Inspector], 0.72),
+                Group::new(
+                    Region::Right,
+                    &[Panel::Palette, Panel::Variables, Panel::Stack, Panel::Watches],
+                    1.0,
+                ),
+                Group::new(Region::Below, &[Panel::Messages, Panel::Search], 1.0),
             ],
             states: states.to_vec(),
         }
@@ -310,16 +323,21 @@ impl Layout {
         }
     }
 
-    /// Como este layout começa ao depurar: os painéis de montar o programa vão para a borda, e o
-    /// código e as variáveis ficam com o lugar deles.
-    pub fn for_debugging(&self) -> Self {
-        let mut layout = self.clone();
-        for group in layout.groups.iter_mut().filter(|g| g.float.is_none()) {
-            let stays = [Panel::Debug, Panel::Messages, Panel::Search];
-            group.hidden = !group.panels.iter().any(|p| stays.contains(p));
+    /// O de depuração, como no Delphi: à esquerda o que se acompanha, uma parte embaixo da outra; à
+    /// direita o projeto. Os painéis de montar o formulário ficam só com a aba, na borda.
+    pub fn debugging() -> Self {
+        let tools = [Panel::Inspector, Panel::Structure, Panel::Palette];
+        Self {
+            groups: vec![
+                Group::new(Region::Left, &[Panel::Variables], 0.46),
+                Group::new(Region::Left, &[Panel::Stack], 0.27),
+                Group::new(Region::Left, &[Panel::Watches], 0.27),
+                Group::new(Region::Right, &[Panel::Project], 1.0),
+                Group { hidden: true, ..Group::new(Region::Right, &tools, 1.0) },
+                Group::new(Region::Below, &[Panel::Messages, Panel::Search], 1.0),
+            ],
+            ..Self::default()
         }
-        layout.open(Panel::Debug);
-        layout
     }
 
     fn clean(&mut self) {
@@ -781,15 +799,34 @@ mod tests {
     }
 
     #[test]
-    fn debugging_leaves_room_for_the_code() {
-        let mut layout = Layout::default();
-        layout.close(Debug);
-        layout.float(Inspector, Frame { x: 0.0, y: 0.0, width: 300.0, height: 300.0 });
-        let debug = layout.for_debugging();
-        assert!(debug.is_hidden(Project) && !debug.is_hidden(Messages));
-        assert!(debug.is_floating(Inspector) && !debug.is_hidden(Inspector), "o que está solto não atrapalha");
-        let now = debug.arrange(AREA, &[Project, Debug, Messages]);
-        assert_eq!((now.center.left, now.center.right), (STRIP, 860.0));
+    fn debugging_puts_what_to_watch_at_the_left() {
+        let mut layout = Layout::debugging();
+        let same = layout.clone();
+        layout.fix();
+        assert_eq!(layout, same, "nenhum painel falta");
+        let now = layout.arrange(AREA, &[Project, Inspector, Variables, Stack, Watches, Messages]);
+        let place = |panel: Panel| {
+            let group = |(g, _): &&(usize, Place)| layout.groups[*g].panels.contains(&panel);
+            now.groups.iter().find(group).map(|(_, place)| *place)
+        };
+        let (variables, stack) = (place(Variables).unwrap(), place(Stack).unwrap());
+        assert!(variables.bottom <= stack.top && stack.bottom <= place(Watches).unwrap().top);
+        assert!(variables.right <= now.center.left && now.center.right <= place(Project).unwrap().left);
+        assert_eq!(place(Inspector), None);
+    }
+
+    /// Quem já usava o painel único de depuração não perde o resto do layout.
+    #[test]
+    fn reads_the_single_debug_panel() {
+        let mut old = Layout::default();
+        old.close(Project);
+        old.groups[2].panels = vec![Palette, Variables];
+        old.states.truncate(7);
+        let text = serde_json::to_string(&old).unwrap().replace("\"Variables\"", "\"Debug\"");
+        let mut layout: Layout = serde_json::from_str(&text).unwrap();
+        layout.fix();
+        assert!(layout.is_closed(Project));
+        assert_eq!(layout.groups[2].panels, [Palette, Variables, Stack, Watches]);
     }
 
     #[test]
@@ -899,7 +936,7 @@ mod tests {
         layout.groups.remove(1);
         layout.groups[0].panels = vec![Project, Project, Palette];
         layout.groups[0].weight = f32::NAN;
-        layout.groups[2].active = Debug;
+        layout.groups[2].active = Variables;
         layout.states.truncate(2);
         layout.states[0].width = -5.0;
         layout.fix();
@@ -907,7 +944,7 @@ mod tests {
         all.sort_by_key(|p| *p as usize);
         assert_eq!(all, Panel::ALL);
         assert!(layout.groups.iter().all(|g| g.panels.contains(&g.active) && g.weight > 0.0));
-        assert_eq!(layout.states.len(), 7);
+        assert_eq!(layout.states.len(), 9);
         let with = |panel| layout.groups.iter().find(|g| g.panels.contains(&panel)).unwrap();
         assert!(with(Structure).panels.contains(&Project), "o que faltava entra com os vizinhos");
         let good = Layout::default();

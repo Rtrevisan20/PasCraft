@@ -56,6 +56,21 @@ pub struct Variable {
     #[serde(rename = "type")]
     pub kind: String,
     pub value: String,
+    /// A expressão que chega nele. A de um objeto pode ter o endereço, com a classe de verdade.
+    pub path: String,
+    /// A do código, quando `path` é outra.
+    pub declared: String,
+    /// Em uma classe de cima, qual delas.
+    pub owner: String,
+    /// Tem campos ou itens para mostrar.
+    pub open: bool,
+}
+
+impl Variable {
+    /// Com o que perguntar o que há dentro dele.
+    fn inside(&self) -> (String, String) {
+        (self.path.clone(), self.owner.clone())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,6 +93,7 @@ enum Event {
     },
     Locals { frame: usize, locals: Vec<Variable> },
     Value { text: String, value: String, ok: bool },
+    Members { path: String, owner: String, members: Vec<Variable> },
     Breaks { breaks: Vec<Placed> },
     NoDebugInfo,
     Exited { code: i32 },
@@ -133,6 +149,14 @@ pub struct PasCraftDebugger {
     pub locals: Vec<Variable>,
     /// Expressões já avaliadas nesta parada. None: a resposta ainda não chegou.
     pub values: HashMap<String, Option<Result<String, String>>>,
+    /// O que há dentro do que foi aberto nesta parada. None: a resposta ainda não chegou.
+    members: HashMap<(String, String), Option<Vec<Variable>>>,
+    /// As variáveis da rotina escolhida ainda não chegaram.
+    pub choosing: bool,
+    /// Quantas vezes já parou.
+    pub pauses: u32,
+    /// Muda junto com qualquer coisa daqui.
+    pub revision: u64,
     commands: Sender<String>,
     events: Receiver<Event>,
     process: Arc<Mutex<Process>>,
@@ -160,6 +184,10 @@ impl PasCraftDebugger {
             frame: 0,
             locals: Vec::new(),
             values: HashMap::new(),
+            members: HashMap::new(),
+            choosing: false,
+            pauses: 0,
+            revision: 0,
             commands,
             events,
             process,
@@ -189,6 +217,9 @@ impl PasCraftDebugger {
         self.stack.clear();
         self.locals.clear();
         self.values.clear();
+        self.members.clear();
+        self.choosing = false;
+        self.revision += 1;
     }
 
     pub fn step(&mut self, step: Step) {
@@ -228,6 +259,9 @@ impl PasCraftDebugger {
             self.frame = index;
             self.locals.clear();
             self.values.clear();
+            self.members.clear();
+            self.choosing = true;
+            self.revision += 1;
             self.send(json!({"cmd": "frame", "index": index}));
         }
     }
@@ -240,9 +274,29 @@ impl PasCraftDebugger {
         }
     }
 
+    /// Pede o que há dentro de um objeto, registro ou vetor, uma vez por parada.
+    pub fn expand(&mut self, variable: &Variable) {
+        if self.is_paused() && !self.members.contains_key(&variable.inside()) {
+            self.members.insert(variable.inside(), None);
+            self.send(json!({
+                "cmd": "members",
+                "path": variable.path,
+                "declared": variable.declared,
+                "owner": variable.owner,
+                "frame": self.frame,
+            }));
+        }
+    }
+
+    /// None: ninguém pediu. Some(None): a resposta ainda não chegou.
+    pub fn members(&self, variable: &Variable) -> Option<Option<&[Variable]>> {
+        self.members.get(&variable.inside()).map(Option::as_deref)
+    }
+
     pub fn poll(&mut self) -> Vec<DebugEvent> {
         let mut result = Vec::new();
         while let Ok(event) = self.events.try_recv() {
+            self.revision += 1;
             match event {
                 Event::Running => self.resume(),
                 Event::Paused { reason, text, stack, frame, locals } => {
@@ -253,12 +307,21 @@ impl PasCraftDebugger {
                         _ => String::new(),
                     };
                     self.values.clear();
+                    self.members.clear();
+                    self.choosing = false;
+                    self.pauses += 1;
                     (self.stack, self.frame, self.locals) = (stack, frame, locals);
                     result.push(DebugEvent::Paused);
                 }
                 Event::Locals { frame, locals } => {
                     if frame == self.frame {
                         self.locals = locals;
+                        self.choosing = false;
+                    }
+                }
+                Event::Members { path, owner, members } => {
+                    if let Some(slot) = self.members.get_mut(&(path, owner)) {
+                        *slot = Some(members);
                     }
                 }
                 Event::Value { text, value, ok } => {

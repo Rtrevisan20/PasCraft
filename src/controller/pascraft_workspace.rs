@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use super::pascraft_assistant::{Answer, PasCraftAssistant, Question, Request};
 use super::pascraft_build::{Build, BuildEvent, Program};
 use super::pascraft_check::{OpenFile, PasCraftCheck, remove_compiled};
-use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step};
+use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step, Variable};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
 use super::pascraft_lazarus::{bundled, can_build, check_lazarus, lazarus_dir, use_lazarus};
 use super::pascraft_options_manager::PasCraftOptionsManager;
@@ -122,6 +122,8 @@ pub enum Command {
     /// Liga ou desliga na linha do arquivo atual, a partir de 0. None: a do cursor.
     ToggleBreakpoint(Option<usize>),
     SelectFrame(usize),
+    /// Ver os campos de um objeto do programa parado.
+    Expand(Box<Variable>),
     AddWatch(String),
     RemoveWatch(usize),
     /// Avalia o que está sob o mouse.
@@ -639,6 +641,11 @@ impl PasCraftWorkspace {
                     debugger.select_frame(index);
                 }
                 self.show_frame();
+            }
+            Command::Expand(variable) => {
+                if let Some(debugger) = &mut self.debugger {
+                    debugger.expand(&variable);
+                }
             }
             Command::AddWatch(text) => {
                 if !self.watches.contains(&text) {

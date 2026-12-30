@@ -687,6 +687,10 @@ pub enum Tool {
     Run,
     Debug,
     Stop,
+    Pause,
+    StepOver,
+    StepInto,
+    StepOut,
     Packages,
     Options,
     Split,
@@ -715,6 +719,25 @@ pub fn tool(painter: &Painter, rect: Rect, tool: Tool) {
         Tool::Debug => {
             p.solid(&[(6.5, 2.5), (14.5, 8.0), (6.5, 13.5)], GREEN);
             p.dot(3.5, 8.0, 2.8, RED);
+        }
+        Tool::Pause => {
+            p.fill(3.5, 3.0, 3.4, 10.0, YELLOW);
+            p.fill(9.1, 3.0, 3.4, 10.0, YELLOW);
+        }
+        Tool::StepOver => {
+            p.line(&[(1.5, 8.0), (3.5, 4.0), (8.0, 2.8), (11.5, 4.5)], BLUE);
+            p.solid(&[(9.0, 6.5), (14.5, 2.5), (14.0, 8.5)], BLUE);
+            p.dot(7.0, 12.0, 2.2, ink());
+        }
+        Tool::StepInto => {
+            p.line(&[(8.0, 1.0), (8.0, 5.0)], BLUE);
+            p.solid(&[(4.5, 4.5), (11.5, 4.5), (8.0, 9.0)], BLUE);
+            p.dot(8.0, 12.8, 2.2, ink());
+        }
+        Tool::StepOut => {
+            p.solid(&[(4.5, 5.5), (11.5, 5.5), (8.0, 1.0)], BLUE);
+            p.line(&[(8.0, 5.0), (8.0, 9.0)], BLUE);
+            p.dot(8.0, 12.8, 2.2, ink());
         }
         Tool::Stop => p.fill(3.5, 3.5, 9.0, 9.0, RED),
         Tool::Options => {

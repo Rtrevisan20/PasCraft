@@ -18,6 +18,7 @@ uses
 const
   MaxFrames = 100;
   MaxValue = 4000;
+  MaxItems = 200; // os itens de um vetor que a árvore mostra
   // Uma linha sem código passa o ponto de parada para uma próxima, se estiver perto
   MaxBreakDistance = 10;
   // Em ponteiros, no FPC: o nome e a classe de cima na VMT, e a mensagem na classe Exception
@@ -74,7 +75,15 @@ type
     procedure ReportBreaks;
     procedure ApplyWaiting;
     function PrintValue(AValue: TFpValue; AScope: TFpDbgSymbolScope): String;
+    function InterfaceObject(AInterface: TDBGPtr): TDBGPtr;
+    function Describe(AValue: TFpValue; AScope: TFpDbgSymbolScope; const AName, APath: String;
+      ABrief: Boolean): TJSONObject;
     function Locals(AFrame: Integer): TJSONArray;
+    procedure AddItems(AValue: TFpValue; AScope: TFpDbgSymbolScope; const APath: String;
+      AList: TJSONArray);
+    procedure AddFields(AValue: TFpValue; AScope: TFpDbgSymbolScope; const APath, AOwner: String;
+      AList: TJSONArray);
+    function Members(const APath, ADeclared, AOwner: String; AFrame: Integer): TJSONArray;
     procedure WaitForNames;
     function EvaluateOnce(const AExpression: String; AFrame: Integer; out AOk: Boolean): String;
     function Evaluate(const AExpression: String; AFrame: Integer; out AOk: Boolean): String;
@@ -461,11 +470,117 @@ begin
     Result := UTF8Copy(Result, 1, MaxValue div 2) + '...';
 end;
 
+{ O objeto por trás de uma interface. A primeira rotina da tabela dela só acerta o endereço, e o
+  valor que ela desconta é a distância até o começo do objeto }
+function TDebugger.InterfaceObject(AInterface: TDBGPtr): TDBGPtr;
+var
+  Table, Code: TDBGPtr;
+  Bytes: array[0..7] of Byte;
+  Distance: LongInt;
+begin
+  Result := 0;
+  with FController.CurrentProcess do
+    if not ReadAddress(AInterface, Table) or not ReadAddress(Table, Code)
+      or not ReadData(Code, SizeOf(Bytes), Bytes) then
+      Exit;
+  Distance := 0;
+  if PointerSize = 4 then
+  begin
+    // sub dword [esp+4], N
+    if (Bytes[1] <> $6C) or (Bytes[2] <> $24) or (Bytes[3] <> $04) then
+      Exit;
+    if Bytes[0] = $83 then
+      Distance := ShortInt(Bytes[4])
+    else if Bytes[0] = $81 then
+      Move(Bytes[4], Distance, 4);
+  end
+  // sub rcx, N
+  else if (Bytes[0] = $48) and (Bytes[1] = $83) and (Bytes[2] = $E9) then
+    Distance := ShortInt(Bytes[3])
+  else if (Bytes[0] = $48) and (Bytes[1] = $81) and (Bytes[2] = $E9) then
+    Move(Bytes[3], Distance, 4);
+  if (Distance > 0) and IsValidIdent(FindClassName(AInterface - Distance)) then
+    Result := AInterface - Distance;
+end;
+
+{ Uma linha da árvore. "path": a expressão que chega nela; "open": tem o que abrir. ABrief: de um
+  objeto, só a classe e o endereço }
+function TDebugger.Describe(AValue: TFpValue; AScope: TFpDbgSymbolScope;
+  const AName, APath: String; ABrief: Boolean): TJSONObject;
+var
+  Text, Path, ClassText: String;
+  Address, Instance: TDBGPtr;
+  Open: Boolean;
+  Pointed: TFpSymbol;
+begin
+  Path := APath;
+  Open := False;
+  Result := TJSONObject.Create(['name', AName]);
+  try
+    if AValue.TypeInfo <> nil then
+      Result.Add('type', AValue.TypeInfo.Name);
+    case AValue.Kind of
+      skClass, skInterface:
+        begin
+          Address := AValue.AsCardinal;
+          Instance := Address;
+          if AValue.Kind = skInterface then
+            Instance := InterfaceObject(Address);
+          ClassText := '';
+          if Instance <> 0 then
+            ClassText := FindClassName(Instance);
+          if Address = 0 then
+            Text := 'nil'
+          else if IsValidIdent(ClassText) then
+          begin
+            Text := Format('%s($%x)', [ClassText, Instance]);
+            Open := True;
+            // A classe de verdade tem mais campos que a declarada
+            if (AValue.Kind = skInterface) or (AValue.TypeInfo = nil)
+              or not SameText(ClassText, AValue.TypeInfo.Name) then
+              Path := Format('%s($%x)', [ClassText, Instance])
+            else if not ABrief then
+              Text := PrintValue(AValue, AScope);
+          end
+          else
+            Text := Format('$%x', [Address]);
+        end;
+      skRecord, skObject, skArray:
+        begin
+          Text := PrintValue(AValue, AScope);
+          Open := AValue.MemberCount > 0;
+        end;
+      skPointer:
+        begin
+          if AValue.AsCardinal = 0 then
+            Text := 'nil'
+          else
+            Text := PrintValue(AValue, AScope);
+          Pointed := AValue.TypeInfo;
+          if Pointed <> nil then
+            Pointed := Pointed.TypeInfo;
+          Open := (AValue.AsCardinal <> 0) and (Pointed <> nil) and (Pointed.Kind in [skRecord, skObject]);
+          if Open then
+            Path := APath + '^';
+        end;
+    else
+      Text := PrintValue(AValue, AScope);
+    end;
+  except
+    on E: Exception do
+      Text := '? (' + E.Message + ')';
+  end;
+  Result.Add('value', Text);
+  Result.Add('path', Path);
+  if Path <> APath then
+    Result.Add('declared', APath);
+  Result.Add('open', Open);
+end;
+
 function TDebugger.Locals(AFrame: Integer): TJSONArray;
 var
   Scope: TFpDbgSymbolScope;
   Routine, Value: TFpValue;
-  Item: TJSONObject;
   I: Integer;
   Text: String;
   Names: TStringList;
@@ -499,17 +614,7 @@ begin
           Text := 'Result'
         else if Text = 'self' then
           Text := 'Self';
-        Item := TJSONObject.Create(['name', Text]);
-        try
-          if Value.TypeInfo <> nil then
-            Item.Add('type', Value.TypeInfo.Name);
-          Text := PrintValue(Value, Scope);
-        except
-          on E: Exception do
-            Text := '? (' + E.Message + ')';
-        end;
-        Item.Add('value', Text);
-        Result.Add(Item);
+        Result.Add(Describe(Value, Scope, Text, Text, False));
       finally
         Value.ReleaseReference;
       end;
@@ -521,10 +626,152 @@ begin
   end;
 end;
 
+{ Os campos que uma classe declara e, em uma linha só, a classe de cima: um formulário herda
+  centenas de campos, e os que interessam são os dele. AOwner: de qual das classes; vazio é a última }
+procedure TDebugger.AddFields(AValue: TFpValue; AScope: TFpDbgSymbolScope;
+  const APath, AOwner: String; AList: TJSONArray);
+var
+  I, First: Integer;
+  Field: TFpValue;
+  Owner, Above, Name: String;
+  Owners, Names: TStringList;
+
+  { De qual classe é o campo. Falso para uma rotina, que não tem valor }
+  function OwnerOf(AField: TFpValue; out AOwnerName: String): Boolean;
+  begin
+    Result := (AField <> nil) and (AField.DbgSymbol <> nil)
+      and not (AField.Kind in [skProcedure, skFunction, skNone])
+      and (Pos('$', AField.DbgSymbol.Name) = 0);
+    AOwnerName := '';
+    if Result and (AField.ParentTypeInfo <> nil) then
+      AOwnerName := AField.ParentTypeInfo.Name;
+  end;
+
+begin
+  Owners := TStringList.Create;
+  Names := TStringList.Create;
+  try
+    // As classes de cima vêm antes
+    for I := 0 to AValue.MemberCount - 1 do
+    begin
+      Field := AValue.Member[I];
+      try
+        if OwnerOf(Field, Name) then
+        begin
+          if Owners.IndexOf(Name) < 0 then
+            Owners.Add(Name);
+          Names.Add(Field.DbgSymbol.Name);
+        end;
+      finally
+        Field.ReleaseReference;
+      end;
+    end;
+    if Owners.Count = 0 then
+      Exit;
+    First := Owners.IndexOf(AOwner);
+    if First < 0 then
+      First := Owners.Count - 1;
+    Owner := Owners[First];
+    if First > 0 then
+    begin
+      Above := Owners[First - 1];
+      AList.Add(TJSONObject.Create(['name', Above, 'type', '', 'value', '', 'path', APath, 'owner', Above,
+        'open', True]));
+    end;
+    for I := 0 to AValue.MemberCount - 1 do
+    begin
+      Field := AValue.Member[I];
+      try
+        // Uma propriedade que só lê o campo dela não precisa de outra linha
+        if OwnerOf(Field, Name) and (Name = Owner) and (Names.IndexOf('F' + Field.DbgSymbol.Name) < 0) then
+          AList.Add(Describe(Field, AScope, Field.DbgSymbol.Name, APath + '.' + Field.DbgSymbol.Name, True));
+      finally
+        Field.ReleaseReference;
+      end;
+    end;
+  finally
+    Names.Free;
+    Owners.Free;
+  end;
+end;
+
+procedure TDebugger.AddItems(AValue: TFpValue; AScope: TFpDbgSymbolScope; const APath: String;
+  AList: TJSONArray);
+var
+  I: Integer;
+  Low: Int64;
+  Item: TFpValue;
+  Name: String;
+begin
+  Low := 0;
+  if AValue.HasBounds then
+    Low := AValue.OrdLowBound;
+  for I := 0 to Min(AValue.MemberCount, MaxItems) - 1 do
+  begin
+    Item := AValue.Member[Low + I];
+    if Item = nil then
+      Continue;
+    try
+      Name := Format('[%d]', [Low + I]);
+      AList.Add(Describe(Item, AScope, Name, APath + Name, True));
+    finally
+      Item.ReleaseReference;
+    end;
+  end;
+  if AValue.MemberCount > MaxItems then
+    AList.Add(TJSONObject.Create(['name', '...', 'type', '', 'path', '', 'open', False, 'value',
+      Format('mais %d itens', [AValue.MemberCount - MaxItems])]));
+end;
+
+{ O que há dentro de um objeto, registro ou vetor }
+function TDebugger.Members(const APath, ADeclared, AOwner: String; AFrame: Integer): TJSONArray;
+var
+  Scope: TFpDbgSymbolScope;
+  Expression: TFpPascalExpression;
+  Value: TFpValue;
+  Path: String;
+begin
+  Result := TJSONArray.Create;
+  WaitForNames;
+  Scope := FController.CurrentProcess.FindSymbolScope(FController.CurrentThread.ID, AFrame);
+  if Scope = nil then
+    Exit;
+  Expression := nil;
+  try
+    try
+      Expression := TFpPascalExpression.Create(APath, Scope);
+      Value := Expression.ResultValue;
+      Path := APath;
+      // A classe de verdade pode estar em uma unit sem informação de depuração
+      if (not Expression.Valid or (Value = nil)) and (ADeclared <> '') then
+      begin
+        Expression.Free;
+        Expression := nil;
+        Path := ADeclared;
+        Expression := TFpPascalExpression.Create(Path, Scope);
+        Value := Expression.ResultValue;
+      end;
+      if not Expression.Valid or (Value = nil) then
+        Exit;
+      if Value.Kind = skArray then
+        AddItems(Value, Scope, Path, Result)
+      else
+        AddFields(Value, Scope, Path, AOwner, Result);
+    except
+      // O que já foi lido vale, e a IDE sempre recebe uma resposta
+      on Exception do;
+    end;
+  finally
+    Expression.Free;
+    Scope.ReleaseReference;
+  end;
+end;
+
 function TDebugger.EvaluateOnce(const AExpression: String; AFrame: Integer; out AOk: Boolean): String;
 var
   Scope: TFpDbgSymbolScope;
   Expression: TFpPascalExpression;
+  Item: TJSONObject;
 begin
   AOk := False;
   Result := 'Sem informação de depuração aqui.';
@@ -538,7 +785,11 @@ begin
       Expression.ResultValue; // faz a avaliação completa
       AOk := Expression.Valid and (Expression.ResultValue <> nil);
       if AOk then
-        Result := PrintValue(Expression.ResultValue, Scope)
+      begin
+        Item := Describe(Expression.ResultValue, Scope, '', AExpression, False);
+        Result := Item.Get('value', '');
+        Item.Free;
+      end
       else
         Result := ErrorHandler.ErrorAsString(Expression.Error);
     except
@@ -736,6 +987,13 @@ begin
       begin
         Send(TJSONObject.Create(['event', 'locals', 'frame', ACommand.Get('index', 0), 'locals',
           Locals(ACommand.Get('index', 0))]));
+        Result := False;
+      end;
+    'members':
+      begin
+        Send(TJSONObject.Create(['event', 'members', 'path', ACommand.Get('path', ''), 'owner',
+          ACommand.Get('owner', ''), 'members', Members(ACommand.Get('path', ''),
+          ACommand.Get('declared', ''), ACommand.Get('owner', ''), ACommand.Get('frame', 0))]));
         Result := False;
       end;
     'eval':

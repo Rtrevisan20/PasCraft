@@ -274,8 +274,8 @@ fn the_debug_layout_follows_the_program() {
     paused(&mut window);
     assert_eq!(window.view.desk, Desk::Debug);
     let layout = window.view.workspace.options.options.debug_layout.clone().unwrap();
-    assert!(layout.is_hidden(Panel::Project) && !layout.is_hidden(Panel::Debug));
-    window.view.workspace.options.options.layout_of(Desk::Debug).hide(Panel::Project, false);
+    assert!(layout.is_hidden(Panel::Inspector) && !layout.is_hidden(Panel::Variables));
+    window.view.workspace.options.options.layout_of(Desk::Debug).hide(Panel::Inspector, false);
     window.run(Command::Stop);
     window.settle();
     assert_eq!(window.view.desk, Desk::Edit);
@@ -285,7 +285,7 @@ fn the_debug_layout_follows_the_program() {
     window.run(Command::Debug);
     paused(&mut window);
     assert_eq!(window.view.desk, Desk::Debug);
-    assert!(!window.view.workspace.options.options.layout_of(Desk::Debug).is_hidden(Panel::Project));
+    assert!(!window.view.workspace.options.options.layout_of(Desk::Debug).is_hidden(Panel::Inspector));
     window.run(Command::Stop);
     window.settle();
 
@@ -294,6 +294,118 @@ fn the_debug_layout_follows_the_program() {
     window.run(Command::Debug);
     paused(&mut window);
     assert_eq!(window.view.desk, Desk::Edit);
+    window.run(Command::Stop);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const TREE: &str = "program teste;
+{$mode objfpc}{$H+}
+uses Classes;
+type
+  IConta = interface ['{6B0E3C52-0D0C-4C0F-9B69-2B7E0A1D5C11}']
+    procedure Soma(Valor: Integer);
+  end;
+  TPonto = record
+    X, Y: Integer;
+  end;
+  TConta = class(TInterfacedObject, IConta)
+  private
+    FSaldo: Integer;
+  public
+    procedure Soma(Valor: Integer);
+  end;
+  TBase = class
+    FCodigo: Integer;
+  end;
+  TDona = class(TBase)
+  private
+    FConta: IConta;
+    FPonto: TPonto;
+    FLista: array of Integer;
+    FItens: TStringList;
+  public
+    procedure Roda;
+  end;
+
+procedure TConta.Soma(Valor: Integer);
+begin
+  Inc(FSaldo, Valor);
+end;
+
+procedure TDona.Roda;
+begin
+  FCodigo := 1;
+  FPonto.X := 8;
+  SetLength(FLista, 2);
+  FConta := TConta.Create;
+  FConta.Soma(5);
+  FConta.Soma(6);
+  FItens := TStringList.Create;
+  FItens.Free;
+end;
+
+var
+  Dona: TDona;
+begin
+  Dona := TDona.Create;
+  Dona.Roda;
+  Dona.Free;
+end.
+";
+
+/// A árvore das variáveis, na tela: abre, continua aberta a cada passo e mostra a classe de verdade
+/// de uma interface.
+#[test]
+fn opens_objects_in_the_variables() {
+    let (dir, mut window) = open("arvore", TREE);
+    let line = line_of(&window, "FConta := TConta.Create");
+    window.run(Command::ToggleBreakpoint(Some(line)));
+    window.run(Command::AddWatch("FConta".into()));
+    window.run(Command::Debug);
+    paused(&mut window);
+    let known = |w: &Window, start: &str| {
+        let value = debugger(w).values.get("FConta").cloned().flatten();
+        value.is_some_and(|v| v.is_ok_and(|v| v.starts_with(start)))
+    };
+    wait(&mut window, "avaliar", |w| known(w, "nil"));
+    let show = |window: &mut Window, text: &str| {
+        let start = Instant::now();
+        loop {
+            window.frame(vec![]);
+            if let Some(pos) = window.find_text(text) {
+                return pos;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{text} não apareceu");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let pos = show(&mut window, "Self");
+    assert_eq!(window.find_text("FPonto"), None);
+    window.double_click(pos);
+    let pos = show(&mut window, "FPonto");
+    window.double_click(pos);
+    show(&mut window, "X");
+    show(&mut window, "8");
+    let pos = show(&mut window, "FLista");
+    window.double_click(pos);
+    show(&mut window, "[1]");
+    // O que a classe de cima declara vem em uma linha só, fechada
+    assert_eq!(window.find_text("FCodigo"), None);
+    let pos = show(&mut window, "TBase");
+    window.double_click(pos);
+    show(&mut window, "FCodigo");
+
+    step(&mut window, Step::Over);
+    wait(&mut window, "avaliar", |w| known(w, "TConta($"));
+    show(&mut window, "FCodigo");
+    let pos = show(&mut window, "FConta");
+    window.double_click(pos);
+    show(&mut window, "FSaldo");
+    step(&mut window, Step::Over);
+    show(&mut window, "5");
+    step(&mut window, Step::Over);
+    show(&mut window, "11");
     window.run(Command::Stop);
     drop(window);
     let _ = std::fs::remove_dir_all(dir);

@@ -123,7 +123,10 @@ impl Window {
 
     fn empty() -> Self {
         // Os testes não dependem dos pacotes que a pessoa instalou
-        Self::with_config(&std::env::temp_dir().join("pascraft-sem-pacotes"))
+        let mut window = Self::with_config(&std::env::temp_dir().join("pascraft-sem-pacotes"));
+        // Nem das opções que outro teste gravou nessa pasta
+        window.view.workspace.options.options = Default::default();
+        window
     }
 
     /// Sem os pacotes que já vêm instalados: só o teste deles precisa esperar por eles.

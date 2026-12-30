@@ -158,10 +158,14 @@ volta a ela. São até 60 por arquivo, em `%LOCALAPPDATA%\PasCraft\history`, for
 
 ## Depurar
 
-Clique na margem, ou use F5, para pôr um ponto de parada, e F9 para depurar. Com o programa parado,
-o painel à direita mostra as variáveis, as expressões que você escreveu e as chamadas. O mouse sobre
-um nome no código mostra o valor. O programa também para quando ocorre uma exceção, a não ser que você
-desmarque a opção.
+Clique na margem, ou use F5, para pôr um ponto de parada, e F9 para depurar. O layout muda para o de
+depuração, com as variáveis locais, a pilha de chamadas e as suas expressões à esquerda, e volta no
+fim; a lista no canto direito da barra troca de layout quando você quiser.
+
+A seta ao lado de um objeto, registro ou vetor abre os campos dele, que continuam abertos a cada passo.
+Uma interface mostra a classe que está por trás dela, e o que mudou desde a última parada fica em outra
+cor. O mouse sobre um nome no código mostra o valor. O programa também para quando ocorre uma exceção, a
+não ser que você desmarque *Parar nas exceções* no menu Executar.
 
 ## Continuar de onde parou
 

@@ -248,7 +248,8 @@ pub struct Options {
     #[serde(deserialize_with = "layout_or_usual")]
     pub layout: Layout,
     /// O de depuração, desde a primeira vez que ele apareceu.
-    #[serde(deserialize_with = "layout_or_none")]
+    /// Outro nome no arquivo: o guardado antes tinha as três partes em um painel só.
+    #[serde(rename = "debugging_layout", deserialize_with = "layout_or_none")]
     pub debug_layout: Option<Layout>,
     /// Troca para o de depuração ao depurar, e volta no fim.
     pub follow_debugger: bool,
@@ -307,11 +308,10 @@ impl Options {
         clamp(&mut self.editor.minimap_width, &MINIMAP_WIDTH);
     }
 
-    /// O layout de depuração nasce do outro, para nada mudar de lado sem aviso.
     pub fn layout_of(&mut self, desk: Desk) -> &mut Layout {
         match desk {
             Desk::Edit => &mut self.layout,
-            Desk::Debug => self.debug_layout.get_or_insert_with(|| self.layout.for_debugging()),
+            Desk::Debug => self.debug_layout.get_or_insert_with(Layout::debugging),
         }
     }
 
