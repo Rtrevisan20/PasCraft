@@ -397,6 +397,15 @@ begin
     + 'delete from pessoa; end');
   AssertFalse(PcHasSecondCommand('select ''it''''s; ok'', "a;b", [c;d]'));
   AssertTrue(PcHasSecondCommand('select 1;select 2'));
+  AssertFalse(PcHasSecondCommand('do $$ begin a; b; end $$;'));
+  AssertFalse(PcHasSecondCommand('do $x$ a; $$ ; b; $x$'));
+  AssertTrue(PcHasSecondCommand('do $$ a; $$; select 1'));
+  AssertTrue(PcHasSecondCommand('select $1; select $2'));
+  AssertFalse(PcHasSecondCommand('create or replace procedure p() begin a; b; end'));
+  AssertFalse(PcHasSecondCommand('execute block as begin a; b; end'));
+  AssertTrue(PcHasSecondCommand('create table trigger_x (a int); drop table y'));
+  AssertFalse(PcHasSecondCommand('select ''a\''b;c''', True));
+  AssertTrue(PcHasSecondCommand('select ''a\''; drop table x', False));
 end;
 
 procedure TSQLiteTest.AnOpenQueryDoesNotBlockOthers;

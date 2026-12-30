@@ -18,10 +18,12 @@ unit PasCraftDB;
 interface
 
 uses
-  Classes, SysUtils, Variants, DB, BufDataset, sqldb, PasCraftDBDriver, PasCraftDBSQLite;
+  Classes, SysUtils, Variants, DB, BufDataset, sqldb, PasCraftDBDriver, PasCraftDBSQLite,
+  PasCraftDBServers;
 
 type
-  TPcDatabaseKind = (dkSQLite);
+  // dkMySQL serve também para o MariaDB
+  TPcDatabaseKind = (dkSQLite, dkPostgreSQL, dkFirebird, dkMySQL);
 
   TPcConnection = class;
   TPcLogEvent = procedure(Sender: TObject; const ASQL: String) of object;
@@ -41,7 +43,8 @@ type
     // As chaves que o banco deu nesta gravação
     FGenerated: array of Variant;
     FOnConflict: TPcConflictEvent;
-    function AutoIncField: TField;
+    // A chave que o banco preenche sozinho: um só campo, inteiro
+    function KeyField: TField;
     // Diz se ainda é preciso gravar
     function CheckConflict(AKind: TUpdateKind): Boolean;
     procedure ForgetGenerated;
@@ -84,14 +87,18 @@ type
     FDriver: TPcDriver;
     FLevel: Integer;
     FNative: TSQLConnection;
+    FOnConnectionLost: TNotifyEvent;
     FOnLog: TPcLogEvent;
     FQueries: TFPList;
     FSavePassword: Boolean;
+    FServer: TPcServerOptions;
     FSettings: TPcSettings;
     FSQLite: TPcSQLiteOptions;
     FTransaction: TSQLTransaction;
     FWantConnected: Boolean;
     procedure CheckClosed(const AProperty: String);
+    procedure CreateDriver;
+    procedure FreeDriver;
     function GetConnected: Boolean;
     procedure NativeLog(Sender: TSQLConnection; EventType: TDBEventType; const Msg: String);
     procedure SetConnected(AValue: Boolean);
@@ -101,6 +108,7 @@ type
     procedure SetOnLog(AValue: TPcLogEvent);
     procedure SetPassword(const AValue: String);
     procedure SetPort(AValue: Integer);
+    procedure SetServer(AValue: TPcServerOptions);
     procedure SetSQLite(AValue: TPcSQLiteOptions);
     procedure SetUserName(const AValue: String);
   protected
@@ -136,8 +144,12 @@ type
     property Password: String read FSettings.Password write SetPassword stored FSavePassword;
     property SavePassword: Boolean read FSavePassword write FSavePassword default False;
     property SQLite: TPcSQLiteOptions read FSQLite write SetSQLite;
+    // Para PostgreSQL, Firebird e MySQL
+    property Server: TPcServerOptions read FServer write SetServer;
     // No designer só fica anotado: abrir a conexão ali é sempre um pedido à parte
     property Connected: Boolean read GetConnected write SetConnected default False;
+    // O servidor parou de responder. Feche e abra de novo para voltar a usar.
+    property OnConnectionLost: TNotifyEvent read FOnConnectionLost write FOnConnectionLost;
     property OnLog: TPcLogEvent read FOnLog write SetOnLog;
   end;
 
@@ -213,7 +225,7 @@ begin
     raise EPcDatabaseError.Create(ekOption, 'Informe a conexão em Connection');
   if Trim(SQL.Text) = '' then
     raise EPcDatabaseError.Create(ekOption, 'O SQL está vazio');
-  if PcHasSecondCommand(SQL.Text) then
+  if PcHasSecondCommand(SQL.Text, FConnection.FDriver.BackslashEscapes) then
     raise EPcDatabaseError.Create(ekSQL, 'Há mais de um comando no SQL. Execute um de cada vez',
       0, '', SQL.Text);
   FConnection.Open;
@@ -262,7 +274,14 @@ end;
 procedure TPcQuery.DoAfterOpen;
 begin
   if not IsInternal then
+  begin
+    if (PacketRecords = -1) and (Cursor <> nil) then
+      FConnection.FDriver.Release(FConnection.FNative, Cursor);
     FConnection.EndCommand(True);
+    // Quem confere se a chave falta é o banco, que pode preenchê-la
+    if KeyField <> nil then
+      KeyField.Required := False;
+  end;
   inherited DoAfterOpen;
 end;
 
@@ -359,14 +378,19 @@ begin
     Result.Response := rrSkip;
 end;
 
-function TPcQuery.AutoIncField: TField;
+function TPcQuery.KeyField: TField;
 var
   I: Integer;
 begin
-  for I := 0 to Fields.Count - 1 do
-    if Fields[I].DataType = ftAutoInc then
-      Exit(Fields[I]);
   Result := nil;
+  for I := 0 to Fields.Count - 1 do
+    if pfInKey in Fields[I].ProviderFlags then
+    begin
+      if (Result <> nil)
+        or not (Fields[I].DataType in [ftAutoInc, ftSmallint, ftInteger, ftWord, ftLargeint]) then
+        Exit(nil);
+      Result := Fields[I];
+    end;
 end;
 
 procedure TPcQuery.ApplyRecUpdate(UpdateKind: TUpdateKind);
@@ -378,9 +402,17 @@ begin
   try
     if (UpdateKind <> ukInsert) and not CheckConflict(UpdateKind) then
       Exit;
-    Key := AutoIncField;
+    Key := KeyField;
     Generated := (UpdateKind = ukInsert) and (Key <> nil) and Key.IsNull;
-    inherited ApplyRecUpdate(UpdateKind);
+    // O SQLdb já busca sozinho a chave de um ftAutoInc; nos outros, ela vem com o próprio INSERT
+    if Generated and (Key.DataType <> ftAutoInc) then
+      Key.ProviderFlags := Key.ProviderFlags + [pfRefreshOnInsert];
+    try
+      inherited ApplyRecUpdate(UpdateKind);
+    finally
+      if Generated then
+        Key.ProviderFlags := Key.ProviderFlags - [pfRefreshOnInsert];
+    end;
     if Generated then
     begin
       SetLength(FGenerated, Length(FGenerated) + 1);
@@ -418,11 +450,11 @@ begin
     Filtered := False;
     for I := 0 to High(FGenerated) do
     begin
-      if not Locate(AutoIncField.FieldName, FGenerated[I], []) then
+      if not Locate(KeyField.FieldName, FGenerated[I], []) then
         Continue;
       Saved := SetTempState(dsRefreshFields);
       try
-        AutoIncField.Clear;
+        KeyField.Clear;
       finally
         RestoreState(Saved);
       end;
@@ -558,10 +590,8 @@ begin
   inherited Create(AOwner);
   FQueries := TFPList.Create;
   FSQLite := TPcSQLiteOptions.Create;
-  FDriver := TPcSQLiteDriver.Create(FSQLite);
-  FTransaction := TSQLTransaction.Create(nil);
-  FNative := FDriver.CreateNative(nil);
-  FNative.Transaction := FTransaction;
+  FServer := TPcServerOptions.Create;
+  CreateDriver;
 end;
 
 destructor TPcConnection.Destroy;
@@ -571,12 +601,32 @@ begin
       TPcQuery(FQueries.Last).Connection := nil;
   if FNative <> nil then
     Close;
-  FNative.Free;
-  FTransaction.Free;
-  FDriver.Free;
+  FreeDriver;
+  FServer.Free;
   FSQLite.Free;
   FQueries.Free;
   inherited Destroy;
+end;
+
+procedure TPcConnection.CreateDriver;
+begin
+  case FDatabase of
+    dkSQLite: FDriver := TPcSQLiteDriver.Create(FSQLite);
+    dkPostgreSQL: FDriver := TPcPostgreSQLDriver.Create(FServer);
+    dkFirebird: FDriver := TPcFirebirdDriver.Create(FServer);
+    dkMySQL: FDriver := TPcMySQLDriver.Create(FServer);
+  end;
+  FTransaction := TSQLTransaction.Create(nil);
+  FNative := FDriver.CreateNative(nil);
+  FNative.Transaction := FTransaction;
+  SetOnLog(FOnLog);
+end;
+
+procedure TPcConnection.FreeDriver;
+begin
+  FreeAndNil(FNative);
+  FreeAndNil(FTransaction);
+  FreeAndNil(FDriver);
 end;
 
 procedure TPcConnection.Loaded;
@@ -606,6 +656,8 @@ begin
   except
     // O primeiro erro é o que importa
   end;
+  if (Translated.Kind = ekConnection) and FNative.Connected and Assigned(FOnConnectionLost) then
+    FOnConnectionLost(Self);
   raise Translated;
 end;
 
@@ -630,8 +682,14 @@ begin
     Exit;
   try
     FDriver.Prepare(FNative, FSettings);
+    FDriver.PrepareTransaction(FTransaction);
     FNative.Open;
     FDriver.Opened(FNative);
+    if FDriver.OpenSQL <> '' then
+    begin
+      FNative.ExecuteDirect(FDriver.OpenSQL, FTransaction);
+      FTransaction.Commit;
+    end;
   except
     on E: Exception do
     begin
@@ -653,22 +711,34 @@ begin
   try
     if FTransaction.Active then
       FTransaction.Rollback;
-  finally
-    FLevel := 0;
-    FNative.Close(True);
+  except
+    // Se o servidor caiu, ele mesmo já desfez
   end;
+  FLevel := 0;
+  FNative.Close(True);
 end;
 
 function TPcConnection.Ping: Boolean;
+var
+  Query: TPcQuery;
 begin
-  Result := FNative.Connected;
-  if Result then
+  if not FNative.Connected then
+    Exit(False);
+  Result := True;
+  Query := TPcQuery.Create(nil);
+  try
+    Query.Connection := Self;
+    Query.SQL.Text := FDriver.PingSQL;
     try
-      FDriver.Ping(FNative);
+      Query.Open;
     except
-      on EDatabaseError do
-        Result := False;
+      // Outro erro qualquer ainda é uma resposta
+      on E: EPcDatabaseError do
+        Result := E.Kind <> ekConnection;
     end;
+  finally
+    Query.Free;
+  end;
 end;
 
 function TPcConnection.Execute(const ASQL: String): Integer;
@@ -773,11 +843,22 @@ begin
 end;
 
 procedure TPcConnection.SetDatabase(AValue: TPcDatabaseKind);
+var
+  I: Integer;
 begin
   if AValue = FDatabase then
     Exit;
   CheckClosed('Database');
   FDatabase := AValue;
+  for I := 0 to FQueries.Count - 1 do
+  begin
+    TPcQuery(FQueries[I]).Database := nil;
+    TPcQuery(FQueries[I]).Transaction := nil;
+  end;
+  FreeDriver;
+  CreateDriver;
+  for I := 0 to FQueries.Count - 1 do
+    TPcQuery(FQueries[I]).Bind;
 end;
 
 procedure TPcConnection.SetDatabaseName(const AValue: String);
@@ -818,6 +899,12 @@ begin
     Exit;
   CheckClosed('UserName');
   FSettings.UserName := AValue;
+end;
+
+procedure TPcConnection.SetServer(AValue: TPcServerOptions);
+begin
+  CheckClosed('Server');
+  FServer.Assign(AValue);
 end;
 
 procedure TPcConnection.SetSQLite(AValue: TPcSQLiteOptions);

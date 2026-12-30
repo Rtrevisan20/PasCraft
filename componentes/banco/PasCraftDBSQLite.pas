@@ -49,7 +49,6 @@ type
     function CreateNative(AOwner: TComponent): TSQLConnection; override;
     procedure Prepare(ANative: TSQLConnection; const ASettings: TPcSettings); override;
     procedure Opened(ANative: TSQLConnection); override;
-    procedure Ping(ANative: TSQLConnection); override;
     function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): EPcDatabaseError;
       override;
   end;
@@ -77,22 +76,12 @@ end;
 
 function Explain(AKind: TPcErrorKind; ACode: Integer): String;
 begin
-  case AKind of
-    ekUniqueKey: Result := 'Já existe um registro com esse valor';
-    ekForeignKey: Result := 'O registro depende de outro que não existe, ou outro depende dele';
-    ekRequired: Result := 'Falta preencher um campo obrigatório';
-    ekCheck: Result := 'O valor não passou em uma regra da tabela';
-    ekBusy: Result := 'O banco está em uso por outro programa';
-    ekReadOnly: Result := 'O banco está aberto só para leitura';
-    ekSQL: Result := 'O banco não aceitou o comando';
-    ekConnection:
-      if ACode and 255 = 14 then
-        Result := 'Não foi possível abrir o banco'
-      else
-        Result := 'O arquivo não é um banco SQLite, ou está danificado';
+  if AKind <> ekConnection then
+    Result := PcExplain(AKind)
+  else if ACode and 255 = 14 then
+    Result := 'Não foi possível abrir o banco'
   else
-    Result := 'Erro no banco';
-  end;
+    Result := 'O arquivo não é um banco SQLite, ou está danificado';
 end;
 
 { TPcSQLiteOptions }
@@ -236,11 +225,6 @@ procedure TPcSQLiteDriver.Opened(ANative: TSQLConnection);
 begin
   sqlite3_busy_timeout(ANative.Handle, FOptions.BusyTimeout);
   // O SQLite só lê o arquivo no primeiro comando. Assim um arquivo errado falha já ao abrir
-  Check(ANative, 'PRAGMA schema_version');
-end;
-
-procedure TPcSQLiteDriver.Ping(ANative: TSQLConnection);
-begin
   Check(ANative, 'PRAGMA schema_version');
 end;
 

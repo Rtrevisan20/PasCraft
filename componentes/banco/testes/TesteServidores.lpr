@@ -1,0 +1,722 @@
+program TesteServidores;
+
+{$mode objfpc}{$H+}
+
+{
+  A mesma bateria no PostgreSQL, no Firebird e no MariaDB. Cada um só roda se a sua variável existir:
+
+    PASCRAFT_PG, PASCRAFT_FB, PASCRAFT_MY = servidor;porta;banco;usuário;senha;DLL
+
+  Use um banco só para isto: os testes apagam e criam as tabelas pc_cidade, pc_pessoa e pc_misto.
+}
+
+uses
+  Classes, SysUtils, Variants, DB, fpcunit, testregistry, consoletestrunner, PasCraftDBDriver,
+  PasCraftDB;
+
+type
+
+  { TServerTest }
+
+  TServerTest = class(TTestCase)
+  private
+    FLost: Integer;
+    C, Other: TPcConnection;
+    Q: TPcQuery;
+    procedure Drop(const ATable: String);
+    procedure Fails(AKind: TPcErrorKind; const ASQL: String);
+    procedure Lost(Sender: TObject);
+    procedure OpenCities;
+    procedure Setup(AConnection: TPcConnection);
+    function Value(const ASQL: String): String;
+  protected
+    class function Variable: String; virtual; abstract;
+    class function Kind: TPcDatabaseKind; virtual; abstract;
+    class function KeyType: String; virtual; abstract;
+    class function MixedColumns: String; virtual; abstract;
+    // Derruba a conexão de C, visto de fora
+    procedure Kill; virtual; abstract;
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure OpensAndPings;
+    procedure WrongPassword;
+    procedure PasswordWithQuotes;
+    procedure WrongPort;
+    procedure EachErrorHasItsKind;
+    procedure AnErrorDoesNotSpoilTheConnection;
+    procedure CommandsAreSavedAtOnce;
+    procedure NestedTransactions;
+    procedure ClosingUndoesTheTransaction;
+    procedure EditsAndGetsTheKey;
+    procedure AllOrNothing;
+    procedure ConflictsAreFound;
+    procedure DeletedByOther;
+    procedure TypesComeBackTheSame;
+    procedure SameValueIsNotAConflict;
+    procedure BusyRecord;
+    procedure LostConnection;
+    procedure QueryStaysOpen;
+    procedure MasterAndDetail;
+    procedure ManyRecords;
+  end;
+
+  { TPostgreSQLTest }
+
+  TPostgreSQLTest = class(TServerTest)
+  protected
+    class function Variable: String; override;
+    class function Kind: TPcDatabaseKind; override;
+    class function KeyType: String; override;
+    class function MixedColumns: String; override;
+    procedure Kill; override;
+  published
+    procedure OpenQueriesShareOneConnection;
+  end;
+
+  { TFirebirdTest }
+
+  TFirebirdTest = class(TServerTest)
+  protected
+    class function Variable: String; override;
+    class function Kind: TPcDatabaseKind; override;
+    class function KeyType: String; override;
+    class function MixedColumns: String; override;
+    procedure Kill; override;
+  end;
+
+  { TMySQLTest }
+
+  TMySQLTest = class(TServerTest)
+  protected
+    class function Variable: String; override;
+    class function Kind: TPcDatabaseKind; override;
+    class function KeyType: String; override;
+    class function MixedColumns: String; override;
+    procedure Kill; override;
+  end;
+
+{ TServerTest }
+
+procedure TServerTest.Setup(AConnection: TPcConnection);
+var
+  Parts: TStringArray;
+begin
+  Parts := GetEnvironmentVariable(Variable).Split([';']);
+  AConnection.Database := Kind;
+  AConnection.HostName := Parts[0];
+  AConnection.Port := StrToInt(Parts[1]);
+  AConnection.DatabaseName := Parts[2];
+  AConnection.UserName := Parts[3];
+  AConnection.Password := Parts[4];
+  AConnection.Server.LibraryFile := Parts[5];
+  AConnection.Server.LockTimeout := 1;
+end;
+
+procedure TServerTest.Drop(const ATable: String);
+begin
+  try
+    C.Execute('drop table ' + ATable);
+  except
+    on E: EPcDatabaseError do
+      if E.Kind <> ekSQL then
+        raise;
+  end;
+end;
+
+procedure TServerTest.SetUp;
+begin
+  FLost := 0;
+  C := TPcConnection.Create(nil);
+  Setup(C);
+  Other := TPcConnection.Create(nil);
+  Setup(Other);
+  Q := TPcQuery.Create(nil);
+  Q.Connection := C;
+  Drop('pc_pessoa');
+  Drop('pc_misto');
+  Drop('pc_cidade');
+  C.Execute('create table pc_cidade (id ' + KeyType + ' primary key, nome varchar(60) not null unique)');
+  C.Execute('create table pc_pessoa (id integer not null primary key, idade integer check (idade >= 0), '
+    + 'cidade integer, foreign key (cidade) references pc_cidade (id))');
+  C.Execute('insert into pc_cidade (nome) values (''Natal'')');
+  C.Execute('insert into pc_cidade (nome) values (''Recife'')');
+  C.Execute('insert into pc_cidade (nome) values (''Belem'')');
+end;
+
+procedure TServerTest.TearDown;
+begin
+  FreeAndNil(Q);
+  FreeAndNil(C);
+  FreeAndNil(Other);
+end;
+
+function TServerTest.Value(const ASQL: String): String;
+var
+  V: TPcQuery;
+begin
+  V := TPcQuery.Create(nil);
+  try
+    V.Connection := C;
+    V.SQL.Text := ASQL;
+    V.Open;
+    Result := V.Fields[0].AsString;
+  finally
+    V.Free;
+  end;
+end;
+
+procedure TServerTest.Fails(AKind: TPcErrorKind; const ASQL: String);
+begin
+  try
+    C.Execute(ASQL);
+  except
+    on E: EPcDatabaseError do
+    begin
+      AssertEquals(ASQL + ' -> ' + IntToStr(E.NativeCode) + ' ' + E.SQLState + ' ' + E.Message,
+        Ord(AKind), Ord(E.Kind));
+      Exit;
+    end;
+  end;
+  Fail('devia falhar: ' + ASQL);
+end;
+
+procedure TServerTest.OpenCities;
+begin
+  Q.CachedUpdates := True;
+  Q.SQL.Text := 'select * from pc_cidade order by id';
+  Q.Open;
+end;
+
+procedure TServerTest.OpensAndPings;
+begin
+  AssertTrue(C.Ping);
+  AssertEquals('Natal', Value('select nome from pc_cidade where id = 1'));
+  C.Close;
+  AssertFalse(C.Ping);
+  C.Open;
+  AssertTrue(C.Ping);
+end;
+
+procedure TServerTest.WrongPassword;
+begin
+  // O root do MariaDB no Windows aceita um administrador do Windows com qualquer senha
+  Other.UserName := 'pc_ninguem';
+  Other.Password := 'errada';
+  try
+    Other.Open;
+    Fail('devia falhar');
+  except
+    on E: EPcDatabaseError do
+    begin
+      AssertEquals(E.Message, Ord(ekConnection), Ord(E.Kind));
+      AssertEquals('a senha apareceu', 0, Pos('errada', E.Message));
+    end;
+  end;
+  AssertFalse(Other.Connected);
+end;
+
+procedure TServerTest.PasswordWithQuotes;
+const
+  Password = 'a''b\c d"e';
+var
+  Text: String;
+begin
+  Text := StringReplace(Password, '''', '''''', []);
+  if Kind = dkMySQL then
+  begin
+    Text := StringReplace(Text, '\', '\\', []);
+    C.Execute('create or replace user pc_teste@''%'' identified by ''' + Text + '''');
+    C.Execute('grant all on ' + C.DatabaseName + '.* to pc_teste@''%''');
+  end
+  else if Kind = dkFirebird then
+    C.Execute('create or alter user pc_teste password ''' + Text + '''')
+  else
+  begin
+    try
+      C.Execute('create user pc_teste');
+    except
+      on EPcDatabaseError do ;
+    end;
+    C.Execute('alter user pc_teste password ''' + Text + '''');
+  end;
+  Other.UserName := 'pc_teste';
+  Other.Password := Password;
+  Other.Open;
+  AssertTrue(Other.Ping);
+end;
+
+procedure TServerTest.WrongPort;
+begin
+  Other.Port := 1;
+  Other.Server.ConnectTimeout := 2;
+  try
+    Other.Open;
+    Fail('devia falhar');
+  except
+    on E: EPcDatabaseError do
+      AssertEquals(E.Message, Ord(ekConnection), Ord(E.Kind));
+  end;
+end;
+
+procedure TServerTest.EachErrorHasItsKind;
+begin
+  Fails(ekUniqueKey, 'insert into pc_cidade (nome) values (''Natal'')');
+  Fails(ekRequired, 'insert into pc_cidade (nome) values (null)');
+  Fails(ekForeignKey, 'insert into pc_pessoa values (1, 30, 99)');
+  C.Execute('insert into pc_pessoa values (1, 30, 1)');
+  Fails(ekForeignKey, 'delete from pc_cidade where id = 1');
+  Fails(ekUniqueKey, 'insert into pc_pessoa values (1, 30, 1)');
+  Fails(ekCheck, 'insert into pc_pessoa values (2, -1, 1)');
+  Fails(ekSQL, 'insert into pc_nada values (1)');
+  Fails(ekSQL, 'select campo from pc_cidade');
+  Fails(ekSQL, 'isto nao e sql');
+end;
+
+procedure TServerTest.AnErrorDoesNotSpoilTheConnection;
+begin
+  Fails(ekSQL, 'insert into pc_nada values (1)');
+  AssertEquals(1, C.Execute('update pc_cidade set nome = ''Manaus'' where id = 2'));
+  C.StartTransaction;
+  C.StartTransaction;
+  Fails(ekSQL, 'insert into pc_nada values (1)');
+  C.Rollback;
+  AssertEquals(1, C.Execute('update pc_cidade set nome = ''Santos'' where id = 3'));
+  C.Commit;
+  AssertEquals('Santos', Value('select nome from pc_cidade where id = 3'));
+end;
+
+procedure TServerTest.CommandsAreSavedAtOnce;
+begin
+  AssertEquals(3, C.Execute('update pc_cidade set nome = concat(nome, ''!'')'
+    .Replace('concat(nome, ''!'')', BoolToStr(Kind = dkMySQL, 'concat(nome, ''!'')', 'nome || ''!'''))));
+  Other.Open;
+  AssertEquals(1, Other.Execute('delete from pc_cidade where nome = ''Belem!'''));
+  AssertEquals('2', Value('select count(*) from pc_cidade'));
+end;
+
+procedure TServerTest.NestedTransactions;
+begin
+  C.StartTransaction;
+  C.Execute('update pc_cidade set nome = ''um'' where id = 1');
+  C.StartTransaction;
+  C.Execute('update pc_cidade set nome = ''dois'' where id = 2');
+  C.Rollback;
+  C.StartTransaction;
+  C.Execute('update pc_cidade set nome = ''tres'' where id = 3');
+  C.Commit;
+  C.Commit;
+  AssertEquals('um', Value('select nome from pc_cidade where id = 1'));
+  AssertEquals('Recife', Value('select nome from pc_cidade where id = 2'));
+  AssertEquals('tres', Value('select nome from pc_cidade where id = 3'));
+end;
+
+procedure TServerTest.ClosingUndoesTheTransaction;
+begin
+  C.StartTransaction;
+  C.Execute('delete from pc_cidade');
+  C.Close;
+  AssertEquals('3', Value('select count(*) from pc_cidade'));
+end;
+
+procedure TServerTest.EditsAndGetsTheKey;
+begin
+  Q.SQL.Text := 'select * from pc_cidade order by id';
+  Q.Open;
+  Q.Append;
+  Q.FieldByName('nome').AsString := 'São João';
+  Q.Post;
+  AssertEquals('a chave veio do banco', 4, Q.FieldByName('id').AsInteger);
+  AssertEquals('São João', Value('select nome from pc_cidade where id = 4'));
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Olinda';
+  Q.Post;
+  AssertEquals('Olinda', Value('select nome from pc_cidade where id = 4'));
+  Q.Delete;
+  AssertEquals('3', Value('select count(*) from pc_cidade'));
+  AssertEquals(0, Q.ChangeCount);
+end;
+
+procedure TServerTest.AllOrNothing;
+begin
+  OpenCities;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Mossoro';
+  Q.Post;
+  Q.Append;
+  Q.FieldByName('nome').AsString := 'Manaus';
+  Q.Post;
+  Q.Append;
+  Q.FieldByName('nome').AsString := 'Belem';
+  Q.Post;
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: EPcDatabaseError do
+      AssertEquals(E.Message, Ord(ekUniqueKey), Ord(E.Kind));
+  end;
+  AssertEquals(3, Q.ChangeCount);
+  AssertEquals('Natal', Value('select nome from pc_cidade where id = 1'));
+  AssertEquals('3', Value('select count(*) from pc_cidade'));
+  AssertTrue(Q.Locate('nome', 'Manaus', []));
+  AssertTrue('a chave desfeita não pode ficar', Q.FieldByName('id').IsNull);
+  Q.Last;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Santos';
+  Q.Post;
+  Q.ApplyUpdates;
+  AssertEquals(0, Q.ChangeCount);
+  AssertEquals('5', Value('select count(*) from pc_cidade'));
+  AssertEquals('Mossoro', Value('select nome from pc_cidade where id = 1'));
+end;
+
+procedure TServerTest.ConflictsAreFound;
+begin
+  OpenCities;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Meu';
+  Q.Post;
+  Other.Execute('update pc_cidade set nome = ''Deles'' where id = 1');
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: EPcConflictError do
+    begin
+      AssertEquals(1, Length(E.Fields));
+      AssertEquals('Natal', E.Fields[0].Original);
+      AssertEquals('Meu', E.Fields[0].Mine);
+      AssertEquals('Deles', E.Fields[0].Theirs);
+    end;
+  end;
+  AssertEquals('Deles', Value('select nome from pc_cidade where id = 1'));
+end;
+
+procedure TServerTest.DeletedByOther;
+begin
+  OpenCities;
+  Q.Delete;
+  Other.Execute('delete from pc_cidade where id = 1');
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: EPcConflictError do
+      AssertTrue(E.RecordDeleted);
+  end;
+end;
+
+procedure TServerTest.TypesComeBackTheSame;
+begin
+  C.Execute('create table pc_misto (id integer not null primary key, ' + MixedColumns + ')');
+  Q.SQL.Text := 'insert into pc_misto values (:id, :g, :f, :n, :d, :dt, :h, :t, :x, :v)';
+  Q.ParamByName('id').AsInteger := 1;
+  Q.ParamByName('g').AsLargeInt := 9007199254740993;
+  Q.ParamByName('f').AsFloat := 0.1;
+  Q.ParamByName('n').AsCurrency := 1234.56;
+  Q.ParamByName('d').AsDate := EncodeDate(2026, 12, 30);
+  Q.ParamByName('dt').AsDateTime := EncodeDate(1999, 2, 28) + EncodeTime(23, 59, 58, 0);
+  Q.ParamByName('h').AsTime := EncodeTime(7, 8, 9, 0);
+  Q.ParamByName('t').AsString := 'coração' + LineEnding + 'd''água \ %s';
+  Q.ParamByName('x').AsBlob := TBytes.Create(0, 1, 39, 92, 255);
+  Q.ParamByName('v').AsString := 'ação';
+  Q.ExecSQL;
+  Q.SQL.Text := 'select * from pc_misto';
+  Q.Open;
+  AssertTrue('inteiro grande', Q.FieldByName('g').AsLargeInt = 9007199254740993);
+  AssertEquals(0.1, Q.FieldByName('f').AsFloat);
+  AssertTrue('decimal', Q.FieldByName('n').AsCurrency = 1234.56);
+  AssertEquals('2026-12-30', FormatDateTime('yyyy-mm-dd', Q.FieldByName('d').AsDateTime));
+  AssertEquals('1999-02-28 23:59:58', FormatDateTime('yyyy-mm-dd hh:nn:ss', Q.FieldByName('dt').AsDateTime));
+  AssertEquals('07:08:09', FormatDateTime('hh:nn:ss', Q.FieldByName('h').AsDateTime));
+  AssertEquals('coração' + LineEnding + 'd''água \ %s', Q.FieldByName('t').AsString);
+  AssertEquals(5, Length(Q.FieldByName('x').AsBytes));
+  AssertEquals(39, Q.FieldByName('x').AsBytes[2]);
+  AssertEquals(255, Q.FieldByName('x').AsBytes[4]);
+  AssertEquals('ação', Q.FieldByName('v').AsString);
+end;
+
+procedure TServerTest.SameValueIsNotAConflict;
+var
+  I: Integer;
+begin
+  TypesComeBackTheSame;
+  C.Execute('insert into pc_misto (id) values (2)');
+  Q.Close;
+  Q.Open;
+  for I := 1 to 3 do
+  begin
+    Q.First;
+    while not Q.EOF do
+    begin
+      Q.Edit;
+      Q.FieldByName('v').AsString := 'volta ' + IntToStr(I);
+      Q.Post;
+      Q.Next;
+    end;
+  end;
+  AssertEquals('volta 3', Value('select min(v) from pc_misto'));
+  AssertEquals('2', Value('select count(*) from pc_misto'));
+end;
+
+procedure TServerTest.BusyRecord;
+begin
+  OpenCities;
+  Other.StartTransaction;
+  Other.Execute('update pc_cidade set nome = ''Deles'' where id = 1');
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Meu';
+  Q.Post;
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: EPcDatabaseError do
+      AssertEquals(IntToStr(E.NativeCode) + ' ' + E.Message, Ord(ekBusy), Ord(E.Kind));
+  end;
+  AssertEquals(1, Q.ChangeCount);
+  Other.Rollback;
+  Q.ApplyUpdates;
+  AssertEquals('Meu', Value('select nome from pc_cidade where id = 1'));
+end;
+
+procedure TServerTest.Lost(Sender: TObject);
+begin
+  Inc(FLost);
+end;
+
+procedure TServerTest.LostConnection;
+begin
+  C.OnConnectionLost := @Lost;
+  C.StartTransaction;
+  C.Execute('update pc_cidade set nome = ''perdido'' where id = 1');
+  Other.Open;
+  Kill;
+  Fails(ekConnection, 'update pc_cidade set nome = ''x'' where id = 2');
+  AssertTrue(FLost > 0);
+  AssertFalse(C.Ping);
+  C.Close;
+  AssertFalse(C.InTransaction);
+  C.Open;
+  AssertTrue(C.Ping);
+  AssertEquals('Natal', Value('select nome from pc_cidade where id = 1'));
+end;
+
+procedure TServerTest.QueryStaysOpen;
+var
+  I: Integer;
+begin
+  Q.SQL.Text := 'select * from pc_cidade where id > :id order by id';
+  for I := 0 to 2 do
+  begin
+    C.StartTransaction;
+    Q.ParamByName('id').AsInteger := I;
+    Q.Open;
+    if Odd(I) then
+      C.Commit
+    else
+      C.Rollback;
+    AssertTrue(Q.Active);
+    AssertEquals(3 - I, Q.RecordCount);
+    Q.Last;
+    AssertEquals('Belem', Q.FieldByName('nome').AsString);
+    Q.Close;
+  end;
+end;
+
+procedure TServerTest.MasterAndDetail;
+var
+  Detail: TPcQuery;
+  Source: TDataSource;
+begin
+  C.Execute('insert into pc_pessoa values (1, 30, 1)');
+  C.Execute('insert into pc_pessoa values (2, 31, 2)');
+  C.Execute('insert into pc_pessoa values (3, 32, 2)');
+  Source := TDataSource.Create(nil);
+  Detail := TPcQuery.Create(nil);
+  try
+    Q.SQL.Text := 'select * from pc_cidade order by id';
+    Q.Open;
+    Source.DataSet := Q;
+    Detail.Connection := C;
+    Detail.DataSource := Source;
+    Detail.SQL.Text := 'select * from pc_pessoa where cidade = :id order by id';
+    Detail.Open;
+    AssertEquals(1, Detail.RecordCount);
+    Q.Next;
+    AssertEquals(2, Detail.RecordCount);
+    Detail.Edit;
+    Detail.FieldByName('idade').AsInteger := 40;
+    Detail.Post;
+    Q.Prior;
+    AssertEquals(30, Detail.FieldByName('idade').AsInteger);
+    Q.Next;
+    AssertEquals(40, Detail.FieldByName('idade').AsInteger);
+  finally
+    Detail.Free;
+    Source.Free;
+  end;
+end;
+
+procedure TServerTest.ManyRecords;
+var
+  I: Integer;
+  Start: QWord;
+begin
+  OpenCities;
+  for I := 1 to 1000 do
+  begin
+    Q.Append;
+    Q.FieldByName('nome').AsString := 'cidade ' + IntToStr(I);
+    Q.Post;
+  end;
+  Start := GetTickCount64;
+  Q.ApplyUpdates;
+  Write(ErrOutput, Variable, ' 1000: incluir ', GetTickCount64 - Start, ' ms');
+  Q.First;
+  while not Q.EOF do
+  begin
+    Q.Edit;
+    Q.FieldByName('nome').AsString := Q.FieldByName('nome').AsString + '.';
+    Q.Post;
+    Q.Next;
+  end;
+  Start := GetTickCount64;
+  Q.ApplyUpdates;
+  Write(ErrOutput, ', mudar ', GetTickCount64 - Start, ' ms');
+  Q.Close;
+  Start := GetTickCount64;
+  Q.Open;
+  WriteLn(ErrOutput, ', ler ', GetTickCount64 - Start, ' ms');
+  AssertEquals(1003, Q.RecordCount);
+  AssertEquals('0', Value('select count(*) from pc_cidade where nome not like ''%.'''));
+end;
+
+{ TPostgreSQLTest }
+
+class function TPostgreSQLTest.Variable: String;
+begin
+  Result := 'PASCRAFT_PG';
+end;
+
+class function TPostgreSQLTest.Kind: TPcDatabaseKind;
+begin
+  Result := dkPostgreSQL;
+end;
+
+class function TPostgreSQLTest.KeyType: String;
+begin
+  Result := 'serial';
+end;
+
+class function TPostgreSQLTest.MixedColumns: String;
+begin
+  Result := 'g bigint, f double precision, n numeric(10,2), d date, dt timestamp, h time, t text, x bytea, v varchar(20)';
+end;
+
+procedure TPostgreSQLTest.Kill;
+begin
+  Other.Execute('do $$ begin perform pg_terminate_backend(' + Value('select pg_backend_pid()') + ') @ end $$'
+    .Replace('@', ';'));
+end;
+
+procedure TPostgreSQLTest.OpenQueriesShareOneConnection;
+var
+  I: Integer;
+  Queries: array[1..5] of TPcQuery;
+begin
+  Other.Open;
+  for I := 1 to 5 do
+  begin
+    Queries[I] := TPcQuery.Create(nil);
+    Queries[I].Connection := C;
+    Queries[I].SQL.Text := 'select * from pc_cidade';
+    Queries[I].Open;
+  end;
+  try
+    // A de C e a de Other
+    AssertEquals('2', Value('select count(*) from pg_stat_activity where datname = current_database()'));
+  finally
+    for I := 1 to 5 do
+      Queries[I].Free;
+  end;
+end;
+
+{ TFirebirdTest }
+
+class function TFirebirdTest.Variable: String;
+begin
+  Result := 'PASCRAFT_FB';
+end;
+
+class function TFirebirdTest.Kind: TPcDatabaseKind;
+begin
+  Result := dkFirebird;
+end;
+
+class function TFirebirdTest.KeyType: String;
+begin
+  Result := 'integer generated by default as identity';
+end;
+
+class function TFirebirdTest.MixedColumns: String;
+begin
+  Result := 'g bigint, f double precision, n numeric(10,2), d date, dt timestamp, h time, '
+    + 't blob sub_type text, x blob sub_type binary, v varchar(20)';
+end;
+
+procedure TFirebirdTest.Kill;
+begin
+  Other.Execute('delete from mon$attachments where mon$attachment_id = '
+    + Value('select current_connection from rdb$database'));
+end;
+
+{ TMySQLTest }
+
+class function TMySQLTest.Variable: String;
+begin
+  Result := 'PASCRAFT_MY';
+end;
+
+class function TMySQLTest.Kind: TPcDatabaseKind;
+begin
+  Result := dkMySQL;
+end;
+
+class function TMySQLTest.KeyType: String;
+begin
+  Result := 'integer auto_increment';
+end;
+
+class function TMySQLTest.MixedColumns: String;
+begin
+  Result := 'g bigint, f double, n numeric(10,2), d date, dt datetime, h time, t text, x blob, v varchar(20)';
+end;
+
+procedure TMySQLTest.Kill;
+begin
+  Other.Execute('kill ' + Value('select connection_id()'));
+end;
+
+procedure Add(ATest: TTestCaseClass; const AVariable: String);
+begin
+  if GetEnvironmentVariable(AVariable) <> '' then
+    RegisterTest(ATest)
+  else
+    WriteLn(ErrOutput, AVariable, ' não existe: este banco não foi testado');
+end;
+
+var
+  Runner: TTestRunner;
+begin
+  SetMultiByteConversionCodePage(CP_UTF8);
+  SetMultiByteRTLFileSystemCodePage(CP_UTF8);
+  Add(TPostgreSQLTest, 'PASCRAFT_PG');
+  Add(TFirebirdTest, 'PASCRAFT_FB');
+  Add(TMySQLTest, 'PASCRAFT_MY');
+  Runner := TTestRunner.Create(nil);
+  Runner.Initialize;
+  Runner.Run;
+  Runner.Free;
+end.

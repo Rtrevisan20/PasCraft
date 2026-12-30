@@ -40,9 +40,10 @@ type
     FNativeCode: Integer;
     FNativeMessage: String;
     FSQL: String;
+    FSQLState: String;
   public
     constructor Create(AKind: TPcErrorKind; const AMessage: String; ANativeCode: Integer = 0;
-      const ANativeMessage: String = ''; const ASQL: String = '');
+      const ANativeMessage: String = ''; const ASQL: String = ''; const ASQLState: String = '');
     // Para gerar o mesmo erro de novo, fora do lugar onde ele aconteceu
     function Copy: EPcDatabaseError; virtual;
     property Kind: TPcErrorKind read FKind;
@@ -50,6 +51,8 @@ type
     property NativeCode: Integer read FNativeCode;
     property NativeMessage: String read FNativeMessage;
     property SQL: String read FSQL;
+    // O código padronizado de 5 letras, nos bancos que têm
+    property SQLState: String read FSQLState;
   end;
 
   // Um campo que outra pessoa mudou: o que eu li, o que eu quero gravar e o que está no banco
@@ -86,25 +89,64 @@ type
     function CreateNative(AOwner: TComponent): TSQLConnection; virtual; abstract;
     // Antes de abrir: acha a DLL, confere as opções e as passa ao conector.
     procedure Prepare(ANative: TSQLConnection; const ASettings: TPcSettings); virtual; abstract;
+    procedure PrepareTransaction(ATransaction: TSQLTransaction); virtual;
     // Depois de abrir: confirma que há mesmo um banco do outro lado.
-    procedure Opened(ANative: TSQLConnection); virtual; abstract;
-    procedure Ping(ANative: TSQLConnection); virtual; abstract;
+    procedure Opened(ANative: TSQLConnection); virtual;
+    // O que executar logo depois de abrir, ou vazio
+    function OpenSQL: String; virtual;
+    // A consulta mais barata, para saber se o banco ainda responde
+    function PingSQL: String; virtual;
+    // Os registros já vieram todos: solta o que a consulta aberta ainda prende no servidor
+    procedure Release(ANative: TSQLConnection; ACursor: TSQLCursor); virtual;
+    // A barra invertida protege uma aspa dentro do texto
+    function BackslashEscapes: Boolean; virtual;
     // O que vai no fim de um SELECT para segurar o registro até o Commit
     function LockClause: String; virtual;
     function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): EPcDatabaseError;
       virtual; abstract;
   end;
 
+// O erro nas palavras de quem usa o programa
+function PcExplain(AKind: TPcErrorKind): String;
+
 // Diz se há outro comando depois do primeiro. O SQLdb só executaria o primeiro, sem avisar.
-function PcHasSecondCommand(const ASQL: String): Boolean;
+// ABackslash: a barra invertida protege uma aspa dentro do texto, como no MySQL.
+function PcHasSecondCommand(const ASQL: String; ABackslash: Boolean = False): Boolean;
 
 implementation
 
-function PcHasSecondCommand(const ASQL: String): Boolean;
+function PcExplain(AKind: TPcErrorKind): String;
+begin
+  case AKind of
+    ekConnection: Result := 'Não foi possível falar com o banco';
+    ekSQL: Result := 'O banco não aceitou o comando';
+    ekUniqueKey: Result := 'Já existe um registro com esse valor';
+    ekForeignKey: Result := 'O registro depende de outro que não existe, ou outro depende dele';
+    ekRequired: Result := 'Falta preencher um campo obrigatório';
+    ekCheck: Result := 'O valor não passou em uma regra da tabela';
+    ekBusy: Result := 'O registro ou o banco está em uso por outro programa';
+    ekReadOnly: Result := 'O banco está aberto só para leitura';
+    ekTransaction: Result := 'A transação falhou antes e precisa ser desfeita';
+  else
+    Result := 'Erro no banco';
+  end;
+end;
+
+// O corpo de um gatilho, procedimento ou bloco tem vários ";" e é um comando só
+function HasBody(const AStart: String): Boolean;
+begin
+  Result := (Pos('EXECUTE BLOCK', AStart) = 1)
+    or (((Pos('CREATE ', AStart) = 1) or (Pos('RECREATE ', AStart) = 1) or (Pos('ALTER ', AStart) = 1))
+      and ((Pos(' TRIGGER ', AStart) > 0) or (Pos(' PROCEDURE ', AStart) > 0)
+        or (Pos(' FUNCTION ', AStart) > 0) or (Pos(' PACKAGE ', AStart) > 0)
+        or (Pos(' EVENT ', AStart) > 0)));
+end;
+
+function PcHasSecondCommand(const ASQL: String; ABackslash: Boolean): Boolean;
 var
-  I, N: Integer;
+  I, J, N: Integer;
   Ended: Boolean;
-  Words: String;
+  Tag, Words: String;
 
   procedure SkipTo(const AEnd: String);
   begin
@@ -143,19 +185,37 @@ begin
     begin
       if Ended then
         Exit(True);
-      // O corpo de um gatilho tem vários ";" e é um comando só
-      if Length(Words) < 40 then
-      begin
+      // As primeiras palavras dizem que tipo de comando é
+      if Length(Words) < 60 then
         Words := Words + UpCase(ASQL[I]);
-        if (Pos('CREATE TRIGGER', Words) = 1) or (Pos('CREATE TEMP TRIGGER', Words) = 1)
-          or (Pos('CREATE TEMPORARY TRIGGER', Words) = 1) then
-          Exit(False);
-      end;
+      if HasBody(Words) then
+        Exit(False);
       case ASQL[I] of
         '''', '"', '`':
           begin
+            J := I;
             Inc(I);
-            SkipTo(ASQL[I - 1]);
+            while (I <= N) and (ASQL[I] <> ASQL[J]) do
+              if ABackslash and (ASQL[I] = '\') and (ASQL[J] <> '`') then
+                Inc(I, 2)
+              else
+                Inc(I);
+            Inc(I);
+          end;
+        '$':
+          begin
+            // O texto entre $$ ou $nome$, do PostgreSQL
+            J := I + 1;
+            while (J <= N) and (ASQL[J] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) do
+              Inc(J);
+            if (J <= N) and (ASQL[J] = '$') and not (ASQL[I + 1] in ['0'..'9']) then
+            begin
+              Tag := Copy(ASQL, I, J - I + 1);
+              I := J + 1;
+              SkipTo(Tag);
+            end
+            else
+              Inc(I);
           end;
         '[':
           SkipTo(']');
@@ -169,18 +229,20 @@ end;
 { EPcDatabaseError }
 
 constructor EPcDatabaseError.Create(AKind: TPcErrorKind; const AMessage: String;
-  ANativeCode: Integer; const ANativeMessage: String; const ASQL: String);
+  ANativeCode: Integer; const ANativeMessage: String; const ASQL: String; const ASQLState: String);
 begin
   inherited Create(AMessage);
   FKind := AKind;
   FNativeCode := ANativeCode;
   FNativeMessage := ANativeMessage;
   FSQL := ASQL;
+  FSQLState := ASQLState;
 end;
 
 function EPcDatabaseError.Copy: EPcDatabaseError;
 begin
-  Result := EPcDatabaseError.Create(FKind, Message, FNativeCode, FNativeMessage, FSQL);
+  Result := EPcDatabaseError.Create(FKind, Message, FNativeCode, FNativeMessage, FSQL,
+    FSQLState);
 end;
 
 { EPcConflictError }
@@ -213,6 +275,34 @@ begin
 end;
 
 { TPcDriver }
+
+procedure TPcDriver.PrepareTransaction(ATransaction: TSQLTransaction);
+begin
+  ATransaction.Params.Clear;
+end;
+
+procedure TPcDriver.Opened(ANative: TSQLConnection);
+begin
+end;
+
+function TPcDriver.OpenSQL: String;
+begin
+  Result := '';
+end;
+
+function TPcDriver.PingSQL: String;
+begin
+  Result := 'select 1';
+end;
+
+procedure TPcDriver.Release(ANative: TSQLConnection; ACursor: TSQLCursor);
+begin
+end;
+
+function TPcDriver.BackslashEscapes: Boolean;
+begin
+  Result := False;
+end;
 
 function TPcDriver.LockClause: String;
 begin
