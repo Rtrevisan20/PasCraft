@@ -38,7 +38,7 @@ use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_extension::Extension;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_options::{EditorOptions, Options};
-use crate::model::pascraft_layout::{Layout, Panel};
+use crate::model::pascraft_layout::{Desk, Layout, Panel};
 use crate::model::pascraft_session::WindowState;
 use crate::model::pascraft_shortcuts::Shortcut;
 
@@ -97,6 +97,12 @@ pub struct PasCraftMainView {
     last_messages: usize,
     /// O depurador estava aberto no último quadro.
     was_debugging: bool,
+    /// O layout em uso.
+    pub desk: Desk,
+    /// O de depuração entrou sozinho, e sai sozinho.
+    desk_followed: bool,
+    /// Só o editor, com os painéis que foram chamados desde então.
+    only_editor: Option<Vec<Panel>>,
     session_saved: Instant,
 }
 
@@ -166,6 +172,9 @@ impl PasCraftMainView {
             dock: PasCraftDockView::default(),
             last_messages: 0,
             was_debugging: false,
+            desk: Desk::default(),
+            desk_followed: false,
+            only_editor: None,
             session_saved: Instant::now(),
         };
         view.apply_options(ctx);
@@ -374,18 +383,43 @@ impl PasCraftMainView {
                 item(ui, "Tamanho normal da letra", code, Shortcut::NormalSize);
                 ui.separator();
                 ui.menu_button("Painéis", |ui| {
-                    let layout = &mut self.workspace.options.options.layout;
                     for panel in Panel::ALL {
-                        let mut open = !layout.is_closed(panel);
+                        let layout = self.workspace.options.options.layout_of(self.desk);
+                        let called = self.only_editor.as_ref().is_none_or(|called| called.contains(&panel));
+                        let mut open = !layout.is_closed(panel) && called;
                         let item = ui.checkbox(&mut open, panel.title());
                         if item.changed() {
-                            if open { self.dock.bring(layout, panel) } else { layout.close(panel) }
+                            match &mut self.only_editor {
+                                _ if open => self.bring(panel),
+                                Some(called) => called.retain(|p| *p != panel),
+                                None => layout.close(panel),
+                            }
                         }
                         with_hint(item, panel.when());
                     }
                 });
+                ui.menu_button("Layout", |ui| {
+                    for desk in Desk::ALL {
+                        if ui.radio(self.desk == desk, desk.title()).clicked() {
+                            self.show_desk(desk);
+                            self.desk_followed = false;
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    let follow = &mut self.workspace.options.options.follow_debugger;
+                    with_hint(
+                        ui.checkbox(follow, "Trocar para Depuração ao depurar"),
+                        "Volta para Edição quando o programa termina",
+                    );
+                });
+                let text = if self.only_editor.is_some() { "Mostrar os painéis" } else { "Só o editor" };
+                item(ui, text, true, Shortcut::OnlyEditor);
                 if plain(ui, "Restaurar layout padrão", true) {
-                    self.workspace.options.options.layout = Layout::default();
+                    let usual = Layout::default();
+                    let usual = if self.desk == Desk::Debug { usual.for_debugging() } else { usual };
+                    *self.workspace.options.options.layout_of(self.desk) = usual;
+                    self.dock.reset();
                 }
                 ui.separator();
                 if plain(ui, "Página de boas-vindas", true) {
@@ -840,21 +874,56 @@ impl PasCraftMainView {
         Panel::ALL.into_iter().filter(ready).collect()
     }
 
+    /// Traz o painel para a frente, mesmo oculto ou com só o editor na tela.
+    fn bring(&mut self, panel: Panel) {
+        self.only_editor.iter_mut().for_each(|called| called.push(panel));
+        self.dock.bring(self.workspace.options.options.layout_of(self.desk), panel);
+    }
+
+    fn show_desk(&mut self, desk: Desk) {
+        if self.desk != desk {
+            self.desk = desk;
+            self.dock.reset();
+        }
+    }
+
+    fn toggle_only_editor(&mut self) {
+        self.dock.reset();
+        self.only_editor = if self.only_editor.is_some() { None } else { Some(Vec::new()) };
+        self.workspace.status = match &self.only_editor {
+            Some(_) => {
+                let key = self.workspace.options.options.shortcuts.label(Shortcut::OnlyEditor);
+                let key = if key.is_empty() { "O menu Exibir".to_owned() } else { key };
+                format!("Só o editor. {key} traz os painéis de volta.")
+            }
+            None => String::new(),
+        };
+    }
+
     /// Traz para a frente o painel do que acabou de acontecer.
     fn follow_events(&mut self) {
-        let layout = &mut self.workspace.options.options.layout;
         let debugging = self.workspace.debugger.is_some();
-        if debugging && !self.was_debugging && !layout.is_closed(Panel::Debug) {
-            layout.open(Panel::Debug);
+        if debugging != self.was_debugging {
+            if debugging && self.desk == Desk::Edit && self.workspace.options.options.follow_debugger {
+                self.show_desk(Desk::Debug);
+                self.desk_followed = true;
+            } else if !debugging && std::mem::take(&mut self.desk_followed) {
+                self.show_desk(Desk::Edit);
+            }
+            let layout = self.workspace.options.options.layout_of(self.desk);
+            if debugging && !layout.is_closed(Panel::Debug) {
+                layout.open(Panel::Debug);
+                self.only_editor.iter_mut().for_each(|called| called.push(Panel::Debug));
+            }
         }
         self.was_debugging = debugging;
         // Um erro novo aparece mesmo com o painel fechado
         let messages = &self.workspace.messages;
         let new = messages.get(self.last_messages..).unwrap_or(messages);
         if new.iter().any(|m| m.severity == Severity::Error) {
-            self.dock.bring(layout, Panel::Messages);
+            self.bring(Panel::Messages);
         }
-        self.last_messages = messages.len();
+        self.last_messages = self.workspace.messages.len();
     }
 
     fn panel(&mut self, ui: &mut Ui, panel: Panel, commands: &mut Vec<Command>) {
@@ -1407,11 +1476,17 @@ impl PasCraftMainView {
         if let Some(folder) = self.options.lazarus.take() {
             self.workspace.choose_lazarus(&folder);
         }
+        if self.keys.contains(&Shortcut::OnlyEditor) {
+            self.toggle_only_editor();
+        }
         self.follow_events();
-        let ready = self.ready_panels(form);
+        let mut ready = self.ready_panels(form);
+        if let Some(called) = &self.only_editor {
+            ready.retain(|panel| called.contains(panel));
+        }
         // Saem daqui enquanto os painéis usam o resto da janela
         let mut dock = std::mem::take(&mut self.dock);
-        let mut layout = std::mem::take(&mut self.workspace.options.options.layout);
+        let mut layout = std::mem::take(self.workspace.options.options.layout_of(self.desk));
         let mut inspected = false;
         let closed = dock.show(ui, &mut layout, &ready, &mut |ui, part| match part {
             Part::Center => self.middle(ui, &mut commands),
@@ -1434,7 +1509,12 @@ impl PasCraftMainView {
             layout.open(Panel::Search);
             commands.push(Command::ClearSearch);
         }
-        self.workspace.options.options.layout = layout;
+        if let Some(called) = &mut self.only_editor {
+            // Fechar aqui só dispensa o painel: no layout ele continua aberto
+            called.retain(|panel| !closed.contains(panel));
+            closed.iter().for_each(|panel| layout.open(*panel));
+        }
+        *self.workspace.options.options.layout_of(self.desk) = layout;
 
         let workspace = &mut self.workspace;
         self.packages.show(ui.ctx(), &mut workspace.packages, &workspace.plugins, &mut commands);
@@ -1477,10 +1557,10 @@ impl PasCraftMainView {
         for command in commands {
             match command {
                 Command::SearchProject(_) => {
-                    self.dock.bring(&mut self.workspace.options.options.layout, Panel::Search);
+                    self.bring(Panel::Search);
                 }
                 Command::Compile | Command::Run | Command::Debug => {
-                    self.dock.bring(&mut self.workspace.options.options.layout, Panel::Messages);
+                    self.bring(Panel::Messages);
                 }
                 Command::Activate(_) | Command::Open(_) | Command::NewProject(..) | Command::ShowForm(_)
                 | Command::GoTo { .. } | Command::Select { .. } | Command::RestoreVersion(_) => {

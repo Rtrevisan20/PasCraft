@@ -192,6 +192,12 @@ impl PasCraftDockView {
         }
     }
 
+    /// Outro layout entrou no lugar: nada do que estava em curso vale para ele.
+    pub fn reset(&mut self) {
+        (self.over, self.leaving, self.dragging, self.aim) = (None, None, None, None);
+        self.floats.clear();
+    }
+
     /// Devolve os painéis que a pessoa mandou fechar.
     pub fn show(
         &mut self,

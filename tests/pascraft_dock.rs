@@ -549,3 +549,43 @@ fn the_keyboard_works_from_a_loose_window() {
     drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn only_the_editor_and_back() {
+    let folder = temp_dir("so o editor");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.desk(1.0);
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.run(Command::ShowForm(false));
+    window.settle();
+    window.view.workspace.options.options.layout.hide(Panel::Messages, true);
+    // Um painel solto também sai da frente
+    let project = place(&mut window, Panel::Project).unwrap();
+    window.click(pos2(project.right - 20.0 - 52.0, project.top + 21.0));
+    assert_eq!(titles(&mut window), ["Projeto"]);
+    let before = window.view.workspace.options.options.layout.clone();
+
+    let keys = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+    window.key_with(Key::F12, keys);
+    assert!(titles(&mut window).is_empty());
+    let center = window.view.dock.arranged.center;
+    assert_eq!((center.left, center.right, center.bottom), (0.0, 1180.0, window.view.dock.arranged.area.bottom));
+    assert!(window.view.workspace.status.contains("Ctrl+Shift+F12"), "{}", window.view.workspace.status);
+
+    // Um painel chamado aparece, só ele, e o X o dispensa sem mexer no layout
+    window.view.workspace.messages.push(Message::new(Severity::Hint, "uma mensagem"));
+    assert!(window.find_text("uma mensagem").is_none());
+    menu(&mut window, &["Exibir", "Painéis", "Mensagens"]);
+    assert!(window.find_text("uma mensagem").is_some());
+    let layout = &window.view.workspace.options.options.layout;
+    let over = layout.over(Panel::Messages, &window.view.dock.arranged).unwrap().0;
+    close(&mut window, over);
+    assert!(window.find_text("uma mensagem").is_none());
+    assert!(titles(&mut window).is_empty());
+
+    window.key_with(Key::F12, keys);
+    assert_eq!(titles(&mut window), ["Projeto"]);
+    assert_eq!(window.view.workspace.options.options.layout, before);
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}

@@ -131,6 +131,25 @@ struct State {
     closed: bool,
 }
 
+/// Os layouts guardados. Cada um fica como a pessoa o deixou.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Desk {
+    #[default]
+    Edit,
+    Debug,
+}
+
+impl Desk {
+    pub const ALL: [Self; 2] = [Self::Edit, Self::Debug];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Edit => "Edição",
+            Self::Debug => "Depuração",
+        }
+    }
+}
+
 /// A ordem dos grupos é a da tela, dentro de cada região.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -289,6 +308,18 @@ impl Layout {
                 }
             }
         }
+    }
+
+    /// Como este layout começa ao depurar: os painéis de montar o programa vão para a borda, e o
+    /// código e as variáveis ficam com o lugar deles.
+    pub fn for_debugging(&self) -> Self {
+        let mut layout = self.clone();
+        for group in layout.groups.iter_mut().filter(|g| g.float.is_none()) {
+            let stays = [Panel::Debug, Panel::Messages, Panel::Search];
+            group.hidden = !group.panels.iter().any(|p| stays.contains(p));
+        }
+        layout.open(Panel::Debug);
+        layout
     }
 
     fn clean(&mut self) {
@@ -747,6 +778,18 @@ mod tests {
         let before = layout.clone();
         layout.reorder(Project, Messages);
         assert_eq!(layout, before, "só dentro do mesmo grupo");
+    }
+
+    #[test]
+    fn debugging_leaves_room_for_the_code() {
+        let mut layout = Layout::default();
+        layout.close(Debug);
+        layout.float(Inspector, Frame { x: 0.0, y: 0.0, width: 300.0, height: 300.0 });
+        let debug = layout.for_debugging();
+        assert!(debug.is_hidden(Project) && !debug.is_hidden(Messages));
+        assert!(debug.is_floating(Inspector) && !debug.is_hidden(Inspector), "o que está solto não atrapalha");
+        let now = debug.arrange(AREA, &[Project, Debug, Messages]);
+        assert_eq!((now.center.left, now.center.right), (STRIP, 860.0));
     }
 
     #[test]

@@ -261,3 +261,40 @@ fn warns_without_debug_info() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// O layout de depuração entra sozinho, guarda o que a pessoa mudou nele e sai no fim.
+#[test]
+fn the_debug_layout_follows_the_program() {
+    use pascraft::model::pascraft_layout::{Desk, Panel};
+    let (dir, mut window) = open("layout de depuracao", PROGRAM);
+    let edit = window.view.workspace.options.options.layout.clone();
+    let line = line_of(&window, "P.Idade := Soma");
+    window.run(Command::ToggleBreakpoint(Some(line)));
+    window.run(Command::Debug);
+    paused(&mut window);
+    assert_eq!(window.view.desk, Desk::Debug);
+    let layout = window.view.workspace.options.options.debug_layout.clone().unwrap();
+    assert!(layout.is_hidden(Panel::Project) && !layout.is_hidden(Panel::Debug));
+    window.view.workspace.options.options.layout_of(Desk::Debug).hide(Panel::Project, false);
+    window.run(Command::Stop);
+    window.settle();
+    assert_eq!(window.view.desk, Desk::Edit);
+    assert_eq!(window.view.workspace.options.options.layout, edit);
+
+    // Na segunda vez ele volta como ficou
+    window.run(Command::Debug);
+    paused(&mut window);
+    assert_eq!(window.view.desk, Desk::Debug);
+    assert!(!window.view.workspace.options.options.layout_of(Desk::Debug).is_hidden(Panel::Project));
+    window.run(Command::Stop);
+    window.settle();
+
+    // E pode ser desligado
+    window.view.workspace.options.options.follow_debugger = false;
+    window.run(Command::Debug);
+    paused(&mut window);
+    assert_eq!(window.view.desk, Desk::Edit);
+    window.run(Command::Stop);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

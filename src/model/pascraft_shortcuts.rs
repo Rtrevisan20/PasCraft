@@ -133,6 +133,7 @@ shortcuts! {
     SaveAll        "Arquivo"    "Salvar tudo"                          "Ctrl+Shift+S"    "Ctrl+Shift+S"    "Ctrl+Shift+S"
     Close          "Arquivo"    "Fechar o arquivo"                     "Ctrl+F4"         "Ctrl+W"          "Ctrl+W"
     ToggleForm     "Arquivo"    "Trocar entre código e formulário"     "F12"             "F12"             "Shift+F12"
+    OnlyEditor     "Arquivo"    "Mostrar só o editor"                  "Ctrl+Shift+F12"  "Ctrl+Shift+F12"  "Ctrl+Shift+F12"
     Split          "Arquivo"    "Dividir o editor"                     "Ctrl+Backslash"  "Ctrl+Backslash"  "Ctrl+Backslash"
     Packages       "Arquivo"    "Pacotes"                              ""                ""                ""
     Options        "Arquivo"    "Opções"                               ""                ""                "Ctrl+Comma"

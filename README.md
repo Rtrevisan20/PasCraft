@@ -60,6 +60,7 @@ Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, mont
 | F5, F4 | Ponto de parada, continuar até o cursor |
 | F8, F7, Shift+F8 | Próxima linha, entrar na rotina, sair dela |
 | F12 | Alternar entre código e formulário |
+| Ctrl+Shift+F12 | Mostrar só o editor, e trazer os painéis de volta |
 | Botão direito no código | Recortar, copiar, colar, ordenar linhas, alinhar os `:=`, procurar |
 | Arrastar uma aba | Mudar a ordem dos arquivos abertos |
 | Ctrl, no designer | Mostrar com quem o componente está alinhado |

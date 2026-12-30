@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::pascraft_layout::Layout;
+use super::pascraft_layout::{Desk, Layout};
 use super::pascraft_shortcuts::Shortcuts;
 use super::pascraft_uses_order::UsesOptions;
 
@@ -247,10 +247,20 @@ pub struct Options {
     /// Onde fica cada painel, em todos os projetos.
     #[serde(deserialize_with = "layout_or_usual")]
     pub layout: Layout,
+    /// O de depuração, desde a primeira vez que ele apareceu.
+    #[serde(deserialize_with = "layout_or_none")]
+    pub debug_layout: Option<Layout>,
+    /// Troca para o de depuração ao depurar, e volta no fim.
+    pub follow_debugger: bool,
 }
 
 /// Um layout que esta versão não entende não pode levar junto as outras opções.
 fn layout_or_usual<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Layout, D::Error> {
+    let value = serde_json::Value::deserialize(source)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+fn layout_or_none<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Option<Layout>, D::Error> {
     let value = serde_json::Value::deserialize(source)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
@@ -270,6 +280,8 @@ impl Default for Options {
             shortcuts: Shortcuts::default(),
             uses: UsesOptions::default(),
             layout: Layout::default(),
+            debug_layout: None,
+            follow_debugger: true,
         }
     }
 }
@@ -286,12 +298,21 @@ impl Options {
     /// Um arquivo editado à mão não pode deixar a janela impossível de usar.
     pub fn fix(&mut self) {
         self.layout.fix();
+        self.debug_layout.iter_mut().for_each(Layout::fix);
         clamp(&mut self.zoom, &ZOOM);
         clamp(&mut self.editor.font_size, &FONT_SIZE);
         clamp(&mut self.editor.line_height, &LINE_HEIGHT);
         clamp(&mut self.editor.margin, &MARGIN);
         clamp(&mut self.editor.indent, &INDENT);
         clamp(&mut self.editor.minimap_width, &MINIMAP_WIDTH);
+    }
+
+    /// O layout de depuração nasce do outro, para nada mudar de lado sem aviso.
+    pub fn layout_of(&mut self, desk: Desk) -> &mut Layout {
+        match desk {
+            Desk::Edit => &mut self.layout,
+            Desk::Debug => self.debug_layout.get_or_insert_with(|| self.layout.for_debugging()),
+        }
     }
 
     /// O tema em uso, se a pessoa pode mudar as cores dele.
