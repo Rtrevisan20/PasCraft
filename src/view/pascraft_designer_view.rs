@@ -538,6 +538,28 @@ impl PasCraftDesignerView {
         let local = |pos: Pos2| (pos - form.min) as Vec2;
         let free = ui.input(|i| i.modifiers.alt);
 
+        // Antes de tratar o mouse: ícones e seleção ficam à vista em qualquer situação
+        let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+        for c in design.components.iter().filter(|c| c.icon) {
+            let place = Rect::from_min_size(
+                form.min + vec2(c.x as f32, c.y as f32),
+                vec2(c.width as f32, c.height as f32),
+            );
+            painter.rect_filled(place, 3.0, theme::field());
+            painter.rect_stroke(place, 3.0, Stroke::new(1.0, theme::border()), StrokeKind::Inside);
+            icons::component(&painter, place.shrink(5.0), &c.class);
+        }
+        for c in design.selection.iter().filter_map(|name| design.find(name)).filter(|c| c.shown) {
+            let frame = Rect::from_min_size(
+                form.min + vec2(c.x as f32, c.y as f32),
+                vec2(c.width as f32, c.height as f32),
+            );
+            // O primeiro é a referência para alinhar
+            let first = c.name == design.selected;
+            let stroke = Stroke::new(if first { 1.5 } else { 1.0 }, theme::accent());
+            painter.rect_stroke(frame, 0.0, stroke, StrokeKind::Outside);
+        }
+
         if let Some(class) = tool.clone() {
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -680,26 +702,6 @@ impl PasCraftDesignerView {
         }
         self.select_with_band(ui, form, design, actions);
 
-        let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-        for c in design.components.iter().filter(|c| c.icon) {
-            let place = Rect::from_min_size(
-                form.min + vec2(c.x as f32, c.y as f32),
-                vec2(c.width as f32, c.height as f32),
-            );
-            painter.rect_filled(place, 3.0, theme::field());
-            painter.rect_stroke(place, 3.0, Stroke::new(1.0, theme::border()), StrokeKind::Inside);
-            icons::component(&painter, place.shrink(5.0), &c.class);
-        }
-        for c in design.selection.iter().filter_map(|name| design.find(name)).filter(|c| c.shown) {
-            let frame = Rect::from_min_size(
-                form.min + vec2(c.x as f32, c.y as f32),
-                vec2(c.width as f32, c.height as f32),
-            );
-            // O primeiro é a referência para alinhar
-            let first = c.name == design.selected;
-            let stroke = Stroke::new(if first { 1.5 } else { 1.0 }, theme::accent());
-            painter.rect_stroke(frame, 0.0, stroke, StrokeKind::Outside);
-        }
         // Com quem ele está alinhado: ao arrastar, logo depois de uma seta, ou segurando Ctrl
         let (since, ctrl) = ui.input(|i| (i.time - self.last_key, i.modifiers.ctrl));
         let nudged = self.last_key > 0.0 && since < 1.0;

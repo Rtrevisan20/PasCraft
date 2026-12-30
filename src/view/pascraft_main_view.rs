@@ -1415,7 +1415,7 @@ impl PasCraftMainView {
                     self.dock.bring(&mut self.workspace.options.options.layout, Panel::Search);
                 }
                 Command::Compile | Command::Run | Command::Debug => {
-                    self.workspace.options.options.layout.open(Panel::Messages);
+                    self.dock.bring(&mut self.workspace.options.options.layout, Panel::Messages);
                 }
                 Command::Activate(_) | Command::Open(_) | Command::NewProject(..) | Command::ShowForm(_)
                 | Command::GoTo { .. } | Command::Select { .. } | Command::RestoreVersion(_) => {

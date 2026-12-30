@@ -851,3 +851,26 @@ fn dragging_lines_up_with_the_neighbours() {
     // Na grade seria 48 ou 40
     assert_eq!(window.position("Edit1"), (43, 120));
 }
+
+/// Com um componente escolhido na paleta, os que não são visuais continuam no formulário.
+#[test]
+fn icons_stay_while_a_component_is_chosen() {
+    let dir = temp_dir("icones a vista");
+    let mut window = Window::new_project(&dir);
+    window.add("TMainMenu", 304.0, 200.0);
+    let menu = window.designer().design.find("MainMenu1").unwrap();
+    let place = egui::Rect::from_min_size(
+        window.at(menu.x as f32, menu.y as f32),
+        vec2(menu.width as f32, menu.height as f32),
+    );
+    let drawn = |window: &mut Window| {
+        let shapes = window.frame_output(vec![]).shapes;
+        shapes.iter().filter(|s| matches!(&s.shape, Shape::Rect(r) if r.rect == place)).count()
+    };
+    let before = drawn(&mut window);
+    assert!(before > 0, "o ícone não foi achado");
+    window.view.choose_tool("TButton");
+    assert_eq!(drawn(&mut window), before, "o ícone sumiu");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

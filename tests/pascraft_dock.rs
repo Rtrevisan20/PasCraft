@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Window, temp_dir};
-use eframe::egui::{Pos2, pos2};
+use eframe::egui::{Key, Modifiers, Pos2, pos2};
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_layout::{Panel, Place, Region};
 use pascraft::model::pascraft_messages::{Message, Severity};
@@ -369,6 +369,36 @@ fn tabs_are_dragged_like_the_ones_of_the_editor() {
     drag(&mut window, inspector, pos2(150.0, 600.0));
     assert_eq!(tabs(&window), [Panel::Project, Panel::Structure]);
     assert!(place(&mut window, Panel::Inspector).unwrap().top > 300.0);
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn compiling_shows_the_hidden_messages() {
+    let folder = temp_dir("mensagens ocultas");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+    window.view.workspace.options.options.layout.hide(Panel::Messages, true);
+    window.frame(vec![]);
+    assert_eq!(window.view.dock.over, None);
+
+    // Pelo teclado, como a pessoa faz: não há erro nenhum para trazer o painel
+    window.key_with(Key::F9, Modifiers::COMMAND);
+    window.frame(vec![]);
+    assert_eq!(window.view.dock.over, Some(Panel::Messages));
+    window.settle();
+    assert_eq!(window.view.dock.over, Some(Panel::Messages), "continua à vista ao terminar");
+    assert!(place(&mut window, Panel::Messages).is_none(), "abre por cima, sem deixar de ser oculto");
+
+    // Um clique fora esconde, e compilar de novo mostra
+    let center = window.view.dock.arranged.center;
+    window.click(pos2(center.left + 30.0, center.top + 60.0));
+    leave(&mut window);
+    assert_eq!(window.view.dock.over, None);
+    window.key_with(Key::F9, Modifiers::COMMAND);
+    window.settle();
+    assert_eq!(window.view.dock.over, Some(Panel::Messages));
     drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }
