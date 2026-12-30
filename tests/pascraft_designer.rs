@@ -874,3 +874,61 @@ fn icons_stay_while_a_component_is_chosen() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// O FPC não lê o .lfm: sem este aviso, o programa compila e só falha ao usar o campo.
+#[test]
+fn a_field_without_its_component_does_not_compile() {
+    use pascraft::model::pascraft_messages::Severity;
+    let dir = temp_dir("campo sem componente");
+    let mut window = Window::new_project(&dir);
+    window.add("TEdit", 40.0, 40.0);
+    // Desfazer no formulário e depois no código deixa só o código com o nome novo
+    window.set("Name", "edt1");
+    window.settle();
+    window.run(Command::Design(Action::Undo));
+    window.settle();
+    window.run(Command::ShowForm(false));
+    let index = window.view.workspace.active.unwrap();
+    window.view.workspace.documents[index].buffer.undo();
+    assert!(window.code().contains("edt1: TEdit;") && window.lfm().contains("object Edit1: TEdit"));
+    let text = window.code().replace("implementation\n", "implementation\n\nprocedure Usa;\nbegin\n  Form1.edt1.Clear;\nend;\n");
+    let buffer = &mut window.view.workspace.documents[index].buffer;
+    buffer.select_all();
+    buffer.insert(&text);
+
+    window.run(Command::Compile);
+    window.settle();
+    let errors = |window: &Window| {
+        let list = window.view.workspace.messages.iter().filter(|m| m.severity == Severity::Error);
+        list.map(|m| m.text.clone()).collect::<Vec<_>>()
+    };
+    let list = errors(&window);
+    assert!(list[0].starts_with("edt1 não está no formulário") && list[0].contains("Lá existe Edit1"), "{list:?}");
+    let line = window.code().lines().position(|l| l.contains("edt1: TEdit;")).unwrap() + 1;
+    let start = Instant::now();
+    while !window.document().problems.iter().any(|p| p.line == line && p.severity == Severity::Error) {
+        assert!(start.elapsed() < Duration::from_secs(30), "o editor não mostra o erro");
+        std::thread::sleep(Duration::from_millis(5));
+        window.frame(vec![]);
+    }
+
+    // O botão ao lado do erro iguala os nomes, sem mexer no código
+    window.view.workspace.status.clear();
+    let code = window.code();
+    let button = window.find_text("Chamar Edit1 de edt1").expect("sem botão ao lado do erro");
+    window.click(button);
+    window.settle();
+    assert!(window.lfm().contains("object edt1: TEdit"), "{}", window.lfm());
+    assert_eq!(window.code(), code);
+    let start = Instant::now();
+    while window.view.workspace.is_checking() || !window.document().problems.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(30), "{:?}", window.document().problems);
+        std::thread::sleep(Duration::from_millis(5));
+        window.frame(vec![]);
+    }
+    window.run(Command::Compile);
+    window.settle();
+    assert_eq!(errors(&window), Vec::<String>::new());
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

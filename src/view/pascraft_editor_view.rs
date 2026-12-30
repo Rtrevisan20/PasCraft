@@ -405,7 +405,8 @@ impl PasCraftEditorView {
         });
         let mut here: Vec<String> = here.map(|p| p.text.clone()).collect();
         if let Some(fix) = fix_at(document, marks.fixes, line, byte).filter(|_| near) {
-            here.push(format!("Botão direito: pôr {} no uses.", fix.units.join(" ou ")));
+            let items = menu::missing_items(fix).into_iter().map(|(text, ..)| text);
+            here.push(format!("Botão direito: {}.", items.collect::<Vec<_>>().join(" ")));
         }
         if !here.is_empty() {
             response.clone().on_hover_text_at_pointer(here.join("\n"));

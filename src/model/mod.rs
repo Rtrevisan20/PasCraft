@@ -14,6 +14,7 @@ pub mod pascraft_library;
 pub mod pascraft_messages;
 pub mod pascraft_missing;
 pub mod pascraft_options;
+pub mod pascraft_orphans;
 pub mod pascraft_outputs;
 pub mod pascraft_packages;
 pub mod pascraft_parser;

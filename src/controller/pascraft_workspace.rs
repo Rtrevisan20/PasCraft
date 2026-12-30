@@ -45,7 +45,8 @@ use crate::model::pascraft_extension::{
 };
 use crate::model::pascraft_settings::Settings;
 use crate::model::pascraft_text::{Pos, TextBuffer};
-use crate::model::pascraft_missing::{Fix, fixes, missing_in};
+use crate::model::pascraft_missing::{Fix, Remedy, fixes, missing_in};
+use crate::model::pascraft_orphans::{self, assigns, has_component, orphans};
 use crate::model::pascraft_unit_index::UnitIndex;
 use crate::model::pascraft_unit_sync::{
     add_method, add_to_program, declares, empty_methods, mentions, missing_methods, parent_class,
@@ -143,6 +144,8 @@ pub enum Command {
     AddUnit { unit: String, section: Section },
     /// Põe no `uses` a unit que falta para este erro, no arquivo dele.
     AddMissing { file: PathBuf, unit: String, section: Section, line: usize, column: usize },
+    /// Dá a um componente do formulário o nome que o campo dele tem no código.
+    RenameComponent { file: PathBuf, component: String, field: String },
     /// Põe em ordem os `uses` do arquivo ativo.
     OrganizeUses,
     /// Tira do `uses` do arquivo ativo uma unit não usada, ou todas elas.
@@ -716,6 +719,14 @@ impl PasCraftWorkspace {
                     self.add_unit_to_uses(&unit, section);
                 }
             }
+            Command::RenameComponent { file, component, field } => {
+                if !self.document().is_some_and(|d| same_path(&d.path, &file)) {
+                    self.execute(Command::Open(file));
+                }
+                // Na fila: o formulário pode ainda estar abrindo
+                let (prop, value) = ("Name".to_owned(), field);
+                self.run(Command::Design(Action::SetProperty { name: component, prop, value, gesture: 0 }));
+            }
             Command::RemoveUnused(unit) => self.remove_unused(unit.as_deref()),
             Command::IgnoreUnused(unit) => {
                 self.status = format!("{unit} não será mais avisada. A lista fica nas opções da IDE, em Uses.");
@@ -1228,6 +1239,12 @@ impl PasCraftWorkspace {
     /// Procura as units que têm os nomes que o compilador não achou.
     fn find_fixes(&mut self) {
         let shown = self.documents.iter().flat_map(|d| &d.problems).chain(&self.messages);
+        let renames = shown.clone().filter_map(|message| {
+            let (field, component) = pascraft_orphans::named_in(&message.text)?;
+            let remedy = Remedy::Component(component.to_owned());
+            Some(Fix { message: message.clone(), name: field.to_owned(), remedy })
+        });
+        let mut found: Vec<Fix> = renames.collect();
         let mut files: Vec<(&Path, Vec<&Message>)> = Vec::new();
         for message in shown.filter(|m| missing_in(&m.text).is_some()) {
             let Some(file) = &message.file else { continue };
@@ -1238,7 +1255,6 @@ impl PasCraftWorkspace {
             }
         }
         let index = self.units.index();
-        let mut found = Vec::new();
         for (path, messages) in files {
             let open = self.documents.iter().find(|d| same_path(&d.path, path));
             let include = has_extension(path, &["inc"]);
@@ -1254,7 +1270,6 @@ impl PasCraftWorkspace {
 
     /// As units que resolvem este erro.
     pub fn fix_of(&self, message: &Message) -> Option<&Fix> {
-        missing_in(&message.text)?;
         self.fixes.iter().find(|fix| fix.message == *message)
     }
 
@@ -1452,7 +1467,7 @@ impl PasCraftWorkspace {
             document.problem_lines = document.buffer.lines().len();
             let (id, path) = (document.id, document.path.clone());
             let project = self.project.as_ref();
-            let foreign = project.map(|p| self.foreign_units(p, Some(&path))).unwrap_or_default();
+            let foreign = project.map(|p| self.own_problems(p, Some(&path))).unwrap_or_default();
             if let Some(document) = self.documents.iter_mut().find(|d| d.id == id) {
                 document.problems.extend(foreign);
             }
@@ -2253,6 +2268,52 @@ impl PasCraftWorkspace {
         messages
     }
 
+    /// O que o FPC não vê, e a IDE confere antes dele.
+    fn own_problems(&self, project: &Project, only: Option<&Path>) -> Vec<Message> {
+        let mut messages = self.foreign_units(project, only);
+        messages.extend(self.orphan_fields(project, only));
+        messages
+    }
+
+    /// O .lfm desta unit, como está na tela ou no disco.
+    fn lfm_of(&self, unit: &Path) -> Option<String> {
+        let open = self.documents.iter().find(|d| same_file(&d.path, unit));
+        match open.and_then(|d| self.designer.form(d.id)) {
+            Some(form) => Some(form.lfm.clone()),
+            None => pascraft_files::read_text(&unit.with_extension("lfm")).ok(),
+        }
+    }
+
+    /// Os campos dos formulários que nenhum componente preenche.
+    fn orphan_fields(&self, project: &Project, only: Option<&Path>) -> Vec<Message> {
+        let mut messages = Vec::new();
+        for path in &project.units {
+            if only.is_some_and(|only| !same_file(only, path)) || !has_extension(path, &["pas", "pp"]) {
+                continue;
+            }
+            let Some((source, lfm)) = self.source_of(path).zip(self.lfm_of(path)) else { continue };
+            // Um formulário herdeiro tem o componente, ou outra unit cria e guarda aqui
+            let filled = |name: &str| {
+                project.units.iter().filter(|u| !same_file(u, path)).any(|other| {
+                    self.lfm_of(other).is_some_and(|lfm| has_component(&lfm, name))
+                        || self.source_of(other).is_some_and(|source| assigns(&source, name))
+                })
+            };
+            for orphan in orphans(&source, &lfm, filled) {
+                let before = &source[..orphan.at];
+                let start = before.rfind('\n').map_or(0, |n| n + 1);
+                let severity = if orphan.fails { Severity::Error } else { Severity::Warning };
+                messages.push(Message {
+                    file: Some(path.clone()),
+                    line: before.matches('\n').count() + 1,
+                    column: orphan.at - start + 1,
+                    ..Message::new(severity, orphan.text())
+                });
+            }
+        }
+        messages
+    }
+
     /// O formulário desta unit, para trocar o nome dele.
     pub fn form_of(&self, unit: &Path) -> Result<String, String> {
         if let Err(error) = pascraft_files::read_text(unit) {
@@ -2881,7 +2942,7 @@ impl PasCraftWorkspace {
             format!("Compilando {}...", project.name()),
         )];
         self.status.clear();
-        let foreign = self.foreign_units(&project, None);
+        let foreign = self.own_problems(&project, None);
         let blocked = foreign.iter().any(|m| m.severity == Severity::Error);
         self.messages.extend(foreign);
         if blocked {
@@ -3002,6 +3063,8 @@ impl PasCraftWorkspace {
             let Some(document) = self.documents.iter_mut().find(|d| d.id == change.form) else {
                 continue;
             };
+            // O que falta entre o código e o formulário pode ter mudado
+            document.checked = u64::MAX;
             let source = document.buffer.text();
             match sync_fields(&source, &change.class, &change.old, &change.new) {
                 Some(text) => replace_changed_part(&mut document.buffer, &source, &text),

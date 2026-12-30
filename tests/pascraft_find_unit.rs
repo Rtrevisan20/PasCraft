@@ -420,8 +420,12 @@ fn a_missing_unit_is_one_click_away() {
     wait_check(&mut window);
     let names = |window: &Window| window.view.workspace.fixes.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&window), ["ReverseString", "Max"], "SysUtils.Nada não tem conserto");
-    assert_eq!(window.view.workspace.fixes[0].units[0], "StrUtils");
-    assert_eq!(window.view.workspace.fixes[1].units[0], "Math");
+    let first = |at: usize| match &window.view.workspace.fixes[at].remedy {
+        pascraft::model::pascraft_missing::Remedy::Units { units, .. } => units[0].clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(first(0), "StrUtils");
+    assert_eq!(first(1), "Math");
 
     // Botão direito sobre o nome
     let line = |window: &Window, word: &str| {

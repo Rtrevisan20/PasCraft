@@ -3,7 +3,7 @@
 use eframe::egui::{self, Ui};
 
 use crate::controller::pascraft_workspace::Command;
-use crate::model::pascraft_missing::Fix;
+use crate::model::pascraft_missing::{Fix, Remedy};
 use crate::model::pascraft_shortcuts::{Shortcut, Shortcuts};
 use crate::model::pascraft_text::TextBuffer;
 
@@ -55,21 +55,30 @@ pub fn copy(ui: &Ui, buffer: &TextBuffer) {
     }
 }
 
-/// O que cada botão de um erro diz, a explicação e o que ele faz: um para cada unit que o resolve.
+/// O que cada botão de um erro diz, a explicação e o que ele faz.
 pub fn missing_items(fix: &Fix) -> Vec<(String, String, Command)> {
     let Some(file) = &fix.message.file else { return Vec::new() };
+    let (units, section) = match &fix.remedy {
+        Remedy::Units { units, section } => (units, *section),
+        Remedy::Component(component) => {
+            let (component, field) = (component.clone(), fix.name.clone());
+            let text = format!("Chamar {component} de {field}");
+            let hint = format!("Troca no formulário o nome de {component} para {field}. O código não muda");
+            return vec![(text, hint, Command::RenameComponent { file: file.clone(), component, field })];
+        }
+    };
     let item = |(at, unit): (usize, &String)| {
         let text = if at == 0 { format!("Pôr {unit} no uses") } else { format!("ou {unit}") };
         let command = Command::AddMissing {
             file: file.clone(),
             unit: unit.clone(),
-            section: fix.section,
+            section,
             line: fix.message.line,
             column: fix.message.column,
         };
         (text, format!("A unit {unit} tem {}", fix.name), command)
     };
-    fix.units.iter().enumerate().map(item).collect()
+    units.iter().enumerate().map(item).collect()
 }
 
 pub fn missing(ui: &mut Ui, fix: &Fix) -> Option<Command> {

@@ -80,6 +80,16 @@ fn find_class(tokens: &[Token], class: &str) -> Option<FormClass> {
     Some(FormClass { header_end, fields })
 }
 
+/// Os campos publicados do formulário: o nome, o tipo e onde o nome está.
+pub(super) fn form_fields(source: &str, class: &str) -> Vec<(String, String, usize)> {
+    let fields = find_class(&code_tokens(source), class).map(|c| c.fields).unwrap_or_default();
+    let names = |field: Field| {
+        let class = field.class;
+        field.names.into_iter().map(move |r| (source[r.clone()].to_owned(), class.clone(), r.start))
+    };
+    fields.into_iter().flat_map(names).collect()
+}
+
 /// Aplica as trocas de trás para a frente, para as posições continuarem valendo.
 pub(super) fn apply(source: &str, mut changes: Vec<(Range<usize>, String)>) -> String {
     changes.sort_by_key(|(range, _)| std::cmp::Reverse((range.start, range.end)));

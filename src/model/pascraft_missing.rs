@@ -10,15 +10,22 @@ use super::pascraft_uses::{Section, section_at, used};
 /// Mais do que isto não ajuda a escolher: para ver todas há a janela de procurar unit.
 const LIMIT: usize = 3;
 
-/// As units que resolvem um erro.
+/// O que resolve um erro.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fix {
     pub message: Message,
+    /// O nome que falta, ou o campo sem componente.
     pub name: String,
-    /// Onde o nome foi usado: a unit entra no `uses` desta parte.
-    pub section: Section,
-    /// As mais prováveis primeiro. Nunca vazia.
-    pub units: Vec<String>,
+    pub remedy: Remedy,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Remedy {
+    /// Uma destas units no `uses` da parte onde o nome foi usado. As mais prováveis primeiro, e
+    /// nunca vazia.
+    Units { units: Vec<String>, section: Section },
+    /// Este componente do formulário passa a ter o nome do campo.
+    Component(String),
 }
 
 /// O que o FPC escreve: `Error: Identifier not found "TStringList"`.
@@ -63,7 +70,7 @@ pub fn fixes(source: &str, path: &Path, messages: &[&Message], index: &UnitIndex
         }
         units.truncate(LIMIT);
         let (message, name) = ((*message).clone(), name.to_owned());
-        (!units.is_empty()).then_some(Fix { message, name, section, units })
+        (!units.is_empty()).then_some(Fix { message, name, remedy: Remedy::Units { units, section } })
     };
     messages.iter().filter_map(fix).collect()
 }
@@ -93,7 +100,8 @@ mod tests {
             (index::unit("U", &[], &["TTMeu"]), Origin::Project),
         ]);
         let found = fixes(source, Path::new("C:/fontes/U.pas"), &[&message], &index).pop()?;
-        Some((found.section, found.units.join(",")))
+        let Remedy::Units { units, section } = found.remedy else { return None };
+        Some((section, units.join(",")))
     }
 
     #[test]
