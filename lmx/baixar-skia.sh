@@ -9,7 +9,6 @@ unzip -q -o -j skia.zip runtimes/win-x64/native/libSkiaSharp.dll LICENSE.txt THI
 rm skia.zip
 echo "9f01058a37f223fd03ce5e25cdf7a7d986ea5421cc6f291dc27520e646138a44  baixado/libSkiaSharp.dll" | sha256sum -c -
 mv baixado/libSkiaSharp.dll libSkiaSharp.dll
-mkdir -p licencas
-mv baixado/LICENSE.txt licencas/SkiaSharp.txt
-mv baixado/THIRD-PARTY-NOTICES.txt licencas/SkiaSharp-terceiros.txt
-rmdir baixado
+# Vai junto com a DLL para a pasta de cada programa
+cat baixado/LICENSE.txt baixado/THIRD-PARTY-NOTICES.txt > libSkiaSharp.LICENSE.txt
+rm -r baixado

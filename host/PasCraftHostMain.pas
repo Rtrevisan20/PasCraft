@@ -122,8 +122,12 @@ begin
   Name := ACommand.Get('name', '');
   case ACommand.Get('cmd', '') of
     'new': FModel.NewForm(FContainer);
-    'load': FModel.Load(FContainer, ACommand.Get('lfm', ''),
-              ACommand.Get('ancestors', TJSONArray(nil)));
+    'load':
+    begin
+      FModel.SetBase(ACommand.Get('base', ''));
+      FModel.Load(FContainer, ACommand.Get('lfm', ''),
+        ACommand.Get('ancestors', TJSONArray(nil)));
+    end;
     'add': AReply.Add('added', FModel.Add(ACommand.Get('class', ''), ACommand.Get('parent', ''),
              ACommand.Get('left', 0), ACommand.Get('top', 0)));
     'delete': FModel.Delete(Name);

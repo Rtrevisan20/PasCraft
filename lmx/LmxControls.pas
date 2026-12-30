@@ -4,7 +4,7 @@ unit LmxControls;
 
 {
   Os controles do LMX. Não são janelas do Windows nem usam a LCL: formam uma árvore, e a raiz
-  (TLmxWindow, ou o designer) manda desenhar tudo em uma superfície só.
+  (TLmxForm, ou o designer) manda desenhar tudo em uma superfície só.
 }
 
 interface
@@ -54,6 +54,8 @@ type
     procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer);
   protected
     function AcceptsDesignChildren: Boolean; virtual;
+    // Como na LCL, um texto igual ao nome acompanha o nome: é assim que um botão novo nasce
+    procedure SetName(const AValue: TComponentName); override;
     procedure SetCaption(const AValue: String); virtual;
     procedure SetParentComponent(AParent: TComponent); override;
     // O TComponent guarda a posição do ícone como Left e Top; aqui eles são de verdade
@@ -173,6 +175,9 @@ type
   end;
 
 implementation
+
+uses
+  TypInfo;
 
 const
   Accent = $FF2C6AA0;
@@ -354,6 +359,17 @@ end;
 procedure TLmxControl.SetHeight(AValue: Integer);
 begin
   SetBounds(FLeft, FTop, FWidth, AValue);
+end;
+
+procedure TLmxControl.SetName(const AValue: TComponentName);
+var
+  Follows: Boolean;
+begin
+  Follows := not (csLoading in ComponentState) and (FCaption = Name)
+    and IsPublishedProp(Self, 'Caption');
+  inherited SetName(AValue);
+  if Follows then
+    Caption := AValue;
 end;
 
 procedure TLmxControl.SetCaption(const AValue: String);

@@ -6,7 +6,7 @@ use super::pascraft_theme as theme;
 use super::pascraft_widgets::primary_button;
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use crate::model::pascraft_extension::Extension;
-use crate::model::pascraft_project::{FormOrigin, NewForm, NewUnit};
+use crate::model::pascraft_project::{FormOrigin, LMX_FORM, NewForm, NewUnit, Project};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -22,12 +22,16 @@ pub struct PasCraftNewUnitView {
     pub draft: Option<NewUnit>,
     /// De onde dá para herdar.
     origins: Vec<FormOrigin>,
+    /// "Nenhum", com a classe de que um formulário novo herda neste projeto.
+    plain: String,
     focus: bool,
 }
 
 impl PasCraftNewUnitView {
     pub fn open(&mut self, kind: Kind, workspace: &PasCraftWorkspace) {
         self.origins = workspace.form_origins();
+        let lmx = workspace.project.as_ref().is_some_and(Project::is_lmx);
+        self.plain = format!("Nenhum ({})", if lmx { LMX_FORM } else { "TForm" });
         self.draft = Some(workspace.suggest_unit(kind != Kind::Unit));
         self.focus = true;
         if kind == Kind::Inherited
@@ -60,9 +64,9 @@ impl PasCraftNewUnitView {
                         first = Some(ui.text_edit_singleline(name));
                         ui.end_row();
                         ui.label("Herdar de");
-                        let text = origin.as_ref().map_or("Nenhum (TForm)", |o| &o.class);
+                        let text = origin.as_ref().map_or(self.plain.as_str(), |o| &o.class);
                         egui::ComboBox::from_id_salt("origin").selected_text(text).show_ui(ui, |ui| {
-                            ui.selectable_value(origin, None, "Nenhum (TForm)");
+                            ui.selectable_value(origin, None, &self.plain);
                             for item in &self.origins {
                                 let text = format!("{} ({})", item.class, item.unit);
                                 ui.selectable_value(origin, Some(item.clone()), text);

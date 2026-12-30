@@ -5,10 +5,10 @@ unit LmxDemoForm;
 interface
 
 uses
-  Classes, LmxControls, LmxWindow;
+  Classes, LmxControls, LmxForms;
 
 type
-  TDemoForm = class(TLmxWindow)
+  TDemoForm = class(TLmxForm)
     PanelCard: TLmxPanel;
     LabelName: TLmxLabel;
     EditName: TLmxEdit;
@@ -26,6 +26,4 @@ begin
   LabelResult.Caption := 'Olá, ' + EditName.Text + '!';
 end;
 
-initialization
-  RegisterClasses([TLmxPanel, TLmxLabel, TLmxEdit, TLmxButton]);
 end.

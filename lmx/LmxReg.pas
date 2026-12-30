@@ -11,10 +11,12 @@ procedure Register;
 implementation
 
 uses
-  Classes, LmxControls, LmxCanvasSkia;
+  Classes, LmxControls, LmxForms;
 
 procedure Register;
 begin
+  // O designer mostra um TForm, e só as propriedades que o TLmxForm também tem
+  RegisterClass(TLmxForm);
   RegisterComponents('LMX', [TLmxPanel, TLmxLabel, TLmxEdit, TLmxButton]);
 end;
 

@@ -12,7 +12,7 @@ program LmxTest;
 
 uses
   Windows, Messages, SysUtils, Classes, FPImage, FPWritePNG,
-  LmxCanvas, LmxCanvasSkia, LmxControls, LmxWindow, LmxDemoForm;
+  LmxCanvas, LmxCanvasSkia, LmxControls, LmxForms, LmxDemoForm;
 
 const
   Abnt2 = '00010416';

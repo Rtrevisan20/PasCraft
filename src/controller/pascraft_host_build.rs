@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::model::pascraft_files::is_pascal_identifier;
-use crate::model::pascraft_packages::{PackageFinder, PackageRef, PackageUse, TARGET};
+use crate::model::pascraft_packages::{PackageFinder, PackageRef, PackageUse, TARGET, copy_libraries};
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const EXE: &str = "PasCraftHost.exe";
@@ -165,20 +165,6 @@ fn keep_only_exe(folder: &Path) {
             let _ = fs::remove_file(entry.path());
         }
     }
-}
-
-/// As DLLs que vêm na pasta de um pacote: o designer só as acha ao lado dele.
-fn copy_libraries(packages: &PackageUse, target: &Path) -> Result<(), String> {
-    for folder in &packages.sources {
-        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")) {
-                fs::copy(&path, target.join(entry.file_name()))
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Cada combinação de pacotes gera um executável. Guarda os mais novos.

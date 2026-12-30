@@ -13,6 +13,7 @@ use super::pascraft_lazarus::lazarus_dir;
 use crate::model::pascraft_design::{Component, Design, PaletteItem, Placement};
 use crate::model::pascraft_lfm;
 use crate::model::pascraft_packages::PackageRef;
+use crate::model::pascraft_project::{LMX, LMX_FORM};
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -131,7 +132,10 @@ struct Pending {
 
 pub struct PasCraftDesigner {
     pub design: Design,
+    /// Só os que servem no projeto aberto.
     pub palette: Vec<PaletteItem>,
+    /// O projeto é só do LMX.
+    lmx: bool,
     /// Imagem do formulário em BGRA e um número que muda quando ela muda.
     pub image: Vec<u8>,
     pub image_version: u64,
@@ -157,6 +161,7 @@ impl PasCraftDesigner {
         Self {
             design: Design::default(),
             palette: Vec::new(),
+            lmx: false,
             image: Vec::new(),
             image_version: 0,
             status: HostStatus::Starting,
@@ -181,8 +186,14 @@ impl PasCraftDesigner {
     }
 
     /// Abre o processo de novo com outros pacotes.
-    pub fn set_packages(&mut self, packages: Vec<PackageRef>) {
+    pub fn is_lmx(&self) -> bool {
+        self.lmx
+    }
+
+    /// `lmx`: o projeto aberto é só do LMX.
+    pub fn set_packages(&mut self, packages: Vec<PackageRef>, lmx: bool) {
         self.packages = packages;
+        self.lmx = lmx;
         self.run(Action::Restart);
     }
 
@@ -305,6 +316,9 @@ impl PasCraftDesigner {
         let Some(form) = self.current else { return };
         self.next_id += 1;
         command["id"] = self.next_id.into();
+        if command["cmd"] == "load" && self.lmx {
+            command["base"] = LMX_FORM.into();
+        }
         if command["cmd"] == "load"
             && let Some(Ok(ancestors)) = self.forms.get(&form).map(|f| &f.ancestors)
             && !ancestors.is_empty()
@@ -448,7 +462,8 @@ impl PasCraftDesigner {
 
     fn apply(&mut self, reply: Reply) {
         self.status = HostStatus::Ready;
-        if let Some(palette) = reply.palette {
+        if let Some(mut palette) = reply.palette {
+            palette.retain(|item| (item.page == LMX) == self.lmx);
             self.palette = palette;
         }
         let Some(index) = self.pending.iter().position(|p| p.id == reply.id) else { return };

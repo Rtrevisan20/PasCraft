@@ -7,17 +7,13 @@ program LmxDemo;
 { A janela do protótipo: sem LCL }
 
 uses
-  LmxCanvasSkia, LmxWindow, LmxDemoForm;
+  LmxForms, LmxDemoForm;
 
 var
   Form: TDemoForm;
 
 begin
-  Form := TDemoForm.Create(nil);
-  try
-    Form.Show;
-    LmxRun;
-  finally
-    Form.Free;
-  end;
+  Application.Initialize;
+  Application.CreateForm(TDemoForm, Form);
+  Application.Run;
 end.

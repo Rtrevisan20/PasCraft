@@ -30,6 +30,8 @@ type
   private
     FForm: TPasCraftDesignForm;
     FFormClass: String;
+    // Do que o formulário herda no código, se não for um TForm: o LMX não usa a LCL
+    FBase: TClass;
     FEvents: TStringList;
     // Só com o que vem dos formulários de origem. nil se este não é herdado
     FAncestor: TPasCraftDesignForm;
@@ -63,6 +65,7 @@ type
     constructor Create;
     destructor Destroy; override;
     procedure NewForm(AContainer: TWinControl);
+    procedure SetBase(const AClass: String);
     procedure Load(AContainer: TWinControl; const ALfm: String; AAncestors: TJSONArray);
     function Save: String;
     function Find(const AName: String): TComponent;
@@ -260,6 +263,16 @@ end;
 { AAncestors: o .lfm de cada formulário de origem, do primeiro ao pai deste. O filho guarda só
   as diferenças: ele é lido por cima dos outros, e um segundo formulário, só com os de origem,
   fica de lado para a gravação saber o que mudou }
+procedure TPasCraftFormModel.SetBase(const AClass: String);
+begin
+  FBase := nil;
+  if AClass = '' then
+    Exit;
+  FBase := GetClass(AClass);
+  if FBase = nil then
+    raise EPasCraftHost.CreateFmt('O designer não tem a classe %s.', [AClass]);
+end;
+
 procedure TPasCraftFormModel.Load(AContainer: TWinControl; const ALfm: String;
   AAncestors: TJSONArray);
 var
@@ -426,7 +439,9 @@ begin
   Component := TComponentClass(ComponentClass).Create(FForm);
   try
     Component.Name := UniqueName(AClass);
-    if AddItem(Component, Parent) then
+    if (FBase <> nil) and not Designed(Component, Foreign) then
+      raise EPasCraftHost.CreateFmt('%s é da LCL, e este projeto é só do LMX.', [AClass])
+    else if AddItem(Component, Parent) then
       // já está no lugar
     else if Designed(Component, Foreign) then
     begin
@@ -1530,6 +1545,9 @@ begin
     begin
       Info := List^[I];
       if (Info^.GetProc = nil) or ((APath <> '') and (Info^.PropType^.Kind = tkMethod)) then
+        Continue;
+      if (AInstance = FForm) and (FBase <> nil)
+        and (GetPropInfo(FBase, Info^.Name) = nil) then
         Continue;
       Path := APath + Info^.Name;
       try
