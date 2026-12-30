@@ -34,7 +34,7 @@ fn the_database_components_pass_their_own_tests() {
         let line = text.lines().find(|l| l.starts_with(label)).unwrap_or_else(|| panic!("{text}"));
         line.rsplit(' ').next().unwrap().parse::<u32>().unwrap()
     };
-    assert!(count("Number of run tests:") >= 23, "{text}");
+    assert!(count("Number of run tests:") >= 36, "{text}");
     assert_eq!(count("Number of errors:"), 0, "{text}");
     assert_eq!(count("Number of failures:"), 0, "{text}");
     let _ = std::fs::remove_dir_all(out);

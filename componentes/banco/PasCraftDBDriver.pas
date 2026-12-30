@@ -29,7 +29,8 @@ type
     ekCheck,
     ekBusy,         // outro programa está usando
     ekReadOnly,
-    ekTransaction);
+    ekTransaction,
+    ekConflict);    // outra pessoa mudou o registro
 
   { EPcDatabaseError }
 
@@ -42,11 +43,35 @@ type
   public
     constructor Create(AKind: TPcErrorKind; const AMessage: String; ANativeCode: Integer = 0;
       const ANativeMessage: String = ''; const ASQL: String = '');
+    // Para gerar o mesmo erro de novo, fora do lugar onde ele aconteceu
+    function Copy: EPcDatabaseError; virtual;
     property Kind: TPcErrorKind read FKind;
     // O código e a mensagem do próprio banco. O código é 0 quando o erro não veio dele.
     property NativeCode: Integer read FNativeCode;
     property NativeMessage: String read FNativeMessage;
     property SQL: String read FSQL;
+  end;
+
+  // Um campo que outra pessoa mudou: o que eu li, o que eu quero gravar e o que está no banco
+  TPcFieldConflict = record
+    FieldName: String;
+    Original, Mine, Theirs: Variant;
+  end;
+
+  TPcFieldConflicts = array of TPcFieldConflict;
+
+  { EPcConflictError }
+
+  EPcConflictError = class(EPcDatabaseError)
+  private
+    FFields: TPcFieldConflicts;
+    FRecordDeleted: Boolean;
+  public
+    constructor Create(const ATable: String; const AFields: TPcFieldConflicts;
+      ARecordDeleted: Boolean);
+    function Copy: EPcDatabaseError; override;
+    property Fields: TPcFieldConflicts read FFields;
+    property RecordDeleted: Boolean read FRecordDeleted;
   end;
 
   TPcSettings = record
@@ -64,6 +89,8 @@ type
     // Depois de abrir: confirma que há mesmo um banco do outro lado.
     procedure Opened(ANative: TSQLConnection); virtual; abstract;
     procedure Ping(ANative: TSQLConnection); virtual; abstract;
+    // O que vai no fim de um SELECT para segurar o registro até o Commit
+    function LockClause: String; virtual;
     function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): EPcDatabaseError;
       virtual; abstract;
   end;
@@ -149,6 +176,47 @@ begin
   FNativeCode := ANativeCode;
   FNativeMessage := ANativeMessage;
   FSQL := ASQL;
+end;
+
+function EPcDatabaseError.Copy: EPcDatabaseError;
+begin
+  Result := EPcDatabaseError.Create(FKind, Message, FNativeCode, FNativeMessage, FSQL);
+end;
+
+{ EPcConflictError }
+
+function EPcConflictError.Copy: EPcDatabaseError;
+begin
+  Result := EPcConflictError.Create('', FFields, FRecordDeleted);
+  Result.Message := Message;
+end;
+
+constructor EPcConflictError.Create(const ATable: String; const AFields: TPcFieldConflicts;
+  ARecordDeleted: Boolean);
+var
+  I: Integer;
+  Names: String;
+begin
+  Names := '';
+  for I := 0 to High(AFields) do
+  begin
+    if I > 0 then
+      Names := Names + ', ';
+    Names := Names + AFields[I].FieldName;
+  end;
+  if ARecordDeleted then
+    inherited Create(ekConflict, 'Outra pessoa excluiu este registro de ' + ATable)
+  else
+    inherited Create(ekConflict, 'Outra pessoa mudou este registro de ' + ATable + ': ' + Names);
+  FFields := AFields;
+  FRecordDeleted := ARecordDeleted;
+end;
+
+{ TPcDriver }
+
+function TPcDriver.LockClause: String;
+begin
+  Result := '';
 end;
 
 end.

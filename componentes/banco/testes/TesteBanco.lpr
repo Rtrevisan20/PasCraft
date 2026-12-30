@@ -14,10 +14,13 @@ type
 
   TSQLiteTest = class(TTestCase)
   private
+    FAction: TPcConflictAction;
     FFile, FLog: String;
     C, Other: TPcConnection;
     Q: TPcQuery;
     procedure Fails(AKind: TPcErrorKind; const ASQL: String; const AText: String = '');
+    procedure Conflict(Sender: TObject; AConflict: EPcConflictError; var AAction: TPcConflictAction);
+    procedure EditCities;
     procedure Log(Sender: TObject; const ASQL: String);
     function Value(const ASQL: String): String;
   protected
@@ -47,6 +50,19 @@ type
     procedure LogsTheSQL;
     procedure PasswordStaysOutOfTheForm;
     procedure DesignerDoesNotConnect;
+    procedure PostSavesAtOnce;
+    procedure ARefusedDeleteComesBack;
+    procedure CachedUpdatesWait;
+    procedure AllOrNothing;
+    procedure GeneratedKeysAreForgottenOnFailure;
+    procedure UpdatesInsideATransaction;
+    procedure ConflictsAreFound;
+    procedure ConflictInAMemo;
+    procedure DeletedByOther;
+    procedure ConflictActions;
+    procedure WithoutTheKeyNothingIsSaved;
+    procedure SameValueIsNotAConflict;
+    procedure MasterAndDetail;
   end;
 
 procedure TSQLiteTest.SetUp;
@@ -113,6 +129,22 @@ begin
     end;
   end;
   Fail('devia falhar: ' + ASQL);
+end;
+
+procedure TSQLiteTest.Conflict(Sender: TObject; AConflict: EPcConflictError;
+  var AAction: TPcConflictAction);
+begin
+  FLog := FLog + AConflict.Message + '|';
+  AAction := FAction;
+end;
+
+procedure TSQLiteTest.EditCities;
+begin
+  C.Execute('insert into cidade values (2, ''Recife'')');
+  C.Execute('insert into cidade values (3, ''Belem'')');
+  Q.CachedUpdates := True;
+  Q.SQL.Text := 'select * from cidade order by id';
+  Q.Open;
 end;
 
 procedure TSQLiteTest.OpensCreatesAndCloses;
@@ -490,6 +522,352 @@ begin
   finally
     E.Free;
     D.Free;
+  end;
+end;
+
+procedure TSQLiteTest.PostSavesAtOnce;
+begin
+  Q.SQL.Text := 'select * from cidade';
+  Q.Open;
+  Q.Append;
+  Q.FieldByName('nome').AsString := 'Recife';
+  Q.Post;
+  AssertEquals(0, Q.ChangeCount);
+  AssertEquals('a chave veio do banco', 2, Q.FieldByName('id').AsInteger);
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Olinda';
+  Q.Post;
+  AssertEquals('Olinda', Value('select nome from cidade where id = 2'));
+  Q.Delete;
+  AssertEquals('1', Value('select count(*) from cidade'));
+  AssertFalse(C.InTransaction);
+end;
+
+procedure TSQLiteTest.ARefusedDeleteComesBack;
+begin
+  C.Execute('insert into pessoa values (1, ''Ana'', 30, 1)');
+  Q.SQL.Text := 'select * from cidade';
+  Q.Open;
+  try
+    Q.Delete;
+    Fail('devia falhar');
+  except
+    on E: EPcDatabaseError do
+      AssertEquals(E.Message, Ord(ekForeignKey), Ord(E.Kind));
+  end;
+  AssertEquals(1, Q.RecordCount);
+  AssertEquals('Natal', Q.FieldByName('nome').AsString);
+  AssertEquals(0, Q.ChangeCount);
+end;
+
+procedure TSQLiteTest.CachedUpdatesWait;
+begin
+  EditCities;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Mossoro';
+  Q.Post;
+  Q.Next;
+  Q.Delete;
+  AssertEquals('Natal', Value('select nome from cidade where id = 1'));
+  AssertEquals(2, Q.ChangeCount);
+  Q.ApplyUpdates;
+  AssertEquals(0, Q.ChangeCount);
+  AssertEquals('1,3', Value('select group_concat(id) from cidade'));
+  AssertEquals('Mossoro', Value('select nome from cidade where id = 1'));
+end;
+
+procedure TSQLiteTest.AllOrNothing;
+begin
+  EditCities;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Mossoro';
+  Q.Post;
+  Q.Next;
+  Q.Delete;
+  Q.Append;
+  Q.FieldByName('nome').AsString := 'Belem';
+  Q.Post;
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: EPcDatabaseError do
+      AssertEquals(E.Message, Ord(ekUniqueKey), Ord(E.Kind));
+  end;
+  AssertFalse(C.InTransaction);
+  AssertEquals('Natal,Recife,Belem', Value('select group_concat(nome) from (select nome from cidade order by id)'));
+  AssertEquals('todas continuam pendentes', 3, Q.ChangeCount);
+  // Corrige só o que estava errado e grava de novo
+  Q.Last;
+  AssertEquals('Belem', Q.FieldByName('nome').AsString);
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Manaus';
+  Q.Post;
+  Q.ApplyUpdates;
+  AssertEquals('Mossoro,Belem,Manaus', Value('select group_concat(nome) from (select nome from cidade order by id)'));
+  // E desfazer, depois de uma falha, volta ao que veio do banco
+  Q.First;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Belem';
+  Q.Post;
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on EPcDatabaseError do ;
+  end;
+  Q.CancelUpdates;
+  Q.First;
+  AssertEquals('Mossoro', Q.FieldByName('nome').AsString);
+end;
+
+procedure TSQLiteTest.GeneratedKeysAreForgottenOnFailure;
+begin
+  EditCities;
+  Q.Append;
+  Q.FieldByName('nome').AsString := 'Manaus';
+  Q.Post;
+  Q.Append;
+  Q.FieldByName('nome').AsString := 'Natal';
+  Q.Post;
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on EPcDatabaseError do ;
+  end;
+  AssertTrue(Q.Locate('nome', 'Manaus', []));
+  AssertTrue('a chave desfeita não pode ficar', Q.FieldByName('id').IsNull);
+  // Outro programa usa o número que tinha sido dado
+  Other.Execute('insert into cidade values (4, ''Santos'')');
+  Q.Last;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Belo Horizonte';
+  Q.Post;
+  Q.ApplyUpdates;
+  AssertTrue(Q.Locate('nome', 'Manaus', []));
+  AssertEquals(5, Q.FieldByName('id').AsInteger);
+end;
+
+procedure TSQLiteTest.UpdatesInsideATransaction;
+begin
+  EditCities;
+  C.StartTransaction;
+  C.Execute('delete from cidade where id = 3');
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Recife';
+  Q.Post;
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on EPcDatabaseError do ;
+  end;
+  // Só a gravação foi desfeita; o que veio antes, na transação de fora, não
+  AssertEquals(1, C.TransactionLevel);
+  C.Commit;
+  AssertEquals('2', Value('select count(*) from cidade'));
+end;
+
+procedure TSQLiteTest.ConflictsAreFound;
+begin
+  EditCities;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Meu';
+  Q.Post;
+  Other.Execute('update cidade set nome = ''Deles'' where id = 1');
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: EPcConflictError do
+    begin
+      AssertEquals(Ord(ekConflict), Ord(E.Kind));
+      AssertFalse(E.RecordDeleted);
+      AssertEquals(1, Length(E.Fields));
+      AssertEquals('nome', E.Fields[0].FieldName);
+      AssertEquals('Natal', E.Fields[0].Original);
+      AssertEquals('Meu', E.Fields[0].Mine);
+      AssertEquals('Deles', E.Fields[0].Theirs);
+    end;
+  end;
+  AssertEquals('Deles', Value('select nome from cidade where id = 1'));
+  AssertEquals(1, Q.ChangeCount);
+  Q.DetectConflicts := False;
+  Q.ApplyUpdates;
+  AssertEquals('Meu', Value('select nome from cidade where id = 1'));
+end;
+
+procedure TSQLiteTest.ConflictInAMemo;
+begin
+  C.Execute('create table nota (id integer primary key, titulo varchar(20), texto text)');
+  C.Execute('insert into nota values (1, ''a'', ''um'')');
+  Q.CachedUpdates := True;
+  Q.SQL.Text := 'select * from nota';
+  Q.Open;
+  Q.Edit;
+  Q.FieldByName('titulo').AsString := 'b';
+  Q.FieldByName('texto').AsString := 'dois';
+  Q.Post;
+  Q.ApplyUpdates;
+  AssertEquals('dois', Value('select texto from nota'));
+  Q.Edit;
+  Q.FieldByName('titulo').AsString := 'c';
+  Q.Post;
+  Other.Execute('update nota set texto = ''tres''');
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: EPcConflictError do
+    begin
+      AssertEquals('texto', E.Fields[0].FieldName);
+      AssertEquals('dois', E.Fields[0].Original);
+      AssertEquals('tres', E.Fields[0].Theirs);
+    end;
+  end;
+end;
+
+procedure TSQLiteTest.DeletedByOther;
+begin
+  EditCities;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Meu';
+  Q.Post;
+  Other.Execute('delete from cidade where id = 1');
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: EPcConflictError do
+      AssertTrue(E.RecordDeleted);
+  end;
+  Q.CancelUpdates;
+  // Excluir o que já não existe também avisa, e dá para aceitar
+  Q.First;
+  Q.Delete;
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: EPcConflictError do
+      AssertTrue(E.RecordDeleted);
+  end;
+  FAction := caKeepTheirs;
+  Q.OnConflict := @Conflict;
+  Q.ApplyUpdates;
+  AssertEquals(0, Q.ChangeCount);
+end;
+
+procedure TSQLiteTest.ConflictActions;
+begin
+  EditCities;
+  Q.OnConflict := @Conflict;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Meu';
+  Q.Post;
+  Other.Execute('update cidade set nome = ''Deles'' where id = 1');
+  FAction := caStop;
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on EPcConflictError do ;
+  end;
+  FAction := caKeepTheirs;
+  Q.ApplyUpdates;
+  AssertEquals('Deles', Q.FieldByName('nome').AsString);
+  AssertEquals('Deles', Value('select nome from cidade where id = 1'));
+  AssertEquals(0, Q.ChangeCount);
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Meu';
+  Q.Post;
+  Other.Execute('update cidade set nome = ''De novo'' where id = 1');
+  FAction := caKeepMine;
+  Q.ApplyUpdates;
+  AssertEquals('Meu', Value('select nome from cidade where id = 1'));
+end;
+
+procedure TSQLiteTest.WithoutTheKeyNothingIsSaved;
+
+  procedure Refuses(const ASQL: String);
+  begin
+    Q.Close;
+    Q.SQL.Text := ASQL;
+    Q.Open;
+    Q.Edit;
+    Q.FieldByName('v').AsString := 'x';
+    try
+      Q.Post;
+      Fail('devia falhar');
+    except
+      on E: EPcDatabaseError do
+        AssertEquals(E.Message, Ord(ekOption), Ord(E.Kind));
+    end;
+    Q.CancelUpdates;
+  end;
+
+begin
+  C.Execute('create table solta (v varchar(10))');
+  C.Execute('insert into solta values (''a'')');
+  Refuses('select * from solta');
+  C.Execute('create table dupla (a integer, b integer, v varchar(10), primary key (a, b))');
+  C.Execute('insert into dupla values (1, 1, ''a''), (1, 2, ''b'')');
+  Refuses('select a, v from dupla');
+  AssertEquals('a,b', Value('select group_concat(v) from dupla'));
+end;
+
+procedure TSQLiteTest.SameValueIsNotAConflict;
+var
+  I: Integer;
+begin
+  C.Execute('create table misto (id integer primary key, f double, n numeric(10,2), d date, dt datetime, '
+    + 'b boolean, t text, x blob, v varchar(20))');
+  C.Execute('insert into misto values (1, 0.1, 10.55, ''2026-12-30'', ''2026-12-30 18:05:07'', 1, ''longo'', x''00ff'', ''a'')');
+  C.Execute('insert into misto (id, v) values (2, ''a'')');
+  Q.SQL.Text := 'select * from misto';
+  Q.Open;
+  for I := 1 to 3 do
+  begin
+    Q.First;
+    while not Q.EOF do
+    begin
+      Q.Edit;
+      Q.FieldByName('v').AsString := 'volta ' + IntToStr(I);
+      Q.Post;
+      Q.Next;
+    end;
+  end;
+  AssertEquals('volta 3', Value('select min(v) from misto'));
+  AssertEquals('0.1|10.55|00FF', Value('select f || ''|'' || n || ''|'' || hex(x) from misto where id = 1'));
+end;
+
+procedure TSQLiteTest.MasterAndDetail;
+var
+  Detail: TPcQuery;
+  Source: TDataSource;
+begin
+  C.Execute('insert into cidade values (2, ''Recife'')');
+  C.Execute('insert into pessoa values (1, ''Ana'', 30, 1), (2, ''Bia'', 31, 2), (3, ''Caio'', 32, 2)');
+  Source := TDataSource.Create(nil);
+  Detail := TPcQuery.Create(nil);
+  try
+    Q.SQL.Text := 'select * from cidade order by id';
+    Q.Open;
+    Source.DataSet := Q;
+    Detail.Connection := C;
+    Detail.DataSource := Source;
+    Detail.SQL.Text := 'select * from pessoa where cidade = :id order by id';
+    Detail.Open;
+    AssertEquals(1, Detail.RecordCount);
+    Q.Next;
+    AssertEquals(2, Detail.RecordCount);
+    AssertEquals('Bia', Detail.FieldByName('nome').AsString);
+    Q.Prior;
+    AssertEquals('Ana', Detail.FieldByName('nome').AsString);
+  finally
+    Detail.Free;
+    Source.Free;
   end;
 end;
 
