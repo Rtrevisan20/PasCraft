@@ -73,6 +73,7 @@ type
     procedure EditItem(const AName, AProp, AStep: String; AIndex: Integer);
     function TakeWarning: String;
     procedure ShowPage(const AName: String; X, Y: Integer);
+    procedure RevealPages(const ANames: String);
     function EventMethods: TJSONArray;
     function LinkEvent(const AName, AProp, AMethod: String): TJSONObject;
     procedure SetProp(const AName, AProp, AValue: String);
@@ -649,6 +650,24 @@ begin
   Index := Pages.IndexOfPageAt(Pages.ScreenToClient(FForm.ClientToScreen(Point(X, Y))));
   if Index >= 0 then
     Pages.PageIndex := Index;
+end;
+
+{ Abre as abas onde está o último dos selecionados: na árvore ele pode estar em uma fechada }
+procedure TPasCraftFormModel.RevealPages(const ANames: String);
+var
+  Component: TComponent;
+  Control: TControl;
+begin
+  Component := FForm.FindComponent(Copy(ANames, ANames.LastIndexOf(',') + 2, MaxInt));
+  if not (Component is TControl) then
+    Exit;
+  Control := TControl(Component);
+  while (Control <> nil) and (Control <> FForm) do
+  begin
+    if (Control is TTabSheet) and (TTabSheet(Control).PageControl <> nil) then
+      TTabSheet(Control).PageControl.ActivePage := TTabSheet(Control);
+    Control := Control.Parent;
+  end;
 end;
 
 { O evento que dois cliques criam, como no Lazarus }

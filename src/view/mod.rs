@@ -19,6 +19,7 @@ pub mod pascraft_project_view;
 pub mod pascraft_remove_view;
 pub mod pascraft_rename_view;
 pub mod pascraft_shortcuts_view;
+pub mod pascraft_structure_view;
 pub mod pascraft_theme;
 pub mod pascraft_welcome_view;
 pub mod pascraft_widgets;

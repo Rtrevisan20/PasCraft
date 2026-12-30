@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Panel {
     Project,
+    Structure,
     Inspector,
     Palette,
     Messages,
@@ -17,12 +18,20 @@ pub enum Panel {
 }
 
 impl Panel {
-    pub const ALL: [Self; 6] =
-        [Self::Project, Self::Inspector, Self::Palette, Self::Messages, Self::Search, Self::Debug];
+    pub const ALL: [Self; 7] = [
+        Self::Project,
+        Self::Structure,
+        Self::Inspector,
+        Self::Palette,
+        Self::Messages,
+        Self::Search,
+        Self::Debug,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Project => "Projeto",
+            Self::Structure => "Estrutura",
             Self::Inspector => "Inspetor",
             Self::Palette => "Componentes",
             Self::Messages => "Mensagens",
@@ -35,7 +44,7 @@ impl Panel {
     pub fn when(self) -> &'static str {
         match self {
             Self::Project => "",
-            Self::Inspector | Self::Palette => "Aparece com um formulário aberto",
+            Self::Structure | Self::Inspector | Self::Palette => "Aparece com um formulário aberto",
             Self::Messages => "Aparece quando há mensagens",
             Self::Search => "Aparece depois de procurar no projeto",
             Self::Debug => "Aparece ao depurar",
@@ -46,6 +55,7 @@ impl Panel {
     fn usual_size(self) -> (f32, f32) {
         match self {
             Self::Project => (200.0, 200.0),
+            Self::Structure => (240.0, 240.0),
             Self::Inspector => (300.0, 260.0),
             Self::Palette => (200.0, 200.0),
             Self::Messages => (300.0, 130.0),
@@ -119,7 +129,7 @@ impl Default for Layout {
         });
         Self {
             groups: vec![
-                group(Region::Left, &[Panel::Project], 0.28),
+                group(Region::Left, &[Panel::Project, Panel::Structure], 0.28),
                 group(Region::Left, &[Panel::Inspector], 0.72),
                 group(Region::Right, &[Panel::Palette, Panel::Debug], 1.0),
                 group(Region::Below, &[Panel::Messages, Panel::Search], 1.0),
@@ -221,6 +231,12 @@ impl Layout {
         }
         for group in &usual.groups {
             for panel in group.panels.iter().filter(|p| !seen.contains(p)) {
+                // Um painel novo nesta versão entra onde a pessoa deixou os vizinhos dele
+                let near = |g: &&mut Group| g.panels.iter().any(|p| group.panels.contains(p));
+                if let Some(near) = self.groups.iter_mut().find(near) {
+                    near.panels.push(*panel);
+                    continue;
+                }
                 self.groups.push(Group { panels: vec![*panel], active: *panel, ..group.clone() });
             }
         }
@@ -706,7 +722,9 @@ mod tests {
         all.sort_by_key(|p| *p as usize);
         assert_eq!(all, Panel::ALL);
         assert!(layout.groups.iter().all(|g| g.panels.contains(&g.active) && g.weight > 0.0));
-        assert_eq!(layout.states.len(), 6);
+        assert_eq!(layout.states.len(), 7);
+        let with = |panel| layout.groups.iter().find(|g| g.panels.contains(&panel)).unwrap();
+        assert!(with(Structure).panels.contains(&Project), "o que faltava entra com os vizinhos");
         let good = Layout::default();
         let mut same = good.clone();
         same.fix();

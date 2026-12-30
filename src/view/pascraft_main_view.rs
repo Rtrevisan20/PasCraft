@@ -10,6 +10,7 @@ use super::pascraft_designer_view::PasCraftDesignerView;
 use super::pascraft_edit_menu::text_items;
 use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
 use super::pascraft_dock_view::{Part, PasCraftDockView};
+use super::pascraft_structure_view::{PasCraftStructureView, order_buttons};
 use super::pascraft_find_view::{PasCraftFindView, show_results};
 use super::pascraft_history_view::PasCraftHistoryView;
 use super::pascraft_icons::Tool;
@@ -58,6 +59,7 @@ pub struct PasCraftMainView {
     last_active: Option<u64>,
     designer: PasCraftDesignerView,
     inspector: PasCraftInspectorView,
+    structure: PasCraftStructureView,
     debug: PasCraftDebugView,
     pub packages: PasCraftPackagesView,
     pub options: PasCraftOptionsView,
@@ -134,6 +136,7 @@ impl PasCraftMainView {
             last_active: None,
             designer: PasCraftDesignerView::default(),
             inspector: PasCraftInspectorView::default(),
+            structure: PasCraftStructureView::default(),
             debug: PasCraftDebugView::default(),
             packages: PasCraftPackagesView::default(),
             new_project: PasCraftNewProjectView::default(),
@@ -806,7 +809,7 @@ impl PasCraftMainView {
         let search = &self.workspace.search;
         let ready = |panel: &Panel| match panel {
             Panel::Project => true,
-            Panel::Inspector | Panel::Palette => form,
+            Panel::Structure | Panel::Inspector | Panel::Palette => form,
             Panel::Messages => !self.workspace.messages.is_empty(),
             Panel::Search => search.results.is_some() || search.is_running(),
             Panel::Debug => self.workspace.debugger.is_some(),
@@ -834,6 +837,11 @@ impl PasCraftMainView {
     fn panel(&mut self, ui: &mut Ui, panel: Panel, commands: &mut Vec<Command>) {
         match panel {
             Panel::Project => self.project_list(ui, commands),
+            Panel::Structure => {
+                let mut actions = Vec::new();
+                self.structure.show(ui, &self.workspace.designer, &mut actions);
+                commands.extend(actions.into_iter().map(Command::Design));
+            }
             Panel::Inspector => {
                 let mut actions = Vec::new();
                 self.inspector.show(ui, &self.workspace.designer, &mut actions);
@@ -862,6 +870,11 @@ impl PasCraftMainView {
         match panel {
             Panel::Project if self.workspace.project.is_some() => {
                 ui.menu_button("+ Novo", |ui| self.new_menu(ui, commands));
+            }
+            Panel::Structure => {
+                let mut actions = Vec::new();
+                order_buttons(ui, &self.workspace.designer.design, &mut actions);
+                commands.extend(actions.into_iter().map(Command::Design));
             }
             Panel::Search if self.workspace.search.is_running() => {
                 ui.spinner();

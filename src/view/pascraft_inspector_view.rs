@@ -45,7 +45,8 @@ pub struct PasCraftInspectorView {
     events: bool,
 }
 
-fn is_ordered(class: &str) -> bool {
+/// A ordem entre os irmãos aparece no programa.
+pub(super) fn is_ordered(class: &str) -> bool {
     matches!(class, "TMenuItem" | "TTabSheet" | "TAction")
 }
 

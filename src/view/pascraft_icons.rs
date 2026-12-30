@@ -268,6 +268,7 @@ pub fn component(painter: &Painter, rect: Rect, class: &str) -> bool {
 
 fn draw(p: &Pen, name: &str) -> bool {
     match name {
+        "Form" => p.window(),
         // Standard
         "MainMenu" => {
             p.window();

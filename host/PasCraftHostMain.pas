@@ -142,7 +142,7 @@ begin
         if SameText(ACommand.Get('prop', ''), 'Name') then
           AReply.Add('added', ACommand.Get('value', '')); // continua selecionado
       end;
-    'select': ;
+    'select': FModel.RevealPages(Name);
     'save': Result := False;
   else
     raise EPasCraftHost.CreateFmt('Comando desconhecido: %s', [ACommand.Get('cmd', '')]);

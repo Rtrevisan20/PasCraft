@@ -229,8 +229,7 @@ fn hidden_panels_open_over_the_editor() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
-/// O último texto igual na tela: o campo de valor vem depois do título do formulário.
-fn caption_field(window: &mut Window, text: &str) -> Pos2 {
+fn all_texts(window: &mut Window, text: &str) -> Vec<Pos2> {
     fn find(shape: &eframe::egui::Shape, text: &str, found: &mut Vec<Pos2>) {
         match shape {
             eframe::egui::Shape::Text(t) if t.galley.text() == text => {
@@ -242,6 +241,90 @@ fn caption_field(window: &mut Window, text: &str) -> Pos2 {
     }
     let mut found = Vec::new();
     window.frame_output(vec![]).shapes.iter().for_each(|s| find(&s.shape, text, &mut found));
-    // O painel está à esquerda, por cima do editor
-    found.into_iter().filter(|p| p.x < 330.0).max_by(|a, b| a.y.total_cmp(&b.y)).expect("o campo Caption")
+    found
+}
+
+/// O campo de valor vem depois do título do formulário, no painel que está à esquerda.
+fn caption_field(window: &mut Window, text: &str) -> Pos2 {
+    let found = all_texts(window, text).into_iter().filter(|p| p.x < 330.0);
+    found.max_by(|a, b| a.y.total_cmp(&b.y)).expect("o campo Caption")
+}
+
+/// Uma linha da árvore: à esquerda, enquanto os componentes da tela ficam à direita.
+fn tree_row(window: &mut Window, name: &str) -> Option<Pos2> {
+    all_texts(window, name).into_iter().find(|p| p.x < 300.0)
+}
+
+#[test]
+fn the_structure_shows_where_each_component_is() {
+    use eframe::egui::{Key, Modifiers};
+    use pascraft::controller::pascraft_designer::Action;
+    let folder = temp_dir("estrutura");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+    let layout = &mut window.view.workspace.options.options.layout;
+    layout.close(Panel::Inspector); // sobra a altura toda para a árvore
+    layout.open(Panel::Structure);
+    window.add("TPageControl", 16.0, 16.0);
+    let mut add = |class: &str, parent: &str| {
+        let (class, parent) = (class.to_owned(), parent.to_owned());
+        window.run(Command::Design(Action::Add { class, parent, left: 0, top: 0 }));
+        assert_eq!(window.designer().message, "");
+    };
+    add("TTabSheet", "PageControl1");
+    add("TTabSheet", "PageControl1");
+    add("TEdit", "TabSheet1");
+    add("TButton", "TabSheet2");
+    window.settle();
+
+    // Cada um dentro do pai, mais para a direita
+    let names = ["Form1", "PageControl1", "TabSheet1", "Edit1", "TabSheet2", "Button1"];
+    let rows: Vec<Pos2> = names.iter().map(|n| tree_row(&mut window, n).unwrap_or_else(|| panic!("sem {n}"))).collect();
+    assert!(rows.windows(2).all(|w| w[0].y < w[1].y), "{rows:?}");
+    let shown = |window: &Window, name: &str| window.designer().design.find(name).unwrap().shown;
+    assert!(!shown(&window, "Edit1") && shown(&window, "Button1"));
+
+    // O clique seleciona, e mostra a aba em que ele está
+    window.click(rows[3]);
+    assert_eq!(window.designer().design.selected, "Edit1");
+    assert!(shown(&window, "Edit1") && !shown(&window, "Button1"));
+
+    // Fechar esconde o que há dentro; selecionar de outro lugar abre de novo
+    window.key(Key::ArrowLeft);
+    assert_eq!(window.designer().design.selected, "TabSheet1");
+    window.key(Key::ArrowLeft);
+    assert_eq!(tree_row(&mut window, "Edit1"), None);
+    window.run(Command::Design(Action::Select("Edit1".into())));
+    window.settle();
+    assert!(tree_row(&mut window, "Edit1").is_some());
+
+    // Ctrl junta à seleção, e as setas andam
+    window.click(rows[1]);
+    window.key(Key::ArrowDown);
+    assert_eq!(window.designer().design.selected, "TabSheet1");
+    window.frame(vec![eframe::egui::Event::PointerMoved(rows[4])]);
+    for pressed in [true, false] {
+        window.frame(vec![
+            eframe::egui::Event::Key { key: Key::F20, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND },
+            eframe::egui::Event::PointerButton { pos: rows[4], button: eframe::egui::PointerButton::Primary, pressed, modifiers: Modifiers::COMMAND },
+        ]);
+    }
+    window.settle();
+    assert_eq!(window.designer().design.selected_names(), "TabSheet1,TabSheet2");
+
+    // A ordem das abas muda pelo botão do título, e a árvore acompanha
+    window.click(rows[4]);
+    let up = window.find_text("↑").expect("o botão de ordem");
+    window.click(up);
+    let (first, second) = (tree_row(&mut window, "TabSheet2").unwrap(), tree_row(&mut window, "TabSheet1").unwrap());
+    assert!(first.y < second.y);
+
+    // Delete apaga com tudo o que está dentro
+    window.click(first);
+    window.key(Key::Delete);
+    assert!(window.designer().design.find("TabSheet2").is_none());
+    assert_eq!(tree_row(&mut window, "Button1"), None);
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
 }
