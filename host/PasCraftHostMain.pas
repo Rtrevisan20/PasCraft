@@ -18,7 +18,7 @@ implementation
 
 uses
   Windows, Classes, SysUtils, Controls, Forms, InterfaceBase, fpjson, jsonparser, PasCraftHostForm,
-  PasCraftHostPalette, PasCraftHostCapture;
+  PasCraftHostPalette, PasCraftHostCapture, PasCraftHostForeign;
 
 const
   OffScreen = -32000;
@@ -191,6 +191,8 @@ begin
         Selected := Reply.Get('added', TJSONObject(Data).Get('selected', ''));
         Selected := Existing(Selected);
         Image := CaptureClient(FModel.Form.Handle, W, H);
+        if Image <> nil then
+          PaintDesigned(FModel.Form, @Image[0], W, H);
         Reply.Add('form', FModel.Form.Name);
         Reply.Add('formClass', FModel.FormClass);
         Reply.Add('caption', FModel.Form.Caption);

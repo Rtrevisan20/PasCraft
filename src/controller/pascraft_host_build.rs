@@ -35,6 +35,7 @@ const SOURCES: &[(&str, &[u8])] = host_sources![
     "PasCraftHostPackages.pas",
     "PasCraftHostIde.pas",
     "PasCraftHostCapture.pas",
+    "PasCraftHostForeign.pas",
 ];
 
 /// Onde o PasCraft guarda o que é dele.
@@ -145,6 +146,7 @@ pub fn build_host(lazarus: &Path, packages: &[PackageRef]) -> Result<PathBuf, St
     let work = root.join(format!("tmp-{}-{id}", std::process::id()));
     let result = compile(&bin, lazarus, &lcl, &work, &packages, &unit).and_then(|()| {
         keep_only_exe(&work);
+        copy_libraries(&packages, &work)?;
         match fs::rename(&work, &target) {
             _ if exe.is_file() => Ok(exe),
             Err(error) => Err(format!("Não foi possível guardar o designer: {error}")),
@@ -163,6 +165,20 @@ fn keep_only_exe(folder: &Path) {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// As DLLs que vêm na pasta de um pacote: o designer só as acha ao lado dele.
+fn copy_libraries(packages: &PackageUse, target: &Path) -> Result<(), String> {
+    for folder in &packages.sources {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")) {
+                fs::copy(&path, target.join(entry.file_name()))
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Cada combinação de pacotes gera um executável. Guarda os mais novos.

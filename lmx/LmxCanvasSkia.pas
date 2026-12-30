@@ -1,0 +1,315 @@
+unit LmxCanvasSkia;
+
+{$mode objfpc}{$H+}
+
+{ A interface de desenho do LMX feita com o Skia, pelo processador }
+
+interface
+
+uses
+  LmxCanvas;
+
+function CreateSkiaSurface(ABits: Pointer; AWidth, AHeight, AStride: Integer;
+  AScale: Single): ILmxCanvas;
+
+implementation
+
+uses
+  SysUtils, Math, LmxSkiaApi;
+
+const
+  // O Skia conta com infinito e NaN; o Free Pascal levantaria um erro. Fica desligado só
+  // durante cada chamada, para as contas do programa continuarem avisando
+  AllMasked = [exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow,
+    exPrecision];
+
+type
+  TSkiaCanvas = class(TInterfacedObject, ILmxCanvas)
+  private
+    FSurface, FCanvas, FPaint, FRound: TSkHandle;
+    procedure SetPaint(AColor: TLmxColor; AStyle: LongInt; AWidth: Single);
+    procedure DrawRound(const ARect: TLmxRect; ARadius: Single);
+  public
+    constructor Create(ABits: Pointer; AWidth, AHeight, AStride: Integer; AScale: Single);
+    destructor Destroy; override;
+    procedure Clear(AColor: TLmxColor);
+    procedure Save;
+    procedure Restore;
+    procedure Translate(AX, AY: Single);
+    procedure ClipRect(const ARect: TLmxRect);
+    procedure FillRound(const ARect: TLmxRect; ARadius: Single; AColor: TLmxColor);
+    procedure StrokeRound(const ARect: TLmxRect; ARadius, AWidth: Single; AColor: TLmxColor);
+    procedure Shadow(const ARect: TLmxRect; ARadius, ABlur: Single; AColor: TLmxColor);
+    procedure DrawText(const AText: String; AX, AY: Single; const AFont: TLmxFont;
+      AColor: TLmxColor);
+    function TextWidth(const AText: String; const AFont: TLmxFont): Single;
+    procedure FontHeight(const AFont: TLmxFont; out AAscent, ADescent: Single);
+  end;
+
+  TCachedFont = record
+    Font: TLmxFont;
+    Handle: TSkHandle;
+  end;
+
+var
+  Manager: TSkHandle = nil;
+  // Vivem até o programa fechar: são poucas
+  Fonts: array of TCachedFont;
+
+function FontHandle(const AFont: TLmxFont): TSkHandle;
+const
+  Weights: array[Boolean] of LongInt = (400, 700);
+var
+  I: Integer;
+  Style, Typeface: TSkHandle;
+begin
+  for I := 0 to High(Fonts) do
+    if (Fonts[I].Font.Size = AFont.Size) and (Fonts[I].Font.Bold = AFont.Bold)
+      and (Fonts[I].Font.Name = AFont.Name) then
+      Exit(Fonts[I].Handle);
+  if Manager = nil then
+    Manager := sk_fontmgr_create_default();
+  Style := sk_fontstyle_new(Weights[AFont.Bold], 5, 0);
+  Typeface := sk_fontmgr_match_family_style(Manager, PChar(AFont.Name), Style);
+  if Typeface = nil then
+    Typeface := sk_fontmgr_match_family_style(Manager, 'Segoe UI', Style);
+  sk_fontstyle_delete(Style);
+  if Typeface = nil then
+    raise Exception.CreateFmt('Não achei a fonte %s.', [AFont.Name]);
+  Result := sk_font_new_with_values(Typeface, AFont.Size, 1, 0);
+  sk_font_set_edging(Result, SK_EDGING_SUBPIXEL);
+  sk_font_set_hinting(Result, SK_HINTING_SLIGHT);
+  sk_font_set_subpixel(Result, True);
+  SetLength(Fonts, Length(Fonts) + 1);
+  Fonts[High(Fonts)].Font := AFont;
+  Fonts[High(Fonts)].Handle := Result;
+end;
+
+constructor TSkiaCanvas.Create(ABits: Pointer; AWidth, AHeight, AStride: Integer;
+  AScale: Single);
+var
+  Info: TSkImageInfo;
+  Props: TSkHandle;
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    inherited Create;
+    Info := Default(TSkImageInfo);
+    Info.Width := AWidth;
+    Info.Height := AHeight;
+    Info.ColorType := SK_BGRA_8888;
+    // Sempre há fundo: é o que permite o ClearType
+    Info.AlphaType := SK_ALPHA_OPAQUE;
+    Props := sk_surfaceprops_new(0, SK_GEOMETRY_RGB_H);
+    FSurface := sk_surface_new_raster_direct(@Info, ABits, AStride, nil, nil, Props);
+    sk_surfaceprops_delete(Props);
+    if FSurface = nil then
+      raise Exception.Create('O Skia não criou a superfície de desenho.');
+    FCanvas := sk_surface_get_canvas(FSurface);
+    FPaint := sk_paint_new();
+    sk_paint_set_antialias(FPaint, True);
+    FRound := sk_rrect_new();
+    sk_canvas_scale(FCanvas, AScale, AScale);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+destructor TSkiaCanvas.Destroy;
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    if FRound <> nil then
+      sk_rrect_delete(FRound);
+    if FPaint <> nil then
+      sk_paint_delete(FPaint);
+    if FSurface <> nil then
+      sk_surface_unref(FSurface);
+    inherited Destroy;
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.SetPaint(AColor: TLmxColor; AStyle: LongInt; AWidth: Single);
+begin
+  sk_paint_set_color(FPaint, AColor);
+  sk_paint_set_style(FPaint, AStyle);
+  sk_paint_set_stroke_width(FPaint, AWidth);
+end;
+
+procedure TSkiaCanvas.DrawRound(const ARect: TLmxRect; ARadius: Single);
+begin
+  sk_rrect_set_rect_xy(FRound, @ARect, ARadius, ARadius);
+  sk_canvas_draw_rrect(FCanvas, FRound, FPaint);
+end;
+
+procedure TSkiaCanvas.Clear(AColor: TLmxColor);
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    sk_canvas_clear(FCanvas, AColor);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.Save;
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    sk_canvas_save(FCanvas);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.Restore;
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    sk_canvas_restore(FCanvas);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.Translate(AX, AY: Single);
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    sk_canvas_translate(FCanvas, AX, AY);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.ClipRect(const ARect: TLmxRect);
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    sk_canvas_clip_rect_with_operation(FCanvas, @ARect, SK_CLIP_INTERSECT, True);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.FillRound(const ARect: TLmxRect; ARadius: Single; AColor: TLmxColor);
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    SetPaint(AColor, SK_STYLE_FILL, 0);
+    DrawRound(ARect, ARadius);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.StrokeRound(const ARect: TLmxRect; ARadius, AWidth: Single;
+  AColor: TLmxColor);
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    SetPaint(AColor, SK_STYLE_STROKE, AWidth);
+    // A borda fica toda dentro de ARect
+    DrawRound(LmxInflate(ARect, -AWidth / 2, -AWidth / 2), ARadius - AWidth / 2);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.Shadow(const ARect: TLmxRect; ARadius, ABlur: Single;
+  AColor: TLmxColor);
+var
+  Filter: TSkHandle;
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    SetPaint(AColor, SK_STYLE_FILL, 0);
+    Filter := sk_maskfilter_new_blur(SK_BLUR_NORMAL, ABlur / 2);
+    sk_paint_set_maskfilter(FPaint, Filter);
+    DrawRound(ARect, ARadius);
+    sk_paint_set_maskfilter(FPaint, nil);
+    if Filter <> nil then
+      sk_maskfilter_unref(Filter);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.DrawText(const AText: String; AX, AY: Single; const AFont: TLmxFont;
+  AColor: TLmxColor);
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    if AText = '' then
+      Exit;
+    SetPaint(AColor, SK_STYLE_FILL, 0);
+    sk_canvas_draw_simple_text(FCanvas, PChar(AText), Length(AText), SK_TEXT_UTF8, AX, AY,
+      FontHandle(AFont), FPaint);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+function TSkiaCanvas.TextWidth(const AText: String; const AFont: TLmxFont): Single;
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    if AText = '' then
+      Exit(0);
+    Result := sk_font_measure_text(FontHandle(AFont), PChar(AText), Length(AText),
+      SK_TEXT_UTF8, nil, nil);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.FontHeight(const AFont: TLmxFont; out AAscent, ADescent: Single);
+var
+  Metrics: TSkFontMetrics;
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    Metrics := Default(TSkFontMetrics);
+    sk_font_get_metrics(FontHandle(AFont), @Metrics);
+    AAscent := -Metrics.Ascent;
+    ADescent := Metrics.Descent;
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+function CreateSkiaSurface(ABits: Pointer; AWidth, AHeight, AStride: Integer;
+  AScale: Single): ILmxCanvas;
+begin
+  NeedSkia;
+  Result := TSkiaCanvas.Create(ABits, AWidth, AHeight, AStride, AScale);
+end;
+
+initialization
+  LmxCreateSurface := @CreateSkiaSurface;
+end.

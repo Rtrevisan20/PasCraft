@@ -14,7 +14,7 @@ interface
 
 uses
   Classes, SysUtils, Types, TypInfo, Controls, StdCtrls, ComCtrls, Menus, ActnList, Forms,
-  Graphics, LResources, LCLProc, LCLVersion, fpjson;
+  Graphics, LResources, LCLProc, LCLVersion, fpjson, PasCraftHostForeign;
 
 type
   EPasCraftHost = class(Exception);
@@ -416,7 +416,8 @@ var
   ComponentClass: TPersistentClass;
   Component, Parent: TComponent;
   Control: TControl;
-  I: Integer;
+  Foreign, ForeignParent: IPasCraftDesigned;
+  I, Width, Height: Integer;
 begin
   Parent := Find(AParent);
   ComponentClass := GetClass(AClass);
@@ -427,6 +428,14 @@ begin
     Component.Name := UniqueName(AClass);
     if AddItem(Component, Parent) then
       // já está no lugar
+    else if Designed(Component, Foreign) then
+    begin
+      if (Parent <> FForm) and (not Designed(Parent, ForeignParent)
+        or not ForeignParent.AddDesignChild(Component)) then
+        raise EPasCraftHost.CreateFmt('%s não aceita este componente.', [Parent.Name]);
+      Foreign.GetDesignBounds(I, I, Width, Height);
+      Foreign.SetDesignBounds(ALeft, ATop, Width, Height);
+    end
     else if Component is TControl then
     begin
       if not (Parent is TControl) or not AcceptsControls(TControl(Parent)) then
@@ -612,8 +621,20 @@ procedure TPasCraftFormModel.Move(const AName: String; ALeft, ATop, AWidth,
   AHeight: Integer);
 var
   Component: TComponent;
+  Foreign: IPasCraftDesigned;
+  Left, Top, Width, Height: Integer;
 begin
   Component := Find(AName);
+  if Designed(Component, Foreign) then
+  begin
+    Foreign.GetDesignBounds(Left, Top, Width, Height);
+    if AWidth < 0 then
+      AWidth := Width;
+    if AHeight < 0 then
+      AHeight := Height;
+    Foreign.SetDesignBounds(ALeft, ATop, AWidth, AHeight);
+    Exit;
+  end;
   if not (Component is TControl) then
   begin
     if Component.HasParent then
@@ -1184,6 +1205,8 @@ var
   Item: TJSONObject;
   Origin, Client: TPoint;
   Icon: LongRec;
+  Foreign: IPasCraftDesigned;
+  X, Y, Width, Height: Integer;
 begin
   Result := TJSONArray.Create;
   for I := 0 to FForm.ComponentCount - 1 do
@@ -1194,6 +1217,26 @@ begin
     if csAncestor in Component.ComponentState then
       Item.Add('inherited', True);
     Result.Add(Item);
+    if Designed(Component, Foreign) then
+    begin
+      if Foreign.DesignParent = nil then
+        Item.Add('parent', FForm.Name)
+      else
+        Item.Add('parent', Foreign.DesignParent.Name);
+      Foreign.GetDesignBounds(X, Y, Width, Height);
+      Item.Add('shown', True);
+      Item.Add('left', X);
+      Item.Add('top', Y);
+      DesignOrigin(Foreign, X, Y);
+      Item.Add('x', X);
+      Item.Add('y', Y);
+      Item.Add('width', Width);
+      Item.Add('height', Height);
+      Item.Add('container', Foreign.AcceptsDesignChildren);
+      Item.Add('clientX', X);
+      Item.Add('clientY', Y);
+      Continue;
+    end;
     if not (Component is TControl) then
     begin
       if Component.GetParentComponent <> nil then

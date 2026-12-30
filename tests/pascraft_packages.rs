@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
+use eframe::egui::Event;
 use pascraft::controller::pascraft_designer::Action;
 use pascraft::controller::pascraft_lazarus::lazarus_dir;
 use pascraft::model::pascraft_project::ProjectKind;
@@ -211,6 +212,75 @@ fn draws_our_own_components() {
 }
 
 /// Projetos antigos, como alguns exemplos do Lazarus, vêm sem o .res e sem pedir o manifesto.
+/// Precisa da DLL do Skia em `lmx`: `sh lmx/baixar-skia.sh`.
+#[test]
+fn draws_and_moves_lmx_controls() {
+    let dir = temp_dir("pacote lmx");
+    let mut window = window(&dir);
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("lmx");
+    if !folder.join("libSkiaSharp.dll").is_file() {
+        eprintln!("sem a DLL do Skia: rode lmx/baixar-skia.sh");
+        return;
+    }
+    install(&mut window, folder.join("LMX.lpk")).unwrap();
+    assert!(in_palette(&window, "TLmxPanel") && in_palette(&window, "TLmxButton"));
+    let pixel = |w: &Window, x: usize, y: usize| {
+        let at = (y * w.designer().design.width + x) * 4;
+        let bgra = &w.designer().image[at..at + 3];
+        [bgra[2], bgra[1], bgra[0]]
+    };
+    let empty = pixel(&window, 100, 80);
+    window.add("TLmxPanel", 40.0, 40.0);
+    assert_eq!(window.position("LmxPanel1"), (40, 40));
+    assert_eq!(pixel(&window, 100, 80), [255, 255, 255], "o painel é branco");
+    assert!(pixel(&window, 140, 162)[0] < empty[0], "a sombra sai para fora do painel");
+
+    window.add("TLmxButton", 64.0, 64.0);
+    assert_eq!(window.designer().design.find("LmxButton1").unwrap().parent, "LmxPanel1");
+    assert_eq!(window.position("LmxButton1"), (24, 24));
+    window.set("Caption", "Olá, ação");
+    let blue = pixel(&window, 70, 80);
+    assert!(blue[2] > blue[0], "{blue:?}");
+
+    // Arrasta o painel com o mouse, e o botão vai junto
+    let (from, middle, to) =
+        (window.at(200.0, 140.0), window.at(220.0, 150.0), window.at(280.0, 188.0));
+    window.button(from, true);
+    window.frame(vec![Event::PointerMoved(middle)]);
+    window.settle();
+    window.frame(vec![Event::PointerMoved(to)]);
+    window.button(to, false);
+    window.settle();
+    assert_eq!(window.position("LmxPanel1"), (120, 88));
+    assert_eq!(pixel(&window, 150, 128), blue);
+    assert_eq!(pixel(&window, 60, 60), empty, "o lugar antigo ficou limpo");
+
+    // E aceita um tamanho novo pelo Inspetor
+    window.set("Width", "240");
+    window.run(Command::Save { overwrite: false });
+    let lfm = window.lfm().replace("\r\n", "\n");
+    assert!(lfm.contains("  object LmxPanel1: TLmxPanel\n    Left = 120\n    Top = 88\n    Width = 240"), "{lfm}");
+    assert!(lfm.contains("    object LmxButton1: TLmxButton\n      Left = 24\n      Top = 24"), "{lfm}");
+    assert!(lfm.contains("Caption = 'Olá, ação'"), "{lfm}");
+
+    // Um componente da LCL não entra em um painel do LMX, e nada quebra
+    window.view.choose_tool("TButton");
+    let inside = window.at(200.0, 180.0);
+    window.click(inside);
+    assert!(window.designer().message.contains("não aceita"), "{}", window.designer().message);
+    assert!(window.designer().design.find("Button1").is_none());
+    assert!(window.designer().design.find("LmxPanel1").is_some());
+    if let Some(folder) = std::env::var_os("LMX_IMAGEM") {
+        let design = &window.designer().design;
+        let head = format!("{} {}\n", design.width, design.height);
+        let mut data = head.into_bytes();
+        data.extend(&window.designer().image);
+        std::fs::write(Path::new(&folder).join("designer.bgra"), data).unwrap();
+    }
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn compiles_an_old_project_without_its_resource() {
     let dir = temp_dir("sem-recurso");
