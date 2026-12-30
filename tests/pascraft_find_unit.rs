@@ -439,7 +439,12 @@ fn a_missing_unit_is_one_click_away() {
     let item = window.find_text("Pôr StrUtils no uses").expect("o menu não oferece a unit");
     window.click(item);
     assert!(window.code().contains("implementation\n\nuses\n  StrUtils;"), "{}", window.code());
-    assert_eq!(names(&window), ["Max"], "sem esperar a verificação");
+    // Sem esperar a verificação. O FPC 3.2.4 ainda tem outra unit com o mesmo nome
+    use pascraft::model::pascraft_missing::Remedy;
+    let offered = |unit: &str| window.view.workspace.fixes.iter().any(|f| {
+        matches!(&f.remedy, Remedy::Units { units, .. } if units.iter().any(|u| u == unit))
+    });
+    assert!(!offered("StrUtils") && offered("Math"));
 
     // Na barra de baixo, com o cursor na linha do erro
     wait_check(&mut window);
