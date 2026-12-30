@@ -11,6 +11,7 @@ use super::pascraft_shortcuts_view::PasCraftShortcutsView;
 use super::pascraft_theme as theme;
 use crate::controller::pascraft_lazarus::{bundled, lazarus_dir};
 use crate::controller::pascraft_options_manager::{export_theme, import_theme};
+use crate::model::pascraft_uses_order::{UsesOptions, UsesOrder};
 use crate::model::pascraft_fonts::{FontFile, code_fonts, font_info};
 use crate::model::pascraft_options::{
     EditorOptions, FONT_SIZE, INDENT, LINE_HEIGHT, MARGIN, MINIMAP_WIDTH, Options, Rgb, THEMES, Theme,
@@ -25,6 +26,7 @@ pub enum Page {
     Appearance,
     Editor,
     Shortcuts,
+    Uses,
     Library,
 }
 
@@ -42,6 +44,25 @@ pub struct PasCraftOptionsView {
     /// O nome do tema enquanto é digitado.
     name: Option<String>,
     error: String,
+}
+
+/// Como o "Organizar o uses" escreve.
+fn uses(ui: &mut Ui, options: &mut UsesOptions) {
+    let weak = |ui: &mut Ui, text: &str| {
+        ui.add(egui::Label::new(RichText::new(text).color(theme::weak_text())).wrap());
+    };
+    ui.label("Ordem das units");
+    ui.radio_value(&mut options.order, UsesOrder::Level, "Por nível: FPC, Lazarus, outros pacotes e projeto");
+    ui.radio_value(&mut options.order, UsesOrder::Alphabetical, "Alfabética");
+    ui.add_space(6.0);
+    ui.checkbox(&mut options.one_per_line, "Uma unit por linha");
+    ui.add_enabled_ui(options.order == UsesOrder::Level, |ui| {
+        ui.checkbox(&mut options.blank_line, "Linha em branco entre os níveis");
+    });
+    ui.checkbox(&mut options.after_adding, "Organizar também ao adicionar uma unit");
+    ui.add_space(6.0);
+    weak(ui, "Quando duas units têm um mesmo nome que o código usa, vale o da última. Essas não trocam \
+              de ordem entre si, para o programa continuar igual.");
 }
 
 /// As pastas que valem para todos os projetos.
@@ -76,6 +97,7 @@ impl PasCraftOptionsView {
                         (Page::Appearance, "Aparência"),
                         (Page::Editor, "Editor"),
                         (Page::Shortcuts, "Atalhos"),
+                        (Page::Uses, "Uses"),
                         (Page::Library, "Library Path"),
                     ] {
                         let text = RichText::new(text).heading();
@@ -89,6 +111,7 @@ impl PasCraftOptionsView {
                     Page::Appearance => self.appearance(ui, options),
                     Page::Editor => self.editor(ui, &mut options.editor),
                     Page::Shortcuts => self.shortcuts.show(ui, &mut options.shortcuts),
+                    Page::Uses => uses(ui, &mut options.uses),
                     Page::Library => library(ui, options),
                 }
                 if !self.error.is_empty() {

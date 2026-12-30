@@ -155,7 +155,11 @@ fn work(
         let read_mine = read_all(&library, &mine, &Units::new(), &job.overlays, progress, wake);
         let source = library.fpc_source().to_owned();
         let index = |others: &Units| {
-            let origin = |path: &Path| if path.starts_with(&source) { Origin::Fpc } else { Origin::Library };
+            let origin = |path: &Path| match path {
+                path if path.starts_with(&source) => Origin::Fpc,
+                path if path.starts_with(lazarus) => Origin::Lazarus,
+                _ => Origin::Library,
+            };
             let project = read_mine.values().map(|unit| (unit, Origin::Project));
             UnitIndex::new(project.chain(others.values().map(|unit| (unit, origin(&unit.path)))))
         };

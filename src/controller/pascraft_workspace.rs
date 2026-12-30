@@ -50,6 +50,7 @@ use crate::model::pascraft_unit_sync::{
     add_resource, remove_from_program, rename_names, rename_unit, set_program_title, sync_fields, unit_name, used_units, uses_unit,
 };
 use crate::model::pascraft_uses::{Section, add as add_to_uses, has_sections};
+use crate::model::pascraft_uses_order::{Kept, organize};
 
 /// O editor dividido em dois. O arquivo ativo fica no lado em que a pessoa está.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -137,6 +138,8 @@ pub enum Command {
     Ask(Question),
     /// Põe uma unit no `uses` do arquivo ativo.
     AddUnit { unit: String, section: Section },
+    /// Põe em ordem os `uses` do arquivo ativo.
+    OrganizeUses,
     /// Volta para onde o cursor estava antes de ir a uma declaração.
     Back,
     InstallPackage(PathBuf),
@@ -249,6 +252,8 @@ pub struct PasCraftWorkspace {
     pub units: PasCraftUnitFinder,
     /// Quando adiantar a leitura delas, sem atrapalhar a abertura do projeto.
     units_due: Option<Instant>,
+    /// O arquivo que espera a leitura das units para ter o `uses` organizado.
+    organizing: Option<u64>,
     check: PasCraftCheck,
     /// Resposta para o editor mostrar, com o documento.
     pub completion: Option<(u64, Completion)>,
@@ -342,6 +347,7 @@ impl PasCraftWorkspace {
             assistant: PasCraftAssistant::new(lazarus_dir(), wake.clone()),
             units: PasCraftUnitFinder::new(config, lazarus_dir(), wake.clone()),
             units_due: None,
+            organizing: None,
             check: PasCraftCheck::new(lazarus_dir(), wake.clone()),
             completion: None,
             history: Vec::new(),
@@ -419,6 +425,7 @@ impl PasCraftWorkspace {
             || !self.queue.is_empty()
             || self.is_building()
             || self.assistant.busy()
+            || self.organizing.is_some()
             || self.packages.working().is_some()
             || self.plugins.is_starting()
             || self.search.is_running()
@@ -645,6 +652,14 @@ impl PasCraftWorkspace {
             Command::ClearSearch => self.search.clear(),
             Command::Ask(question) => self.ask(question),
             Command::AddUnit { unit, section } => self.add_unit_to_uses(&unit, section),
+            Command::OrganizeUses => match self.can_add_unit() {
+                Ok(()) => {
+                    self.organizing = self.document().map(|d| d.id);
+                    self.refresh_units(true);
+                    self.status = "Lendo as units para organizar o uses...".into();
+                }
+                Err(problem) => self.status = problem,
+            },
             Command::Back => {
                 if let Some((file, pos)) = self.history.pop() {
                     self.go_to(&file, pos);
@@ -1116,6 +1131,7 @@ impl PasCraftWorkspace {
             let code = self.document().map(|d| d.buffer.text()).unwrap_or_default();
             Ok((add_to_uses(&code, unit, section)?, code))
         });
+        let added = result.is_ok();
         self.status = match (result, self.active) {
             (Ok((new, old)), Some(index)) => {
                 replace_changed_part(&mut self.documents[index].buffer, &old, &new);
@@ -1128,6 +1144,41 @@ impl PasCraftWorkspace {
             (Err(problem), _) => problem,
             _ => return,
         };
+        if added && self.options.options.uses.after_adding && !self.units.index().is_empty() {
+            let done = std::mem::take(&mut self.status);
+            // O que não dá para organizar já está adicionado, e isso basta
+            self.organize_uses();
+            self.status = done;
+        }
+    }
+
+    /// Devolve o que dizer à pessoa.
+    fn organize_uses(&mut self) -> String {
+        let Some(index) = self.active else { return String::new() };
+        if let Err(problem) = self.can_add_unit() {
+            return problem;
+        }
+        let units = self.units.index();
+        let options = &self.options.options;
+        let buffer = &mut self.documents[index].buffer;
+        let old = buffer.text();
+        let result = match organize(&old, &units, &options.uses, options.editor.margin) {
+            Ok(result) => result,
+            Err(problem) => return problem,
+        };
+        let mut text = if result.code == old {
+            "O uses já estava organizado.".to_owned()
+        } else {
+            replace_changed_part(buffer, &old, &result.code);
+            "O uses está organizado.".to_owned()
+        };
+        if let Some(Kept { first, second, shared }) = result.kept.first() {
+            text += &match shared.as_str() {
+                "" => format!(" {second} continua depois de {first}: uma delas não foi achada."),
+                _ => format!(" {second} continua depois de {first}: {shared} existe nas duas."),
+            };
+        }
+        text
     }
 
     /// Pergunta de novo o que não será compilado, se um código na tela mudou.
@@ -2755,6 +2806,15 @@ impl PasCraftWorkspace {
         self.poll_plugins();
         self.poll_assistant();
         self.units.poll();
+        if self.organizing.is_some() && !self.units.busy() {
+            // Quem foi para outro arquivo enquanto isso já não espera por ele
+            let here = self.document().map(|d| d.id);
+            if self.organizing.take() == here {
+                self.status = self.organize_uses();
+            } else {
+                self.status.clear();
+            }
+        }
         if self.units_due.is_some_and(|due| due <= Instant::now()) {
             self.refresh_units(false);
         }

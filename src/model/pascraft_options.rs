@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::pascraft_layout::Layout;
 use super::pascraft_shortcuts::Shortcuts;
+use super::pascraft_uses_order::UsesOptions;
 
 /// Uma cor em 0xRRGGBB. Nos arquivos, "#RRGGBB".
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -239,6 +240,7 @@ pub struct Options {
     pub reopen: bool,
     pub editor: EditorOptions,
     pub shortcuts: Shortcuts,
+    pub uses: UsesOptions,
     /// Onde fica cada painel, em todos os projetos.
     #[serde(deserialize_with = "layout_or_usual")]
     pub layout: Layout,
@@ -263,6 +265,7 @@ impl Default for Options {
             reopen: true,
             editor: EditorOptions::default(),
             shortcuts: Shortcuts::default(),
+            uses: UsesOptions::default(),
             layout: Layout::default(),
         }
     }

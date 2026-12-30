@@ -50,7 +50,7 @@ pub fn section_at(source: &str, offset: usize) -> Section {
 }
 
 /// O `uses` de uma parte: do primeiro ao ponto e vírgula, pelas posições em `tokens`.
-fn clause(tokens: &[Token], section: Section) -> Option<Range<usize>> {
+pub(super) fn clause(tokens: &[Token], section: Section) -> Option<Range<usize>> {
     let middle = at(tokens, "implementation").unwrap_or(tokens.len());
     let range = match section {
         Section::Interface => 0..middle,

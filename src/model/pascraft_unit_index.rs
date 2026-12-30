@@ -5,13 +5,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::pascraft_parser::{SymbolKind, Unit};
+use super::pascraft_parser::{SymbolKind, TypeExpr, Unit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Origin {
     Project,
-    /// Dos pacotes e das pastas de busca.
+    /// Dos outros pacotes e das pastas de busca.
     Library,
+    /// A LCL e o que vem com o Lazarus.
+    Lazarus,
     Fpc,
 }
 
@@ -20,6 +22,7 @@ impl Origin {
         match self {
             Self::Project => "projeto",
             Self::Library => "pacote",
+            Self::Lazarus => "Lazarus",
             Self::Fpc => "FPC",
         }
     }
@@ -77,7 +80,7 @@ pub struct UnitNames {
     pub stamp: Stamp,
     pub name: String,
     uses: Vec<String>,
-    /// Um nome por linha, com a letra do tipo antes.
+    /// Um nome por linha, com a letra do tipo antes. Com H, o tipo que um helper completa.
     names: String,
 }
 
@@ -94,6 +97,11 @@ impl UnitNames {
         result.uses = unit.uses.iter().map(|u| u.to_lowercase()).collect();
         let mut seen = HashSet::new();
         for symbol in &unit.symbols {
+            if let TypeExpr::Struct(item) = &symbol.ty
+                && let Some(TypeExpr::Named(helped)) = &item.helper_for
+            {
+                result.names.push_str(&format!("{HELPER}{}\n", helped.to_lowercase()));
+            }
             let Some(kind) = NameKind::of(symbol.kind) else { continue };
             // Cada variação de uma rotina com overload é um símbolo
             if !symbol.name.is_empty() && seen.insert((symbol.name.to_lowercase(), kind.letter())) {
@@ -106,7 +114,8 @@ impl UnitNames {
     }
 }
 
-const HEADER: &str = "PasCraft units 1";
+const HELPER: char = 'H';
+const HEADER: &str = "PasCraft units 2";
 
 /// `key`: o que muda o resultado da leitura, como os símbolos de `{$IFDEF}`.
 pub fn write_cache<'a>(key: &str, units: impl Iterator<Item = &'a Arc<UnitNames>>) -> String {
@@ -148,6 +157,9 @@ struct IndexedUnit {
     origin: Origin,
     /// Quantas outras a usam. A mais usada é quase sempre a que se quer.
     popularity: u32,
+    /// Os nomes dela em `entries`.
+    names: std::ops::Range<usize>,
+    helpers: Vec<String>,
 }
 
 struct Entry {
@@ -191,14 +203,19 @@ impl UnitIndex {
             let popularity = used.get(lower.as_str()).copied().unwrap_or(0);
             let number = index.units.len() as u32;
             index.add(&unit.name, NameKind::Unit, number);
+            let start = index.entries.len();
+            let mut helpers = Vec::new();
             for line in unit.names.lines() {
                 let mut chars = line.chars();
-                if let Some(kind) = chars.next().and_then(NameKind::of_letter) {
+                if let Some(helped) = line.strip_prefix(HELPER) {
+                    helpers.push(helped.to_owned());
+                } else if let Some(kind) = chars.next().and_then(NameKind::of_letter) {
                     index.add(chars.as_str(), kind, number);
                 }
             }
             let (name, path) = (unit.name.clone(), unit.path.clone());
-            index.units.push(IndexedUnit { name, lower, path, origin: *origin, popularity });
+            let names = start..index.entries.len();
+            index.units.push(IndexedUnit { name, lower, path, origin: *origin, popularity, names, helpers });
         }
         index.lower = index.text.to_ascii_lowercase();
         index
@@ -208,6 +225,33 @@ impl UnitIndex {
         self.entries.push(Entry { start: self.text.len() as u32, kind, unit });
         self.text.push_str(name);
         self.text.push('\n');
+    }
+
+    fn find(&self, unit: &str) -> Option<&IndexedUnit> {
+        let unit = unit.to_lowercase();
+        self.units.iter().find(|u| u.lower == unit)
+    }
+
+    pub fn origin(&self, unit: &str) -> Option<Origin> {
+        self.find(unit).map(|u| u.origin)
+    }
+
+    /// Um nome que as duas têm e este código usa: a ordem delas decide qual vale. `used`, em
+    /// minúsculas; None: pode usar qualquer um. Vazio: não dá para saber.
+    pub fn shared(&self, first: &str, second: &str, used: Option<&HashSet<String>>) -> Option<String> {
+        let Some((first, second)) = self.find(first).zip(self.find(second)) else {
+            return Some(String::new());
+        };
+        if let Some(helper) = first.helpers.iter().find(|h| second.helpers.contains(h)) {
+            return Some(helper.clone());
+        }
+        let names = |unit: &IndexedUnit| {
+            let all = unit.names.clone().map(|at| (&self.lower[self.range(at)], at));
+            all.filter(|(name, _)| used.is_none_or(|used| used.contains(*name)))
+        };
+        let of_first: HashSet<&str> = names(first).map(|(name, _)| name).collect();
+        let (_, at) = names(second).find(|(name, _)| of_first.contains(name))?;
+        Some(self.text[self.range(at)].to_owned())
     }
 
     pub fn units(&self) -> usize {
@@ -286,10 +330,10 @@ fn fit(name: &str, at: usize, length: usize) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn unit(name: &str, uses: &[&str], names: &[&str]) -> Arc<UnitNames> {
+    pub fn unit(name: &str, uses: &[&str], names: &[&str]) -> Arc<UnitNames> {
         Arc::new(UnitNames {
             path: format!("C:/fontes/{name}.pas").into(),
             stamp: (7, 9),
@@ -299,7 +343,7 @@ mod tests {
         })
     }
 
-    fn index(units: &[(Arc<UnitNames>, Origin)]) -> UnitIndex {
+    pub fn index(units: &[(Arc<UnitNames>, Origin)]) -> UnitIndex {
         UnitIndex::new(units.iter().map(|(u, o)| (u, *o)))
     }
 

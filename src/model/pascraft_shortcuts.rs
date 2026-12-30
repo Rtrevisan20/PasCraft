@@ -156,6 +156,7 @@ shortcuts! {
     Declaration    "Código"     "Ir para a declaração"                 "Alt+Up"          "Alt+Up"          "F12"
     Counterpart    "Código"     "Ir entre a declaração e o corpo"      "Ctrl+Shift+Up"   "Ctrl+Shift+Up"   "Ctrl+Shift+Up"
     FindUnit       "Código"     "Procurar unit"                        "Ctrl+Shift+A"    "Ctrl+Shift+A"    "Ctrl+Shift+A"
+    OrganizeUses   "Código"     "Organizar o uses"                     "Ctrl+Shift+U"    "Ctrl+Shift+U"    "Ctrl+Shift+U"
     Back           "Código"     "Voltar"                               "Alt+Left"        "Alt+Left"        "Alt+Left"
     Bigger         "Código"     "Aumentar a letra"                     "Ctrl+Plus"       "Ctrl+Plus"       "Ctrl+Plus"
     Smaller        "Código"     "Diminuir a letra"                     "Ctrl+Minus"      "Ctrl+Minus"      "Ctrl+Minus"

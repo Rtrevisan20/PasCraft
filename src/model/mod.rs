@@ -29,4 +29,5 @@ pub mod pascraft_text;
 pub mod pascraft_unit_index;
 pub mod pascraft_unit_sync;
 pub mod pascraft_uses;
+pub mod pascraft_uses_order;
 pub mod pascraft_wrap;

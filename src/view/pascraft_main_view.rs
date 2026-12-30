@@ -251,6 +251,7 @@ impl PasCraftMainView {
             self.remove.draft = None;
         } else if self.find_unit.draft.is_some() {
             self.find_unit.draft = None;
+            self.workspace.reveal_cursor = true;
         } else if self.rename.draft.is_some() {
             self.rename.draft = None;
         } else if self.new_unit.draft.is_some() {
@@ -348,6 +349,7 @@ impl PasCraftMainView {
                 ui.separator();
                 item(ui, "Autocompletar", code, Shortcut::Complete);
                 item(ui, "Procurar unit...", code, Shortcut::FindUnit);
+                item(ui, "Organizar o uses", code, Shortcut::OrganizeUses);
                 item(ui, "Ir para a declaração", code, Shortcut::Declaration);
                 item(ui, "Ir entre a declaração e o corpo", code, Shortcut::Counterpart);
                 item(ui, "Voltar", code, Shortcut::Back);
@@ -1219,6 +1221,7 @@ impl PasCraftMainView {
             (Shortcut::Complete, Command::Ask(Question::Complete)),
             (Shortcut::Counterpart, Command::Ask(Question::Counterpart)),
             (Shortcut::Declaration, Command::Ask(Question::Declaration)),
+            (Shortcut::OrganizeUses, Command::OrganizeUses),
             (Shortcut::Back, Command::Back),
             (Shortcut::Breakpoint, Command::ToggleBreakpoint(None)),
         ] {
@@ -1375,7 +1378,10 @@ impl PasCraftMainView {
         if self.keys.contains(&Shortcut::FindUnit) && !form && !self.on_welcome {
             self.find_unit.open(&mut self.workspace);
         }
+        let searching = self.find_unit.draft.is_some();
         self.find_unit.show(ui.ctx(), &self.workspace, &mut commands);
+        // Ao fechar, o teclado volta para o código
+        self.workspace.reveal_cursor |= searching && self.find_unit.draft.is_none();
         self.new_unit.show(ui.ctx(), &self.workspace, &mut commands);
         self.rename.show(ui.ctx(), &self.workspace, &mut commands);
         self.remove.show(ui.ctx(), &mut commands);

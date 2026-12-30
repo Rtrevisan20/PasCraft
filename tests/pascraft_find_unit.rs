@@ -124,3 +124,87 @@ fn finds_the_unit_and_adds_it() {
     drop((window, second));
     let _ = std::fs::remove_dir_all(folder);
 }
+
+/// O FPC compila o que foi organizado, e o mesmo código organizado sem cuidado não compilaria.
+#[test]
+fn organizes_without_changing_the_program() {
+    use pascraft::model::pascraft_messages::Severity;
+    use pascraft::model::pascraft_uses_order::{UsesOptions, UsesOrder};
+    let folder = temp_dir("organizar uses");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.run(Command::ShowForm(false));
+    window.settle();
+    let code = "unit Unit1;\n\n{$mode objfpc}{$H+}\n\ninterface\n\nuses Windows, Graphics, Forms,Classes,\n     SysUtils;\n\n\
+                type\n  TForm1 = class(TForm)\n  end;\n\nvar\n  Form1: TForm1;\n\nimplementation\n\n{$R *.lfm}\n\n\
+                procedure X;\nvar\n  B: TBitmap;\nbegin\n  B := TBitmap.Create;\n  B.Free;\nend;\n\n\
+                initialization\n  if GetTickCount64 = 0 then X;\nend.\n";
+    let errors = |window: &mut Window| {
+        window.run(Command::Compile);
+        window.settle();
+        let list = &window.view.workspace.messages;
+        list.iter().filter(|m| m.severity == Severity::Error).map(|m| m.text.clone()).collect::<Vec<_>>()
+    };
+    window.view.workspace.options.options.uses =
+        UsesOptions { order: UsesOrder::Alphabetical, ..Default::default() };
+    set_code(&mut window, code);
+    cursor_at(&mut window, "TBitmap.Create");
+    // O GetTickCount64 também existe em duas: SysUtils não passa para antes de Windows
+    let modifiers = FIND;
+    window.key_with(Key::U, modifiers);
+    assert!(window.code().contains("uses\n  Classes, Forms, Windows, Graphics, SysUtils;"), "{}", window.code());
+    let status = window.view.workspace.status.clone();
+    assert!(status.contains("Graphics continua depois de Windows: TBitmap"), "{status}");
+    assert_eq!(errors(&mut window), Vec::<String>::new());
+
+    // A prova de que o cuidado era preciso
+    let organized = window.code();
+    set_code(&mut window, &organized.replace("Windows, Graphics", "Graphics, Windows"));
+    assert!(!errors(&mut window).is_empty(), "a ordem não importava aqui");
+
+    // Um desfazer volta tudo; e adicionar já organiza, se a pessoa pediu
+    set_code(&mut window, code);
+    window.key_with(Key::U, modifiers);
+    let editor = window.code_at(0, 3);
+    window.click(editor);
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    assert_eq!(window.code(), code);
+    window.view.workspace.options.options.uses = UsesOptions { after_adding: true, ..Default::default() };
+    let section = pascraft::model::pascraft_uses::Section::Interface;
+    window.run(Command::AddUnit { unit: "Math".into(), section });
+    assert!(window.code().contains("uses\n  Classes, Math, Windows, SysUtils, Forms, Graphics;"), "{}", window.code());
+    assert_eq!(errors(&mut window), Vec::<String>::new());
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn undo_works_right_after() {
+    let folder = temp_dir("foco do uses");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.run(Command::ShowForm(false));
+    window.settle();
+    let code = "unit Unit1;\n\ninterface\n\nuses Forms, Classes;\n\ntype\n  TForm1 = class(TForm)\n  end;\n\n\
+                implementation\n\nprocedure X;\nbegin\n  MaxIntValue([1, 2]);\nend;\n\nend.\n";
+    set_code(&mut window, code);
+    let line = window.code_at(0, 3);
+    window.click(line);
+    window.key_with(Key::U, FIND);
+    assert!(window.code().contains("uses\n  Classes, Forms;"), "{}", window.code());
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    assert_eq!(window.code(), code, "um desfazer volta tudo");
+    // Depois da janela de busca o teclado volta para o código
+    cursor_at(&mut window, "MaxIntValue");
+    window.key_with(Key::A, FIND);
+    window.key(Key::Enter);
+    assert_ne!(window.code(), code);
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    assert_eq!(window.code(), code, "o foco não voltou ao editor");
+    window.key_with(Key::A, FIND);
+    window.key(Key::Escape);
+    window.type_text("x");
+    assert_ne!(window.code(), code, "o foco não voltou ao editor com Esc");
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
