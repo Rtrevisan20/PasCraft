@@ -312,7 +312,11 @@ impl PasCraftEditorView {
                 }
 
                 self.update_rows(document);
-                self.paint(ui, document, text, row, gutter, response.has_focus(), marks, options);
+                let fixed = self.paint(ui, document, text, row, gutter, response.has_focus(), marks, options);
+                if fixed.is_some() {
+                    self.requests.command = fixed;
+                    response.request_focus();
+                }
                 if !response.hover_pos().is_some_and(in_gutter) {
                     self.hover(ui, &response, document, text, row, marks);
                 }
@@ -555,7 +559,8 @@ impl PasCraftEditorView {
         focused: bool,
         marks: &EditorMarks,
         options: &EditorOptions,
-    ) {
+    ) -> Option<Command> {
+        let mut chosen = None;
         let clip = ui.clip_rect();
         let count = document.buffer.lines().len();
         let visible = |y: f32| ((y - text.y) / row).max(0.0) as usize;
@@ -650,6 +655,12 @@ impl PasCraftEditorView {
                     code.with_clip_rect(cut.intersect(text_clip))
                 };
                 shown.galley(pos2(left, top + offset), galley.clone(), theme::caret());
+                if last_part && options.inline_problems {
+                    let from = pos2(x(line.len()) + self.char_width * 3.0, top);
+                    let place = Rect::from_min_max(from, pos2(clip.right() - 14.0, top + row));
+                    let pressed = self.inline_problem(ui, &code, place, index, document, marks.fixes);
+                    chosen = pressed.or(chosen);
+                }
             }
 
             if marks.line_changes
@@ -683,6 +694,68 @@ impl PasCraftEditorView {
             );
         }
         painter.set(bands, egui::Shape::Vec(shapes));
+        chosen
+    }
+
+    /// O erro ou aviso da linha, desenhado depois do código, com os botões que o resolvem.
+    fn inline_problem(
+        &self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        place: Rect,
+        index: usize,
+        document: &Document,
+        fixes: &[Fix],
+    ) -> Option<Command> {
+        let here = document.problems.iter().filter(|p| {
+            p.line == index + 1 && matches!(p.severity, Severity::Error | Severity::Warning)
+        });
+        let fix_of = |p: &Message| fixes.iter().find(|fix| fix.message == *p);
+        let others = here.clone().count().checked_sub(1)?;
+        let problem = here.min_by_key(|p| (p.severity != Severity::Error, fix_of(p).is_none()))?;
+        // Sem lugar para ler alguma coisa, o sublinhado e o mouse bastam
+        if place.width() < self.char_width * 8.0 {
+            return None;
+        }
+        let font = FontId::proportional(self.font.size - 1.0);
+        let items = fix_of(problem).map(menu::missing_items).unwrap_or_default();
+        let button = |text: &str| painter.layout_no_wrap(text.to_owned(), font.clone(), theme::accent());
+        let buttons: Vec<_> = items.into_iter().map(|(text, hint, command)| (button(&text), hint, command)).collect();
+        let reserved: f32 = buttons.first().map_or(0.0, |(text, ..)| text.size().x + 24.0);
+
+        // A cor já diz se é erro ou aviso
+        let text = problem.text.strip_prefix("Error: ").or_else(|| problem.text.strip_prefix("Warning: "));
+        let text = text.unwrap_or(&problem.text);
+        let text = if others > 0 { format!("{text}  (+{others})") } else { text.to_owned() };
+        let color = theme::severity_color(problem.severity).gamma_multiply(0.85);
+        let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), color);
+        // O botão vale mais do que o fim da frase
+        job.wrap = egui::text::TextWrapping::truncate_at_width((place.width() - reserved).max(self.char_width * 4.0));
+        let message = painter.layout_job(job);
+        let mut left = place.left() + message.size().x + 12.0;
+        painter.galley(pos2(place.left(), place.center().y - message.size().y / 2.0), message, color);
+
+        let mut chosen = None;
+        for (number, (text, hint, command)) in buttons.into_iter().enumerate() {
+            let size = vec2(text.size().x + 12.0, place.height() - 2.0);
+            let rect = Rect::from_min_size(pos2(left, place.top() + 1.0), size);
+            if number > 0 && rect.right() > place.right() {
+                break;
+            }
+            left = rect.right() + 4.0;
+            let id = ui.scope_id().with(("inline fix", document.id, index, number));
+            // Só com o clique, o editor embaixo receberia o arrastar e moveria o cursor
+            let response = ui.interact(rect.intersect(painter.clip_rect()), id, Sense::click_and_drag());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text.text()));
+            let response = response.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let fill = if response.hovered() { theme::border() } else { theme::raised() };
+            painter.rect_filled(rect, 4.0, fill);
+            painter.galley(rect.center() - text.size() / 2.0, text, theme::accent());
+            if response.clicked() {
+                chosen = Some(command);
+            }
+        }
+        chosen
     }
 }
 

@@ -488,3 +488,60 @@ fn a_missing_unit_is_one_click_away() {
     drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }
+
+/// O erro é desenhado ao lado do código, e não escrito nele.
+#[test]
+fn errors_are_shown_beside_the_code() {
+    let folder = temp_dir("erro ao lado");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.run(Command::ShowForm(false));
+    window.settle();
+    let long = "x".repeat(400);
+    let code = format!(
+        "unit Unit1;\n\ninterface\n\nuses\n  Classes, Contnrs;\n\nimplementation\n\nprocedure X;\nbegin\n  \
+         ReverseString('a');\n  Nada1; Nada2;\n  Nada3('{long}');\nend;\n\nend.\n"
+    );
+    set_code(&mut window, &code);
+    // O cursor longe do erro: a barra de baixo não o mostra
+    cursor_at(&mut window, "unit Unit1;");
+    let start = Instant::now();
+    while window.view.workspace.fixes.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60), "{:?}", window.document().problems);
+        std::thread::sleep(Duration::from_millis(5));
+        window.frame(vec![]);
+    }
+    wait_check(&mut window);
+    window.view.workspace.status.clear();
+    window.frame(vec![]);
+
+    let text = "Identifier not found \"ReverseString\"";
+    let message = window.find_text(text).expect("o erro não está ao lado do código");
+    let end = window.code_at(11, "  ReverseString('a');".len());
+    assert!((message.y - end.y).abs() < 3.0 && message.x > end.x, "{message:?} {end:?}");
+    assert!(window.find_text("Identifier not found \"Nada1\"  (+1)").is_some(), "dois erros na linha");
+    assert!(window.find_text("Identifier not found \"Nada3\"").is_none(), "não há lugar depois da linha longa");
+    assert_eq!(window.code(), code, "a mensagem entrou no código");
+    // A unit não usada tem só o sublinhado
+    window.view.workspace.options.options.editor.inline_problems = false;
+    assert!(window.find_text(text).is_none());
+    assert!(window.find_text("Pôr StrUtils no uses").is_none());
+    window.view.workspace.options.options.editor.inline_problems = true;
+
+    // O botão não mexe no cursor, e o teclado continua no código
+    let cursor = window.document().buffer.cursor();
+    let button = window.find_text("Pôr StrUtils no uses").expect("sem botão ao lado do erro");
+    window.click(button);
+    assert!(window.code().contains("StrUtils;"), "{}", window.code());
+    assert_eq!(window.document().buffer.cursor(), cursor);
+    assert!(window.find_text("Pôr StrUtils no uses").is_none());
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    assert_eq!(window.code(), code);
+
+    // Salvo no disco, só o código
+    window.run(Command::SaveAll { overwrite: false });
+    let saved = std::fs::read_to_string(folder.join("unit1.pas")).unwrap();
+    assert!(!saved.contains("not found"));
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}

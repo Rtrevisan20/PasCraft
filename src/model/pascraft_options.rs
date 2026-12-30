@@ -196,6 +196,8 @@ pub struct EditorOptions {
     pub wrap: bool,
     /// A barra ao lado das linhas que mudaram.
     pub line_changes: bool,
+    /// O texto dos erros e avisos ao lado da linha. Só desenhado: não entra no arquivo.
+    pub inline_problems: bool,
     pub minimap: bool,
     pub minimap_width: f32,
     /// Espaços de um Tab.
@@ -214,6 +216,7 @@ impl Default for EditorOptions {
             margin: 100,
             wrap: false,
             line_changes: true,
+            inline_problems: true,
             minimap: false,
             minimap_width: 110.0,
             indent: 2,

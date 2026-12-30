@@ -344,6 +344,7 @@ impl PasCraftOptionsView {
         ui.checkbox(&mut editor.line_numbers, "Mostrar os números das linhas");
         ui.checkbox(&mut editor.current_line, "Destacar a linha do cursor");
         ui.checkbox(&mut editor.line_changes, "Marcar as linhas modificadas");
+        ui.checkbox(&mut editor.inline_problems, "Mostrar os erros e avisos ao lado do código");
         ui.add_space(8.0);
         let help = "Ctrl e a roda do mouse também mudam o tamanho da letra.";
         ui.label(RichText::new(help).color(theme::weak_text()));

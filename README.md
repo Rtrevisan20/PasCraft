@@ -44,7 +44,7 @@ Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, mont
 | Ctrl+N, Ctrl+Alt+N | Nova unit, novo formulário; o botão **+ Novo** também cria um herdado e adiciona units que já existem |
 | Botão direito em uma unit da lista | Renomear o arquivo e a unit no projeto todo, tirar a unit do projeto |
 | Ctrl+Shift+A | Procurar a unit de uma classe, rotina ou constante e pôr no `uses` |
-| "Pôr ... no uses", ao lado do erro ou no botão direito sobre o nome | Resolver um "Identifier not found" com a unit que falta |
+| "Pôr ... no uses", ao lado do erro no próprio código, no botão direito sobre o nome ou nas mensagens | Resolver um "Identifier not found" com a unit que falta |
 | Ctrl+Shift+U | Organizar o `uses`, sem mudar o sentido do código |
 | Botão direito em uma unit sublinhada no `uses` | Tirar a unit que o código não usa, ou todas elas. As que executam código ao iniciar têm um aviso à parte e só saem uma a uma |
 | Ctrl+Espaço, Ctrl+J | Autocompletar. O PowerToys Peek usa o Ctrl+Espaço: com ele ligado, use Ctrl+J |

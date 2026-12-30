@@ -55,16 +55,28 @@ pub fn copy(ui: &Ui, buffer: &TextBuffer) {
     }
 }
 
-/// Um botão para cada unit que resolve o erro.
+/// O que cada botão de um erro diz, a explicação e o que ele faz: um para cada unit que o resolve.
+pub fn missing_items(fix: &Fix) -> Vec<(String, String, Command)> {
+    let Some(file) = &fix.message.file else { return Vec::new() };
+    let item = |(at, unit): (usize, &String)| {
+        let text = if at == 0 { format!("Pôr {unit} no uses") } else { format!("ou {unit}") };
+        let command = Command::AddMissing {
+            file: file.clone(),
+            unit: unit.clone(),
+            section: fix.section,
+            line: fix.message.line,
+            column: fix.message.column,
+        };
+        (text, format!("A unit {unit} tem {}", fix.name), command)
+    };
+    fix.units.iter().enumerate().map(item).collect()
+}
+
 pub fn missing(ui: &mut Ui, fix: &Fix) -> Option<Command> {
     let mut chosen = None;
-    for (at, unit) in fix.units.iter().enumerate() {
-        let text = if at == 0 { format!("Pôr {unit} no uses") } else { format!("ou {unit}") };
-        let hint = format!("A unit {unit} tem {}", fix.name);
+    for (text, hint, command) in missing_items(fix) {
         if ui.button(text).on_hover_text(hint).clicked() {
-            let Some(file) = fix.message.file.clone() else { continue };
-            let (line, column) = (fix.message.line, fix.message.column);
-            chosen = Some(Command::AddMissing { file, unit: unit.clone(), section: fix.section, line, column });
+            chosen = Some(command);
         }
     }
     chosen
