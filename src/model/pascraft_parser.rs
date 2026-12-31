@@ -96,6 +96,8 @@ pub struct Symbol {
     pub default: bool,
     /// Uma propriedade com `write`.
     pub writable: bool,
+    /// Uma rotina com `overload`: pode haver outras com o mesmo nome.
+    pub overload: bool,
 }
 
 /// Uma rotina com corpo.
@@ -484,11 +486,12 @@ impl Parser {
         }
         let detail = self.text(start, self.at);
         self.finish();
-        let mut has_body = true;
+        let (mut has_body, mut overload) = (true, false);
         while let Some(token) = self.tokens.get(self.at) {
             if token.is_any(&["forward", "external", "internproc", "abstract"]) {
                 has_body = false;
             }
+            overload |= token.is("overload") && !self.is_at(1, ":") && !self.is_at(1, ",");
             let directive = !token.escaped
                 && DIRECTIVES.binary_search(&token.text.to_ascii_lowercase().as_str()).is_ok();
             let old_style = token.is("[") && !in_class;
@@ -514,6 +517,7 @@ impl Parser {
             visibility: Visibility::Public,
             default: false,
             writable: false,
+            overload,
         };
         Some(Header { symbol, class, has_body })
     }
@@ -572,6 +576,7 @@ impl Parser {
                 visibility,
                 default: false,
                 writable: false,
+                overload: false,
             }));
         }
         out.append(&mut self.enums);
@@ -612,6 +617,7 @@ impl Parser {
                 visibility: Visibility::Public,
                 default: false,
                 writable: false,
+                overload: false,
             }));
             out.append(&mut self.enums);
         }
@@ -660,6 +666,7 @@ impl Parser {
                 visibility: Visibility::Public,
                 default: false,
                 writable: false,
+                overload: false,
             }));
             out.append(&mut self.enums);
         }
@@ -797,6 +804,7 @@ impl Parser {
                 visibility: Visibility::Public,
                 default: false,
                 writable: false,
+                overload: false,
             }));
             if !self.eat(",") {
                 break;
@@ -969,6 +977,7 @@ impl Parser {
             visibility,
             default,
             writable,
+            overload: false,
         }));
     }
 }

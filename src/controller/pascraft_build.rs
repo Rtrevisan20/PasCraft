@@ -166,6 +166,9 @@ fn compile(
             Platform::Win64 => &[],
         })
         .arg("-vewnhb")
+        // "marked as inline is not inlined": só interessa a quem faz o compilador, e um Variant
+        // no código gera uma a cada valor
+        .arg("-vm6058")
         .arg(if project.graphical { "-WG" } else { "-WC" });
     if rebuild {
         command.arg("-B");

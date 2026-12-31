@@ -63,6 +63,9 @@ type
     procedure WithoutTheKeyNothingIsSaved;
     procedure SameValueIsNotAConflict;
     procedure MasterAndDetail;
+    procedure ValuesInTheCall;
+    procedure ValuesOfEachType;
+    procedure SaysHowManyValues;
   end;
 
 procedure TSQLiteTest.SetUp;
@@ -893,6 +896,75 @@ begin
     Detail.Free;
     Source.Free;
   end;
+end;
+
+procedure TSQLiteTest.ValuesInTheCall;
+begin
+  AssertEquals(1, C.Execute('insert into cidade values (:id, :nome)', [2, 'Pau d''Arco; ação']));
+  AssertEquals(2, C.Execute('update cidade set nome = nome || :fim', ['!']));
+  AssertFalse(C.InTransaction);
+  Q.Open('select * from cidade where id = :id or nome = :nome order by id', [1, 'Pau d''Arco; ação!']);
+  AssertEquals(2, Q.RecordCount);
+  // De novo, com o SQL que já está nela, e o tipo do valor pode mudar
+  Q.Open([99, 'Natal!']);
+  AssertEquals(1, Q.RecordCount);
+  Q.Open(['2', Null]);
+  AssertEquals(1, Q.RecordCount);
+  // Um nome repetido conta uma vez
+  Q.Open('select :a as x, :b as y, :a as z', [7, 8]);
+  AssertEquals(7, Q.FieldByName('z').AsInteger);
+  Q.Open('select count(*) from cidade');
+  AssertEquals(2, Q.Fields[0].AsInteger);
+  AssertEquals(1, Q.ExecSQL('delete from cidade where id = :id', [2]));
+  AssertEquals(0, Q.ExecSQL([2]));
+  AssertEquals(1, Q.ExecSQL('delete from cidade'));
+  // Desfeito junto com a transação
+  C.StartTransaction;
+  C.Execute('insert into cidade values (:id, :nome)', [5, 'Assu']);
+  C.Rollback;
+  Q.Open('select count(*) from cidade', []);
+  AssertEquals(0, Q.Fields[0].AsInteger);
+end;
+
+procedure TSQLiteTest.ValuesOfEachType;
+var
+  Day: TDateTime;
+  Big: Int64;
+begin
+  Day := EncodeDate(2026, 12, 31) + EncodeTime(14, 30, 0, 0);
+  Big := 9007199254740993;
+  C.Execute('create table tipos (i bigint, f double, d datetime, b boolean, t varchar(20), n integer)');
+  C.Execute('insert into tipos values (:i, :f, :d, :b, :t, :n)', [Big, 12.5, Day, True, 'água', Null]);
+  Q.Open('select * from tipos where d = :d', [Day]);
+  AssertEquals(1, Q.RecordCount);
+  AssertEquals(Big, Q.FieldByName('i').AsLargeInt);
+  AssertEquals(12.5, Q.FieldByName('f').AsFloat);
+  AssertEquals(Day, Q.FieldByName('d').AsDateTime, 1 / 86400 / 10);
+  AssertTrue(Q.FieldByName('b').AsBoolean);
+  AssertEquals('água', Q.FieldByName('t').AsString);
+  AssertTrue(Q.FieldByName('n').IsNull);
+end;
+
+procedure TSQLiteTest.SaysHowManyValues;
+
+  procedure Check(const ASQL, AText: String; const AValues: array of Variant);
+  begin
+    try
+      C.Execute(ASQL, AValues);
+      Fail('Aceitou: ' + ASQL);
+    except
+      on E: ECDDatabaseError do
+        AssertEquals(AText, E.Message);
+    end;
+  end;
+
+begin
+  Check('delete from cidade where id = :id and nome = :nome',
+    'O SQL pede 2 valores, para :id, :nome, e recebeu 1', [1]);
+  Check('delete from cidade where id = :id', 'O SQL pede 1 valor, para :id, e recebeu 0', []);
+  Check('delete from cidade', 'O SQL não tem parâmetros, como :id, e recebeu 2', [1, 2]);
+  Q.Open('select count(*) from cidade');
+  AssertEquals(1, Q.Fields[0].AsInteger);
 end;
 
 var

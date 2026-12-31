@@ -236,6 +236,13 @@ begin
   Fails('código');
   Order.Connection := nil;
   Fails('Connection');
+  try
+    Client.Open('select 1');
+    Fail('Aceitou um SQL');
+  except
+    on E: ECDDatabaseError do
+      AssertTrue(E.Message, Pos('TCDQuery', E.Message) > 0);
+  end;
 end;
 
 procedure TTableTest.CachesUpdates;

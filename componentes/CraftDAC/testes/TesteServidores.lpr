@@ -70,6 +70,7 @@ type
     procedure OpensATable;
     procedure ATableWithMixedCase;
     procedure MasterAndDetailTables;
+    procedure ValuesInTheCall;
   end;
 
   { TPostgreSQLTest }
@@ -360,6 +361,31 @@ begin
   finally
     Master.Free;
   end;
+end;
+
+procedure TServerTest.ValuesInTheCall;
+var
+  Big: Int64;
+  Day: TDateTime;
+begin
+  Big := 9007199254740993;
+  Day := EncodeDate(2026, 12, 31) + EncodeTime(14, 30, 0, 0);
+  C.Execute('create table pc_misto (id integer not null primary key, ' + MixedColumns + ')');
+  AssertEquals(1, C.Execute('insert into pc_misto (id, g, f, n, d, dt, t, v) values (:id, :g, :f, :n, :d, :dt, :t, :v)',
+    [1, Big, 0.5, 12.5, EncodeDate(2026, 12, 31), Day, 'texto', 'd''água; :x']));
+  // Tudo nulo, menos a chave, e um inteiro em um campo com decimais
+  AssertEquals(1, C.Execute('insert into pc_misto (id, g, f, n, d, dt, t, v) values (:id, :g, :f, :n, :d, :dt, :t, :v)',
+    [2, Null, Null, 3, Null, Null, Null, Null]));
+  Q.Open('select * from pc_misto where v = :v and n > :n and dt = :dt and d <= :d', ['d''água; :x', 12, Day, Day]);
+  AssertEquals(1, Q.RecordCount);
+  AssertEquals(Big, Q.FieldByName('g').AsLargeInt);
+  AssertEquals(12.5, Q.FieldByName('n').AsFloat);
+  AssertEquals(Trunc(Day), Trunc(Q.FieldByName('d').AsDateTime));
+  Q.Open('select * from pc_misto where id = :id', [2]);
+  AssertTrue(Q.FieldByName('g').IsNull and Q.FieldByName('v').IsNull);
+  AssertEquals(3.0, Q.FieldByName('n').AsFloat);
+  AssertEquals(2, Q.ExecSQL('update pc_misto set f = :f', [1.25]));
+  AssertEquals(1, Q.ExecSQL('delete from pc_misto where id = :id', [2]));
 end;
 
 procedure TServerTest.OpenCities;

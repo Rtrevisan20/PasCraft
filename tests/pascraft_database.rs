@@ -464,6 +464,34 @@ fn chooses_a_table_in_the_ide() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Passar valores na chamada não enche as mensagens de avisos, e a lista mostra cada forma de chamar.
+#[test]
+fn values_in_the_call_compile_without_notes() {
+    let (mut window, dir) = project("banco valores");
+    window.add("TCDConnection", 10.0, 10.0);
+    window.add("TCDQuery", 50.0, 10.0);
+    window.run(Command::ShowForm(false));
+    let code = window.code().replace(
+        "end.",
+        "procedure Teste;\nbegin\n  Form1.CDConnection1.Execute('delete from x where a = :a', [12.50]);\n  \
+         Form1.CDQuery1.Open('select :a, :b', [3, 'x']);\nend;\n\nend.",
+    );
+    let unit = window.view.workspace.documents.iter_mut().find(|d| d.name() == "unit1.pas").unwrap();
+    unit.buffer.select_all();
+    unit.buffer.insert(&code);
+    window.run(Command::Compile);
+    window.settle();
+    let notes: Vec<_> = window.view.workspace.messages.iter().filter(|m| m.text.contains("inlined")).collect();
+    assert!(notes.is_empty(), "{notes:#?}");
+    assert!(shows_compiled(&window), "{:#?}", window.view.workspace.messages);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn shows_compiled(window: &Window) -> bool {
+    window.view.workspace.messages.iter().any(|m| m.text.starts_with("Compilado em"))
+}
+
 /// Um banco SQLite com a tabela cliente e um registro.
 fn database_with_a_table() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dados/cliente.db")

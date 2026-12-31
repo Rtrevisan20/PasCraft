@@ -1074,6 +1074,8 @@ impl<'a> Analysis<'a> {
                 list.symbol(member, rank);
             }
         }
+        // Um método não divide o nome com uma rotina de fora da classe
+        list.overloads.clear();
     }
 
     /// A propriedade recebe um valor. Em um objeto que é só dela, como `Font` ou `Lines`, o
@@ -1185,6 +1187,8 @@ fn class_named<'a>(unit: &'a Unit, name: &str) -> Option<(&'a Arc<Symbol>, &'a S
 struct List {
     items: Vec<Item>,
     seen: HashSet<String>,
+    /// As rotinas com `overload` que já entraram, e os tipos dos parâmetros de cada uma.
+    overloads: HashMap<String, HashSet<String>>,
     only_types: bool,
     /// Os tipos das propriedades já vistos, e se elas recebem um valor inteiro.
     classes: HashMap<String, bool>,
@@ -1206,9 +1210,34 @@ impl List {
     }
 
     fn symbol(&mut self, symbol: &Symbol, rank: u8) -> bool {
+        let key = symbol.name.to_lowercase();
         // Rotinas internas do compilador na unit System
-        !symbol.name.to_ascii_lowercase().starts_with("fpc_")
-            && self.add(&symbol.name, &symbol.detail, symbol.kind, rank)
+        if key.starts_with("fpc_") {
+            return false;
+        }
+        // A de uma classe acima com os mesmos tipos é a que esta substitui
+        let types = || -> String {
+            let ty = |p: &Arc<Symbol>| p.detail.split('=').next().unwrap_or("").trim().to_lowercase();
+            symbol.params.iter().map(ty).collect::<Vec<_>>().join(";")
+        };
+        if let Some(known) = self.overloads.get_mut(&key) {
+            let new = known.insert(types());
+            // Quem não tem overload esconde o que vem depois
+            if !symbol.overload {
+                self.overloads.remove(&key);
+            }
+            if !new || self.only_types {
+                return false;
+            }
+            let (name, detail) = (symbol.name.clone(), symbol.detail.clone());
+            self.items.push(Item { name, detail, kind: symbol.kind, rank, assigns: false });
+            return true;
+        }
+        let added = self.add(&symbol.name, &symbol.detail, symbol.kind, rank);
+        if added && symbol.overload {
+            self.overloads.insert(key, HashSet::from([types()]));
+        }
+        added
     }
 }
 
@@ -1271,6 +1300,29 @@ procedure TLista.Faz(Param: TRec); var Local: Byte; begin ";
         }
         assert!(ask("uses Craft").0.contains(&"CraftDAC.DB".to_owned()));
         assert_eq!(ask("uses Nada.").2, "Nenhuma unit começa com \"Nada.\".");
+    }
+
+    #[test]
+    fn shows_every_overload() {
+        let details = |code: &str, name: &str| -> Vec<String> {
+            let text = format!(
+                "unit U; interface type TBase = class procedure Open; virtual; overload; procedure Open(A: Byte); overload; \
+                 procedure Hide(A: Byte); end; TFilha = class(TBase) \
+                 procedure Open(const S: string); overload; procedure Open; override; overload; \
+                 function Open(const S: string; V: array of Variant): Integer; overload; procedure Hide; end; \
+                 function F(A: Byte): Byte; overload; function F(A: string): Byte; overload; \
+                 var X: TFilha; implementation function F(A: Byte): Byte; begin end; \
+                 function F(A: string): Byte; begin end; begin {code} end."
+            );
+            let items = ask(&text, |a, c| a.complete(c)).items;
+            items.into_iter().filter(|i| i.name == name).map(|i| i.detail).collect()
+        };
+        assert_eq!(
+            details("X.|", "Open"),
+            ["(const S: string)", "", "(const S: string; V: array of Variant): Integer", "(A: Byte)"]
+        );
+        assert_eq!(details("X.|", "Hide"), [""]);
+        assert_eq!(details("|", "F"), ["(A: Byte): Byte", "(A: string): Byte"]);
     }
 
     #[test]

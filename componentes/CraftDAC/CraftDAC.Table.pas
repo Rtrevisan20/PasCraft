@@ -37,6 +37,7 @@ type
     procedure SetTable(const AValue: String);
   protected
     procedure BuildSQL; override;
+    procedure ReplaceSQL(const ASQL: String); override;
     procedure DoOnNewRecord; override;
   published
     // Pode vir com o esquema na frente: vendas.pedido
@@ -206,6 +207,12 @@ begin
     FBuilt := FBuilt + ' where ' + Where;
   SQL.Text := FBuilt;
   FBuiltFor := Key;
+end;
+
+procedure TCDTable.ReplaceSQL(const ASQL: String);
+begin
+  raise ECDDatabaseError.Create(ekOption, 'Um TCDTable abre a tabela de TableName e não recebe SQL. '
+    + 'Use um TCDQuery', 0, '', ASQL);
 end;
 
 procedure TCDTable.DoOnNewRecord;

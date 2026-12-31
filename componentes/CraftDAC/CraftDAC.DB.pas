@@ -56,10 +56,13 @@ type
     procedure TakeTheirs(ACurrent: TDataSet);
     procedure Bind;
     procedure Ready;
+    procedure SetValues(const AValues: array of Variant);
     procedure SetConnection(AValue: TCDConnection);
   protected
     // Antes de abrir ou executar: a hora de quem escreve o próprio SQL, como o TCDTable
     procedure BuildSQL; virtual;
+    // O SQL que veio em Open ou ExecSQL
+    procedure ReplaceSQL(const ASQL: String); virtual;
     procedure ApplyRecUpdate(UpdateKind: TUpdateKind); override;
     {$IF FPC_FULLVERSION >= 30204}
     function ApplyRecUpdateEx(UpdateKind: TUpdateKind): TApplyRecUpdateResult; override;
@@ -82,7 +85,18 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    procedure ExecSQL; override;
+    { Os valores vão para os parâmetros na ordem em que eles aparecem no SQL, e um nome repetido
+      conta uma vez só: Open('select * from x where a = :a and b > :b', [10, Date]). Podem ser
+      textos, números, datas, Null... Uma data em uma variável TDate chega como número: use TDateTime.
+      Sem o SQL, vale o que já está no componente. }
+    procedure Open(const ASQL: String); overload;
+    procedure Open(const ASQL: String; const AValues: array of Variant); overload;
+    procedure Open(const AValues: array of Variant); overload;
+    procedure ExecSQL; override; overload;
+    // Devolvem quantos registros o comando mudou
+    function ExecSQL(const ASQL: String): Integer; overload;
+    function ExecSQL(const ASQL: String; const AValues: array of Variant): Integer; overload;
+    function ExecSQL(const AValues: array of Variant): Integer; overload;
     // Grava tudo o que está pendente, ou nada
     procedure ApplyUpdates(MaxErrors: Integer); override;
   published
@@ -154,7 +168,9 @@ type
     procedure GetTableNames(AList: TStrings);
     procedure GetFieldNames(const ATable: String; AList: TStrings);
     // Executa um comando e devolve quantos registros ele mudou
-    function Execute(const ASQL: String): Integer;
+    function Execute(const ASQL: String): Integer; overload;
+    // Com os valores dos parâmetros, como no ExecSQL do TCDQuery
+    function Execute(const ASQL: String; const AValues: array of Variant): Integer; overload;
     procedure StartTransaction;
     procedure Commit;
     procedure Rollback;
@@ -185,6 +201,8 @@ implementation
 // O FPC esquece esta opção ao compilar as units do "uses": ela vem depois dele.
 // Um método que outra classe ou um evento define nem sempre usa todos os parâmetros
 {$WARN 5024 OFF}
+// Converter um Variant gera um aviso a cada linha, que apareceria no projeto de quem usa
+{$WARN 6058 OFF}
 
 { TCDQuery }
 
@@ -364,6 +382,103 @@ begin
     on E: Exception do
       FConnection.Fail(E, SQL.Text);
   end;
+end;
+
+procedure TCDQuery.ReplaceSQL(const ASQL: String);
+begin
+  Close;
+  if TrimRight(SQL.Text) <> TrimRight(ASQL) then
+    SQL.Text := ASQL;
+end;
+
+procedure TCDQuery.SetValues(const AValues: array of Variant);
+var
+  I: Integer;
+  Names: String;
+  P: TParam;
+begin
+  if Length(AValues) <> Params.Count then
+  begin
+    Names := '';
+    for I := 0 to Params.Count - 1 do
+    begin
+      if I > 0 then
+        Names := Names + ', ';
+      Names := Names + ':' + Params[I].Name;
+    end;
+    if Names = '' then
+      Names := 'O SQL não tem parâmetros, como :id'
+    else if Params.Count = 1 then
+      Names := 'O SQL pede 1 valor, para ' + Names
+    else
+      Names := Format('O SQL pede %d valores, para %s', [Params.Count, Names]);
+    if Length(AValues) = 1 then
+      Names := Names + ', e recebeu 1'
+    else
+      Names := Names + Format(', e recebeu %d', [Length(AValues)]);
+    raise ECDDatabaseError.Create(ekOption, Names, 0, '', SQL.Text);
+  end;
+  for I := 0 to High(AValues) do
+  begin
+    P := Params[I];
+    P.Clear;
+    if VarIsNull(AValues[I]) or VarIsEmpty(AValues[I]) then
+      Continue;
+    if VarIsOrdinal(AValues[I]) and not VarIsBool(AValues[I]) then
+    begin
+      // Um número pequeno viria com um tipo de 8 ou 16 bits, que nem todo banco conhece
+      if (AValues[I] >= Low(Integer)) and (AValues[I] <= High(Integer)) then
+        P.AsInteger := AValues[I]
+      else
+        P.AsLargeInt := AValues[I];
+    end
+    else
+    begin
+      // O tipo é o do valor de agora, e não o da vez anterior
+      P.DataType := ftUnknown;
+      P.Value := AValues[I];
+    end;
+  end;
+end;
+
+procedure TCDQuery.Open(const ASQL: String);
+begin
+  ReplaceSQL(ASQL);
+  Open;
+end;
+
+procedure TCDQuery.Open(const ASQL: String; const AValues: array of Variant);
+begin
+  ReplaceSQL(ASQL);
+  Open(AValues);
+end;
+
+procedure TCDQuery.Open(const AValues: array of Variant);
+begin
+  Close;
+  SetValues(AValues);
+  Open;
+end;
+
+function TCDQuery.ExecSQL(const ASQL: String): Integer;
+begin
+  ReplaceSQL(ASQL);
+  Self.ExecSQL;
+  Result := RowsAffected;
+end;
+
+function TCDQuery.ExecSQL(const ASQL: String; const AValues: array of Variant): Integer;
+begin
+  ReplaceSQL(ASQL);
+  Result := ExecSQL(AValues);
+end;
+
+function TCDQuery.ExecSQL(const AValues: array of Variant): Integer;
+begin
+  Close;
+  SetValues(AValues);
+  Self.ExecSQL;
+  Result := RowsAffected;
 end;
 
 procedure TCDQuery.DoAfterPost;
@@ -908,6 +1023,19 @@ begin
     Query.SQL.Text := ASQL;
     Query.ExecSQL;
     Result := Query.RowsAffected;
+  finally
+    Query.Free;
+  end;
+end;
+
+function TCDConnection.Execute(const ASQL: String; const AValues: array of Variant): Integer;
+var
+  Query: TCDQuery;
+begin
+  Query := TCDQuery.Create(nil);
+  try
+    Query.Connection := Self;
+    Result := Query.ExecSQL(ASQL, AValues);
   finally
     Query.Free;
   end;
