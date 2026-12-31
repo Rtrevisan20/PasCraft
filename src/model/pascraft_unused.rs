@@ -19,6 +19,14 @@ const LIMIT: usize = 80;
 /// As que todo formulário novo traz: avisar delas seria avisar sempre.
 const USUAL: [&str; 6] = ["classes", "sysutils", "forms", "controls", "graphics", "dialogs"];
 
+/// Do Free Pascal: roda ao iniciar só para preparar o que oferece, e não faz falta a quem não a usa.
+/// A unit DB sempre a traz.
+const QUIET: &str = "fmtbcd";
+
+/// A unit dos componentes de banco. Ela traz os conectores do SQLdb, que se registram ao iniciar, mas
+/// só um programa que usa o SQLdb por conta própria sentiria falta deles.
+const DATABASE: &str = "pascraftdb";
+
 pub struct Around<'a> {
     pub index: &'a UnitIndex,
     pub ignored: &'a [String],
@@ -124,13 +132,16 @@ fn reached(first: impl Iterator<Item = String>, own: &str, index: &UnitIndex) ->
 
 /// Sem esta unit, outra que age sozinha também sairia do programa.
 fn brings(unit: &str, others: &HashSet<String>, around: &Around) -> bool {
+    if unit.eq_ignore_ascii_case(DATABASE) && !others.contains("sqldb") {
+        return false;
+    }
     let mut left = vec![unit.to_lowercase()];
     let mut seen: HashSet<String> = left.iter().cloned().collect();
     while let Some(name) = left.pop() {
         // O que não existe neste sistema é de um {$IFDEF}
         let Some(path) = around.index.path(&name) else { continue };
         let Some(source) = (around.read)(path) else { return true };
-        let alone = if name == unit.to_lowercase() { acts(&code_tokens(&source)) } else { starts(&source) };
+        let alone = if name == unit.to_lowercase() { acts(&code_tokens(&source)) } else { name != QUIET && starts(&source) };
         if links(&source) || alone || seen.len() > LIMIT {
             return true;
         }
@@ -232,6 +243,10 @@ mod tests {
             "Classe" => "type T = class class constructor Create; end; end.",
             "Pronta" | "Forms" | "Muda" => "procedure X; begin end; initialization X; end.",
             "Propria" => "type T = class class constructor Create; end; end.",
+            "PasCraftDB" => "uses PQConnection; end.",
+            "PQConnection" => "uses SQLdb; initialization Registra; end.",
+            "Dados" => "uses FmtBCD; end.",
+            "SQLdb" | "FmtBCD" => "initialization Prepara; end.",
             "Soma" => "operator + (a, b: T): T; begin end; initialization X; end.",
             "Velha" => "procedure X; begin end; begin Registra; end.",
             _ => "procedure X; begin end; end.",
@@ -240,10 +255,11 @@ mod tests {
     }
 
     fn check(source: &str, program: &str, ignored: &[&str]) -> Vec<String> {
-        let units = ["Icones", "Tela", "Drivers", "Motor", "Antiga", "Velha", "Nova", "Classe", "Limpa"];
+        let units = ["Icones", "Tela", "Drivers", "Motor", "Antiga", "Velha", "Nova", "Classe", "Limpa", "Dados", "FmtBCD", "PQConnection", "SQLdb"];
         let mut list: Vec<_> = units.iter().map(|u| (index::unit(u, &[], &[]), Origin::Project)).collect();
         list.push((index::unit("Contas", &[], &["RSoma"]), Origin::Project));
         list.push((index::unit("Usa", &["motor"], &[]), Origin::Project));
+        list.push((index::unit("PasCraftDB", &["pqconnection"], &[]), Origin::Project));
         let index = index::index(&list);
         let ignored: Vec<String> = ignored.iter().map(|i| i.to_string()).collect();
         let around = Around { index: &index, ignored: &ignored, program, read: &read };
@@ -268,6 +284,9 @@ mod tests {
         // O Motor entra por outro caminho: a Drivers não faz falta
         assert_eq!(check(&unit("Drivers, Usa", ""), "", &[]), ["Drivers"]);
         assert_eq!(check(&unit("Drivers, Icones", ""), "program P; uses Motor, Icones; begin end.", &[]), ["Drivers", "Icones"]);
+        assert_eq!(check(&unit("PasCraftDB, Dados", ""), "", &[]), ["PasCraftDB", "Dados"]);
+        // O TSQLConnector acha os conectores pelo nome: ali eles podem fazer falta
+        assert_eq!(check(&unit("PasCraftDB", ""), "program P; uses SQLdb; begin end.", &[]), [""; 0]);
         assert_eq!(check(&unit("Limpa, Tela, Desconhecida", ""), "", &["limpa"]), ["Tela"]);
     }
 

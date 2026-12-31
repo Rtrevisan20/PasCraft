@@ -3457,15 +3457,20 @@ impl PasCraftWorkspace {
         }
     }
 
-    /// Grava no .lpi os pacotes novos que algum formulário aberto ainda usa.
+    /// Grava no .lpi os pacotes novos que algum formulário ou `uses` aberto ainda usa: a unit fica no
+    /// código quando o componente é apagado.
     fn save_packages(&mut self) -> Result<(), String> {
         let Some(project) = &self.project else { return Ok(()) };
         if self.new_packages.is_empty() {
             return Ok(());
         }
         let owners = PackageFinder::for_user(&lazarus_dir()).resolve(&self.packages.refs()).owners;
-        let units = self.documents.iter().flat_map(|d| self.designer.units(d.id));
-        let used: Vec<&PackageRef> = units.filter_map(|u| owners.get(&u.to_lowercase())).collect();
+        let mut units: Vec<String> =
+            self.documents.iter().flat_map(|d| self.designer.units(d.id)).map(|u| u.to_lowercase()).collect();
+        for document in &self.documents {
+            units.extend(used_units(&document.buffer.text()).into_iter().map(|(u, _)| u.to_lowercase()));
+        }
+        let used: Vec<&PackageRef> = units.iter().filter_map(|u| owners.get(u)).collect();
         let needed: Vec<PackageRef> =
             self.new_packages.iter().filter(|p| used.contains(p)).cloned().collect();
         let failed = |e: std::io::Error| {

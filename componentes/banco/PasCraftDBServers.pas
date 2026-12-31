@@ -102,6 +102,10 @@ type
 
 implementation
 
+// O FPC esquece esta opção ao compilar as units do "uses": ela vem depois dele.
+// Um método que outra classe ou um evento define nem sempre usa todos os parâmetros
+{$WARN 5024 OFF}
+
 type
   // Os conectores do SQLdb dizem que um comando preparado acaba junto com a transação, e por isso
   // não deixam uma consulta continuar aberta. Nestes dois bancos ele continua valendo.

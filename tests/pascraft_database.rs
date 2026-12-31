@@ -288,3 +288,33 @@ fn edits_the_connection_and_the_query_in_the_ide() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Depois de apagar os componentes, as units deles podem sair, e o pacote não enche a tela de avisos.
+#[test]
+fn units_left_by_deleted_components_can_go() {
+    let (mut window, dir) = project("sem uso");
+    window.add("TPcConnection", 40.0, 40.0);
+    window.add("TPcQuery", 120.0, 40.0);
+    window.add("TDataSource", 200.0, 40.0);
+    for name in ["DataSource1", "PcQuery1", "PcConnection1"] {
+        window.run(Command::Design(Action::Delete(name.into())));
+    }
+    window.run(Command::ShowForm(false));
+    assert!(window.code().contains("PasCraftDB"), "{}", window.code());
+    // Apagados antes de salvar: o projeto ainda precisa do pacote para achar a unit
+    window.run(Command::Build);
+    let hints: Vec<_> = window.view.workspace.messages.iter().filter(|m| m.severity != Severity::Info).collect();
+    assert!(hints.iter().all(|m| m.text.contains("not used in Unit1")), "{hints:#?}");
+    window.view.workspace.refresh_units(true);
+    let start = Instant::now();
+    while window.document().unused.len() < 2 {
+        assert!(start.elapsed() < Duration::from_secs(50), "{:?}", window.document().unused);
+        std::thread::sleep(Duration::from_millis(20));
+        window.frame(vec![]);
+    }
+    assert_eq!(window.document().unused, ["PasCraftDB", "DB"]);
+    window.run(Command::RemoveUnused(None));
+    assert!(window.code().contains("Graphics, Dialogs;"), "{}", window.code());
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

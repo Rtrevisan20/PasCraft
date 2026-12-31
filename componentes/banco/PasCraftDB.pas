@@ -176,6 +176,10 @@ type
 
 implementation
 
+// O FPC esquece esta opção ao compilar as units do "uses": ela vem depois dele.
+// Um método que outra classe ou um evento define nem sempre usa todos os parâmetros
+{$WARN 5024 OFF}
+
 { TPcQuery }
 
 constructor TPcQuery.Create(AOwner: TComponent);
