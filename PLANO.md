@@ -30,6 +30,19 @@
 10. **Componentes personalizáveis, protótipo. Feito.** Um botão e um painel: 0,16 ms por botão e 20 ms por um painel de 1920x1080 com sombra.
 11. **Primeira versão para baixar. Pronta.** Instalador, `.zip`, README em inglês, o Free Pascal e a LCL junto com a IDE, pacotes já instalados, formulários herdados, projetos de console, página de boas-vindas editor dividido em dois, adicionar, remover e renomear no projeto, menus, opções do projeto (ícone, versão, compilador), 32 e 64 bits, Debug e Release com uma pasta para cada combinação, como no Delphi, histórico de versões de cada arquivo, pastas de busca (projeto e globais, compatíveis com o Boss), guias de alinhamento e abas que mudam de lugar.
 12. **Painéis encaixáveis. Pronta, na versão 0.2.0.** Arrastar, agrupar em abas, esconder na borda e soltar em janela própria, com o comportamento do HDDock.
+13. **Atualizador da IDE.** Consultar as releases do GitHub, avisar quando houver uma versão mais nova, mostrar as novidades, baixar o instalador, conferir com o `SHA256.txt` e instalar, sem perder opções nem arquivos abertos. Quem usa o `.zip` recebe o link para baixar. A consulta ao iniciar pode ser desligada nas opções.
+14. **Acertos do componente de banco. Feitos.**
+    - **Unit sem uso:** a IDE não avisava que a `PasCraftDB` e a `DB` sobravam no `uses`, porque elas trazem units que executam código ao iniciar. Agora avisa e deixa tirar, menos a `PasCraftDB` quando o programa usa o SQLdb por conta própria.
+    - **Hints dos componentes:** os sete hints de parâmetro não usado não aparecem mais, no FPC 3.2.2 e no 3.2.4.
+    - **Pacote que faltava:** apagar o componente antes de salvar deixava a unit no `uses` sem o pacote no projeto, e ele não compilava.
+15. **Mais componentes de banco.** Nesta ordem, todos para projetos da LCL e do LMX:
+    1. **`TPcMemTable`:** tabela na memória sobre o `TBufDataset`, com campos criados no Inspetor, `CopyFrom` de uma consulta, filtro e ordem por texto, gravar e abrir em arquivo.
+    2. **Grade do LMX ligada a dados**, testada com o `TPcMemTable`.
+    3. **Parâmetros no `Execute`** do `TPcConnection`.
+    4. **`TPcScript`:** vários comandos de um arquivo `.sql`.
+    5. **`TPcTable`:** abre uma tabela pelo nome, sem SQL.
+    6. **`TPcMonitor`:** os comandos enviados e o tempo de cada um, a partir do `OnLog`.
+    7. **`TPcStoredProc`:** procedures e funções do banco, com os parâmetros no Inspetor.
 
 ## Como vamos trabalhar
 - Cada etapa termina com testes automáticos e com você testando antes do commit.
