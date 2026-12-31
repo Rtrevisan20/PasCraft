@@ -22,6 +22,11 @@ pub fn font_info(data: &[u8]) -> Option<(String, bool)> {
     Some((name, fixed))
 }
 
+/// As letras são mais finas do que o normal, como em Light e Thin.
+pub fn is_light(data: &[u8]) -> bool {
+    FontRef::new(data).is_ok_and(|font| font.attributes().weight.value() < 400.0)
+}
+
 /// Um estilo de uma família, com os nomes que o Windows usa.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Face {
@@ -106,6 +111,7 @@ mod tests {
         let mono = include_bytes!("../../assets/JetBrainsMono-Regular.ttf");
         let (name, fixed) = font_info(mono).unwrap();
         assert!(name.starts_with("JetBrains Mono") && fixed, "{name}");
+        assert!(!is_light(mono) && !is_light(b"isto nao e uma fonte"));
         let list = faces(Path::new("mono.ttf"), mono);
         assert!(list.len() == 1 && !list[0].bold && !list[0].italic, "{list:?}");
         assert!(faces(Path::new("x.ttf"), b"isto nao e uma fonte").is_empty());

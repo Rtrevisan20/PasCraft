@@ -8,7 +8,7 @@ use eframe::egui::{Align2, Button, Color32, FontId, Painter, Rect, Role, Sense, 
 use super::pascraft_icons::{self as icons, Tool};
 use super::pascraft_new_unit_view::Kind as NewKind;
 use super::pascraft_theme as theme;
-use super::pascraft_widgets::{bold, file_icon};
+use super::pascraft_widgets::bold;
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_project::Project;
@@ -396,17 +396,15 @@ struct Files<'a> {
 impl Files<'_> {
     fn show(&mut self, ui: &mut Ui, unit: &PathBuf, depth: usize) {
         let name = unit.file_name().unwrap_or_default().to_string_lossy();
-        let form = unit.with_extension("lfm").is_file();
+        let main = *unit == self.project.main;
+        let icon = match unit.with_extension("lfm").is_file() {
+            _ if main => Tool::Program,
+            true => Tool::Form,
+            false => Tool::Unit,
+        };
         let selected = self.current.as_ref() == Some(unit);
         let line = Row { depth, open: None, selected, strong: false, weak: false, text: &name };
-        let line = row(ui, line, |painter, rect| {
-            if form {
-                icons::component(painter, rect, "TPanel");
-            } else {
-                file_icon(painter, rect, theme::weak_text());
-            }
-        });
-        let main = *unit == self.project.main;
+        let line = row(ui, line, |painter, rect| icons::tool(painter, rect, icon));
         if line.clicked() {
             // O programa de outro projeto só abre com ele
             match main && !self.active {

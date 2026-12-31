@@ -7,7 +7,7 @@ unit CraftDAC.SQLite;
 interface
 
 uses
-  Classes, SysUtils, DB, sqldb, sqlite3conn, sqlite3dyn, CraftDAC.Driver;
+  Classes, SysUtils, DB, sqldb, sqlite3conn, sqlite3dyn, CraftDAC.Driver, CraftDAC.Trace;
 
 type
   // O jeito como o SQLite guarda o que ainda não foi confirmado
@@ -120,9 +120,35 @@ begin
   FOptions := AOptions;
 end;
 
+type
+  { TCDTracedSQLite }
+
+  TCDTracedSQLite = class(TSQLite3Connection)
+  private
+    FTrace: TCDTrace;
+  protected
+    procedure Execute(ACursor: TSQLCursor; ATransaction: TSQLTransaction; AParams: TParams); override;
+    function Fetch(ACursor: TSQLCursor): Boolean; override;
+    procedure PrepareStatement(ACursor: TSQLCursor; ATransaction: TSQLTransaction; ASQL: String;
+      AParams: TParams); override;
+    procedure UnPrepareStatement(ACursor: TSQLCursor); override;
+  public
+    constructor Create(AOwner: TComponent; ATrace: TCDTrace); reintroduce;
+  end;
+
+constructor TCDTracedSQLite.Create(AOwner: TComponent; ATrace: TCDTrace);
+begin
+  FTrace := ATrace;
+  inherited Create(AOwner);
+end;
+
+{$macro on}
+{$define CDTraced := TCDTracedSQLite}
+{$I CraftDAC.Trace.inc}
+
 function TCDSQLiteDriver.CreateNative(AOwner: TComponent): TSQLConnection;
 begin
-  Result := TSQLite3Connection.Create(AOwner);
+  Result := TCDTracedSQLite.Create(AOwner, Trace);
 end;
 
 procedure TCDSQLiteDriver.FindLibrary;

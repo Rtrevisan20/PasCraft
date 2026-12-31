@@ -224,6 +224,27 @@ fn moved(items: &[Placement], dx: i32, dy: i32) -> Vec<Placement> {
     items.iter().map(shift).collect()
 }
 
+/// Os mesmos lados de todos andam o que andou o do que foi puxado, de `start` para `target`.
+fn resized(items: &[Placement], edges: Edges, start: [i32; 4], target: [i32; 4]) -> Vec<Placement> {
+    let side = |from: i32, size: i32, first: bool, last: bool, axis: usize| {
+        let (mut from, mut to) = (from, from + size);
+        if first {
+            from = (from + target[axis] - start[axis]).min(to - 1);
+        }
+        if last {
+            let grown = target[axis] + target[axis + 2] - start[axis] - start[axis + 2];
+            to = (to + grown).max(from + 1);
+        }
+        (from, to - from)
+    };
+    let change = |(name, [x, y, w, h]): &Placement| {
+        let (x, w) = side(*x, *w, edges.left, edges.right, 0);
+        let (y, h) = side(*y, *h, edges.top, edges.bottom, 1);
+        (name.clone(), [x, y, w, h])
+    };
+    items.iter().map(change).collect()
+}
+
 /// O texto de um item como ele aparece: sem o & da tecla de acesso.
 fn menu_text(item: &Component) -> String {
     let text = item.caption.replace("&&", "\u{0}").replace('&', "").replace('\u{0}', "&");
@@ -533,18 +554,25 @@ impl PasCraftDesignerView {
         let response = ui.interact(area, ui.scope_id().with("form"), Sense::click_and_drag());
         let selected = design.find(&design.selected);
         let several = design.selection.len() > 1;
-        let frame = selected.map_or(form, |c| {
+        let frame = |c: &Component| {
             Rect::from_min_size(
                 form.min + vec2(c.x as f32, c.y as f32),
                 vec2(c.width as f32, c.height as f32),
             )
-        });
+        };
         // Um ícone não muda de tamanho, e o que está escondido não tem onde mostrar alças
-        let fixed = several || selected.is_some_and(|c| c.icon || !c.shown);
-        let handles = if fixed { Vec::new() } else { handles(frame, selected.is_none()) };
-        let handle_at = |pos: Pos2| {
+        let chosen = design.selection.iter().filter_map(|name| design.find(name));
+        let resizable: Vec<_> = chosen.filter(|c| !c.icon && c.shown).collect();
+        let mut grips: Vec<(Pos2, Edges, Option<&Component>)> = Vec::new();
+        if selected.is_none() {
+            grips.extend(handles(form, true).into_iter().map(|(at, edges)| (at, edges, None)));
+        }
+        for c in &resizable {
+            grips.extend(handles(frame(c), false).into_iter().map(|(at, edges)| (at, edges, Some(*c))));
+        }
+        let grip_at = |pos: Pos2| {
             let near = |at: Pos2| Rect::from_center_size(at, Vec2::splat(HANDLE * 2.0)).contains(pos);
-            handles.iter().find(|(at, _)| near(*at)).map(|(_, edges)| *edges)
+            grips.iter().find(|(at, ..)| near(*at)).map(|(_, edges, item)| (*edges, *item))
         };
         let local = |pos: Pos2| (pos - form.min) as Vec2;
         let free = ui.input(|i| i.modifiers.alt);
@@ -650,14 +678,15 @@ impl PasCraftDesignerView {
                     gesture: self.gestures,
                     start,
                     sent: start,
-                    picks_one: !group.is_empty(),
+                    picks_one: !group.is_empty() && edges == Edges::default(),
                     group,
                 });
             };
             let form_size = [0, 0, design.width as i32, design.height as i32];
-            if let Some(edges) = handle_at(pos) {
-                let start = selected.map_or(form_size, |c| [c.left, c.top, c.width, c.height]);
-                begin(&design.selected, edges, start, Vec::new());
+            if let Some((edges, item)) = grip_at(pos) {
+                let all = || resizable.iter().map(|c| (c.name.clone(), rect_of(c))).collect();
+                let group = if several { all() } else { Vec::new() };
+                begin(item.map_or("", |c| &c.name), edges, item.map_or(form_size, rect_of), group);
             } else {
                 let point = local(pos);
                 let hit = design.component_at(point.x as i32, point.y as i32);
@@ -700,7 +729,10 @@ impl PasCraftDesignerView {
                     if !drag.group.is_empty() {
                         let (dx, dy) = (target[0] - drag.start[0], target[1] - drag.start[1]);
                         actions.push(Action::Place {
-                            items: moved(&drag.group, dx, dy),
+                            items: match drag.edges == Edges::default() {
+                                true => moved(&drag.group, dx, dy),
+                                false => resized(&drag.group, drag.edges, drag.start, target),
+                            },
                             selected: design.selected_names(),
                             gesture: drag.gesture,
                         });
@@ -723,7 +755,7 @@ impl PasCraftDesignerView {
                 }
                 self.drag = None;
             }
-        } else if let Some(edges) = response.hover_pos().and_then(handle_at) {
+        } else if let Some((edges, _)) = response.hover_pos().and_then(grip_at) {
             ui.ctx().set_cursor_icon(edges.cursor());
         }
 
@@ -758,7 +790,7 @@ impl PasCraftDesignerView {
                 painter.line_segment(line, Stroke::new(1.0, theme::accent()));
             }
         }
-        for (at, _) in handles {
+        for (at, ..) in grips {
             painter.rect_filled(Rect::from_center_size(at, Vec2::splat(6.0)), 0.0, theme::accent());
         }
         response

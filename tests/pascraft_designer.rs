@@ -323,6 +323,48 @@ fn drag(window: &mut Window, from: Pos2, to: Pos2) {
 }
 
 #[test]
+fn resizes_many_together() {
+    let dir = temp_dir("resize many");
+    let mut window = Window::new_project(&dir);
+    window.add("TButton", 40.0, 40.0);
+    window.add("TEdit", 160.0, 120.0);
+    window.add("TTimer", 300.0, 40.0);
+    window.run(Command::Design(Action::Select("Edit1,Button1,Timer1".into())));
+    window.settle();
+    let size = |w: &Window, name: &str| {
+        let c = w.designer().design.find(name).unwrap();
+        [c.left, c.top, c.width, c.height]
+    };
+    let (button, edit) = (size(&window, "Button1"), size(&window, "Edit1"));
+    let before = window.lfm();
+    // Puxa o lado direito do botão, que não é o primeiro da seleção
+    let grip = |r: [i32; 4], x: i32, y: i32| (r[0] as f32 + (r[2] * x / 2) as f32, r[1] as f32 + (r[3] * y / 2) as f32);
+    let (x, y) = grip(button, 2, 1);
+    let (from, to) = (window.at(x, y), window.at(x + 45.0, y));
+    drag(&mut window, from, to);
+    let new = size(&window, "Button1");
+    let grown = new[2] - button[2];
+    assert!((40..=50).contains(&grown), "{grown}");
+    assert_eq!(new, [button[0], button[1], button[2] + grown, button[3]]);
+    assert_eq!(size(&window, "Edit1"), [edit[0], edit[1], edit[2] + grown, edit[3]]);
+    assert_eq!(window.designer().design.selected_names(), "Edit1,Button1,Timer1");
+    window.run(Command::Design(Action::Undo));
+    window.settle();
+    assert_eq!(window.lfm(), before, "um passo só");
+    // O canto de cima, à esquerda: o lado oposto de cada um não sai do lugar
+    let (x, y) = grip(edit, 0, 0);
+    let (from, to) = (window.at(x, y), window.at(x - 16.0, y - 8.0));
+    drag(&mut window, from, to);
+    let (b, e) = (size(&window, "Button1"), size(&window, "Edit1"));
+    assert!(e[0] < edit[0] && e[1] < edit[1]);
+    for (new, old) in [(b, button), (e, edit)] {
+        assert_eq!((new[0] + new[2], new[0] - old[0]), (old[0] + old[2], e[0] - edit[0]));
+    }
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn selects_and_changes_many() {
     let dir = temp_dir("many");
     let mut window = Window::new_project(&dir);

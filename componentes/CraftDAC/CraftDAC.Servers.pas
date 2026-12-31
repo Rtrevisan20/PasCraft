@@ -8,7 +8,7 @@ interface
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF} Classes, SysUtils, DB, sqldb, pqconnection, ibconnection,
-  mysql57conn, postgres3dyn, ibase60dyn, mysql57dyn, CraftDAC.Driver;
+  mysql57conn, postgres3dyn, ibase60dyn, mysql57dyn, CraftDAC.Driver, CraftDAC.Trace;
 
 type
 
@@ -126,6 +126,81 @@ type
   public
     constructor Create(AOwner: TComponent); override;
   end;
+
+  { TCDTracedPostgreSQL }
+
+  TCDTracedPostgreSQL = class(TCDNativePostgreSQL)
+  private
+    FTrace: TCDTrace;
+  protected
+    procedure Execute(ACursor: TSQLCursor; ATransaction: TSQLTransaction; AParams: TParams); override;
+    function Fetch(ACursor: TSQLCursor): Boolean; override;
+    procedure PrepareStatement(ACursor: TSQLCursor; ATransaction: TSQLTransaction; ASQL: String;
+      AParams: TParams); override;
+    procedure UnPrepareStatement(ACursor: TSQLCursor); override;
+  public
+    constructor Create(AOwner: TComponent; ATrace: TCDTrace); reintroduce;
+  end;
+
+  { TCDTracedFirebird }
+
+  TCDTracedFirebird = class(TCDNativeFirebird)
+  private
+    FTrace: TCDTrace;
+  protected
+    procedure Execute(ACursor: TSQLCursor; ATransaction: TSQLTransaction; AParams: TParams); override;
+    function Fetch(ACursor: TSQLCursor): Boolean; override;
+    procedure PrepareStatement(ACursor: TSQLCursor; ATransaction: TSQLTransaction; ASQL: String;
+      AParams: TParams); override;
+    procedure UnPrepareStatement(ACursor: TSQLCursor); override;
+  public
+    constructor Create(AOwner: TComponent; ATrace: TCDTrace); reintroduce;
+  end;
+
+  { TCDTracedMySQL }
+
+  TCDTracedMySQL = class(TMySQL57Connection)
+  private
+    FTrace: TCDTrace;
+  protected
+    procedure Execute(ACursor: TSQLCursor; ATransaction: TSQLTransaction; AParams: TParams); override;
+    function Fetch(ACursor: TSQLCursor): Boolean; override;
+    procedure PrepareStatement(ACursor: TSQLCursor; ATransaction: TSQLTransaction; ASQL: String;
+      AParams: TParams); override;
+    procedure UnPrepareStatement(ACursor: TSQLCursor); override;
+  public
+    constructor Create(AOwner: TComponent; ATrace: TCDTrace); reintroduce;
+  end;
+
+constructor TCDTracedPostgreSQL.Create(AOwner: TComponent; ATrace: TCDTrace);
+begin
+  FTrace := ATrace;
+  inherited Create(AOwner);
+end;
+
+{$macro on}
+{$define CDTraced := TCDTracedPostgreSQL}
+{$I CraftDAC.Trace.inc}
+
+constructor TCDTracedFirebird.Create(AOwner: TComponent; ATrace: TCDTrace);
+begin
+  FTrace := ATrace;
+  inherited Create(AOwner);
+end;
+
+{$macro on}
+{$define CDTraced := TCDTracedFirebird}
+{$I CraftDAC.Trace.inc}
+
+constructor TCDTracedMySQL.Create(AOwner: TComponent; ATrace: TCDTrace);
+begin
+  FTrace := ATrace;
+  inherited Create(AOwner);
+end;
+
+{$macro on}
+{$define CDTraced := TCDTracedMySQL}
+{$I CraftDAC.Trace.inc}
 
 constructor TCDNativePostgreSQL.Create(AOwner: TComponent);
 begin
@@ -330,7 +405,7 @@ end;
 
 function TCDPostgreSQLDriver.CreateNative(AOwner: TComponent): TSQLConnection;
 begin
-  Result := TCDNativePostgreSQL.Create(AOwner);
+  Result := TCDTracedPostgreSQL.Create(AOwner, Trace);
 end;
 
 function TCDPostgreSQLDriver.LibraryNames: TStringArray;
@@ -408,7 +483,7 @@ end;
 
 function TCDFirebirdDriver.CreateNative(AOwner: TComponent): TSQLConnection;
 begin
-  Result := TCDNativeFirebird.Create(AOwner);
+  Result := TCDTracedFirebird.Create(AOwner, Trace);
 end;
 
 function TCDFirebirdDriver.LibraryNames: TStringArray;
@@ -491,7 +566,7 @@ end;
 
 function TCDMySQLDriver.CreateNative(AOwner: TComponent): TSQLConnection;
 begin
-  Result := TMySQL57Connection.Create(AOwner);
+  Result := TCDTracedMySQL.Create(AOwner, Trace);
   // A DLL do MariaDB diz uma versão só dela, que o conector não conhece
   TMySQL57Connection(Result).SkipLibraryVersionCheck := True;
 end;

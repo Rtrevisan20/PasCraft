@@ -14,7 +14,7 @@ unit CraftDAC.Driver;
 interface
 
 uses
-  Classes, SysUtils, DB, sqldb;
+  Classes, SysUtils, DB, sqldb, CraftDAC.Trace;
 
 type
   TCDErrorKind = (
@@ -85,7 +85,12 @@ type
   { TCDDriver }
 
   TCDDriver = class
+  private
+    FTrace: TCDTrace;
   public
+    constructor Create;
+    destructor Destroy; override;
+    property Trace: TCDTrace read FTrace;
     function CreateNative(AOwner: TComponent): TSQLConnection; virtual; abstract;
     // Antes de abrir: acha a DLL, confere as opções e as passa ao conector.
     procedure Prepare(ANative: TSQLConnection; const ASettings: TCDSettings); virtual; abstract;
@@ -536,6 +541,18 @@ begin
 end;
 
 { TCDDriver }
+
+constructor TCDDriver.Create;
+begin
+  inherited Create;
+  FTrace := TCDTrace.Create;
+end;
+
+destructor TCDDriver.Destroy;
+begin
+  FTrace.Free;
+  inherited Destroy;
+end;
 
 procedure TCDDriver.PrepareTransaction(ATransaction: TSQLTransaction);
 begin

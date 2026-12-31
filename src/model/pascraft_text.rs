@@ -77,6 +77,8 @@ pub struct TextBuffer {
     moves: Vec<Move>,
     /// As linhas em que uma rotina recolhida começa.
     pub folded: Vec<usize>,
+    /// O número de cada bookmark, de 0 a 9, e a linha dele.
+    pub bookmarks: Vec<(u8, usize)>,
     crlf: bool,
     bom: bool,
     /// O código do FPC e do Lazarus abre só para leitura.
@@ -113,6 +115,7 @@ impl TextBuffer {
             dirty_from: 0,
             moves: Vec::new(),
             folded: Vec::new(),
+            bookmarks: Vec::new(),
             crlf,
             bom,
             read_only: false,
@@ -282,6 +285,7 @@ impl TextBuffer {
                 keeps_last: !self.lines[end.line][end.byte..].trim().is_empty(),
             };
             self.folded = self.folded.iter().filter_map(|line| change.apply(*line)).collect();
+            self.bookmarks.retain_mut(|(_, line)| change.apply(*line).map(|new| *line = new).is_some());
             self.moves.push(change);
         }
         let mut joined = self.lines[start.line][..start.byte].to_owned();
@@ -304,6 +308,48 @@ impl TextBuffer {
             self.move_to(Pos::new(from, self.lines[from].len()), false);
         }
         self.folded.push(from);
+    }
+
+    /// Põe um bookmark na linha do cursor. Se ele já está nela, tira.
+    pub fn toggle_bookmark(&mut self, number: u8) {
+        let here = (number, self.cursor.line);
+        let was = self.bookmarks.contains(&here);
+        self.bookmarks.retain(|(n, _)| *n != number);
+        if !was {
+            self.bookmarks.push(here);
+        }
+    }
+
+    /// Leva o cursor ao bookmark. Falso se ele não existe neste arquivo.
+    pub fn go_to_bookmark(&mut self, number: u8) -> bool {
+        let Some((_, line)) = self.bookmarks.iter().find(|(n, _)| *n == number).copied() else {
+            return false;
+        };
+        let start = self.lines.get(line).map_or(0, |text| text.len() - text.trim_start().len());
+        self.move_to(Pos::new(line, start), false);
+        true
+    }
+
+    /// A seleção, quando é um nome inteiro, como o de uma variável.
+    pub fn selected_name(&self) -> Option<&str> {
+        let (from, to) = self.selection().filter(|(from, to)| from.line == to.line)?;
+        let name = &self.lines[from.line][from.byte..to.byte];
+        let whole = self.word_at(from) == (from.byte..to.byte);
+        (whole && !name.starts_with(char::is_numeric)).then_some(name)
+    }
+
+    /// Quantos passos dá para desfazer.
+    pub fn steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Desfaz até sobrarem `steps` passos e troca as linhas a partir de `first`, como um passo só.
+    pub fn rewrite(&mut self, steps: usize, first: usize, lines: &[String]) {
+        while self.undo.len() > steps {
+            self.undo();
+        }
+        let last = first + lines.len() - 1;
+        self.replace(Pos::new(first, 0), Pos::new(last, usize::MAX), &lines.join("\n"));
     }
 
     /// Leva linhas marcadas para onde o código delas foi, e tira as de linhas apagadas. Vale para o
@@ -462,6 +508,7 @@ impl TextBuffer {
         steps.reverse();
         let follow = |line: usize| steps.iter().try_fold(line, |line, step| step.apply(line));
         let folded = self.folded.iter().filter_map(|line| follow(*line)).collect();
+        let bookmarks = self.bookmarks.iter().filter_map(|(n, line)| Some((*n, follow(*line)?))).collect();
         let cursor = self.cursor;
         let margin = |line: &str| line.len() - line.trim_start().len();
         let inside = cursor.byte.saturating_sub(margin(&self.lines[cursor.line]));
@@ -476,6 +523,7 @@ impl TextBuffer {
         let line = follow(cursor.line).unwrap_or(cursor.line).min(self.lines.len() - 1);
         self.moves.extend(steps);
         self.folded = folded;
+        self.bookmarks = bookmarks;
         self.move_to(Pos::new(line, margin(&self.lines[line]) + inside), false);
     }
 

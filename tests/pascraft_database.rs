@@ -85,6 +85,12 @@ fn the_query_works_in_a_grid() {
 }
 
 #[test]
+fn the_monitor_passes_its_own_tests() {
+    let (text, total) = run("TesteMonitor", "monitor");
+    assert!(total >= 8, "{text}");
+}
+
+#[test]
 fn the_script_passes_its_own_tests() {
     let (text, total) = run("TesteScript", "script");
     assert!(total >= 17, "{text}");
@@ -638,7 +644,7 @@ fn project(name: &str) -> (Window, PathBuf) {
     window.run(Command::Open(dir.join("demo.lpi")));
     window.run(Command::ShowForm(true));
     assert_eq!(window.designer().load_error, None);
-    for class in ["TCDConnection", "TCDQuery", "TCDTable", "TCDMemTable", "TCDScript"] {
+    for class in ["TCDConnection", "TCDQuery", "TCDTable", "TCDMemTable", "TCDScript", "TCDMonitor"] {
         let item = window.designer().palette.iter().find(|i| i.class == class);
         assert!(item.is_some_and(|i| !i.visual && i.page == "CraftDAC"), "{class}");
     }

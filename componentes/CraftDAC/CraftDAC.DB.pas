@@ -18,7 +18,7 @@ unit CraftDAC.DB;
 interface
 
 uses
-  Classes, SysUtils, Variants, DB, BufDataset, sqldb, CraftDAC.Driver, CraftDAC.Changes, CraftDAC.SQLite,
+  Classes, SysUtils, Variants, DB, BufDataset, sqldb, CraftDAC.Driver, CraftDAC.Trace, CraftDAC.Changes, CraftDAC.SQLite,
   CraftDAC.Servers;
 
 type
@@ -128,6 +128,14 @@ type
     property DataSource stored False;
   end;
 
+  { TCDCommandListener }
+
+  // Quem acompanha os comandos de uma conexão, como o TCDMonitor
+  TCDCommandListener = class(TComponent)
+  protected
+    procedure CommandDone(const ACommand: TCDMonitorCommand); virtual; abstract;
+  end;
+
   { TCDConnection }
 
   TCDConnection = class(TComponent)
@@ -135,6 +143,7 @@ type
     FDatabase: TCDDatabaseKind;
     FDriver: TCDDriver;
     FLevel: Integer;
+    FListeners: TFPList;
     FNative: TSQLConnection;
     FOnConnectionLost: TNotifyEvent;
     FOnLog: TCDLogEvent;
@@ -146,6 +155,7 @@ type
     FTransaction: TSQLTransaction;
     FWantConnected: Boolean;
     procedure CheckClosed(const AProperty: String);
+    procedure CommandDone(const ACommand: TCDMonitorCommand);
     procedure CreateDriver;
     procedure FreeDriver;
     function GetConnected: Boolean;
@@ -160,6 +170,7 @@ type
     procedure SetServer(AValue: TCDServerOptions);
     procedure SetSQLite(AValue: TCDSQLiteOptions);
     procedure SetUserName(const AValue: String);
+    procedure WatchCommands;
   protected
     procedure Loaded; override;
     // Confirma ou desfaz o que um comando fez fora de uma transação
@@ -187,6 +198,8 @@ type
     procedure Commit;
     procedure Rollback;
     function InTransaction: Boolean;
+    procedure AddListener(AListener: TCDCommandListener);
+    procedure RemoveListener(AListener: TCDCommandListener);
     // 0 fora de uma transação, 1 dentro dela, 2 ou mais nos pontos de retorno
     property TransactionLevel: Integer read FLevel;
   published
@@ -1201,6 +1214,7 @@ constructor TCDConnection.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FQueries := TFPList.Create;
+  FListeners := TFPList.Create;
   FSQLite := TCDSQLiteOptions.Create;
   FServer := TCDServerOptions.Create;
   CreateDriver;
@@ -1217,6 +1231,7 @@ begin
   FServer.Free;
   FSQLite.Free;
   FQueries.Free;
+  FListeners.Free;
   inherited Destroy;
 end;
 
@@ -1232,6 +1247,38 @@ begin
   FNative := FDriver.CreateNative(nil);
   FNative.Transaction := FTransaction;
   SetOnLog(FOnLog);
+  WatchCommands;
+end;
+
+// Sem ninguém acompanhando, nada é medido
+procedure TCDConnection.WatchCommands;
+begin
+  if FListeners.Count > 0 then
+    FDriver.Trace.OnCommand := @CommandDone
+  else
+    FDriver.Trace.OnCommand := nil;
+end;
+
+procedure TCDConnection.CommandDone(const ACommand: TCDMonitorCommand);
+var
+  I: Integer;
+begin
+  for I := FListeners.Count - 1 downto 0 do
+    if I < FListeners.Count then
+      TCDCommandListener(FListeners[I]).CommandDone(ACommand);
+end;
+
+procedure TCDConnection.AddListener(AListener: TCDCommandListener);
+begin
+  if FListeners.IndexOf(AListener) < 0 then
+    FListeners.Add(AListener);
+  WatchCommands;
+end;
+
+procedure TCDConnection.RemoveListener(AListener: TCDCommandListener);
+begin
+  FListeners.Remove(AListener);
+  WatchCommands;
 end;
 
 procedure TCDConnection.FreeDriver;
@@ -1383,20 +1430,26 @@ end;
 function TCDConnection.Execute(const ASQL: String): Integer;
 var
   Query: TCDQuery;
+  Start: Int64;
 begin
   if (FLevel = 0) and not CDHasSecondCommand(ASQL, FDriver.BackslashEscapes) then
   begin
     Open;
     try
+      Start := CDClock;
       if not FTransaction.Active and FDriver.RunOutside(FNative, ASQL) then
       begin
+        FDriver.Trace.Add(mkCommand, ASQL, Start);
         if Assigned(FOnLog) then
           FOnLog(Self, ASQL);
         Exit(0);
       end;
     except
       on E: Exception do
+      begin
+        FDriver.Trace.Add(mkCommand, ASQL, Start, E.Message);
         Fail(E, ASQL);
+      end;
     end;
   end;
   Query := TCDQuery.Create(nil);
@@ -1426,11 +1479,17 @@ begin
 end;
 
 procedure TCDConnection.StartTransaction;
+var
+  Start: Int64;
 begin
   Open;
+  Start := CDClock;
   try
     if FLevel = 0 then
-      FTransaction.StartTransaction
+    begin
+      FTransaction.StartTransaction;
+      FDriver.Trace.Add(mkStart, 'START TRANSACTION', Start);
+    end
     else
       FNative.ExecuteDirect('SAVEPOINT pascraft_' + IntToStr(FLevel), FTransaction);
   except
@@ -1441,18 +1500,28 @@ begin
 end;
 
 procedure TCDConnection.Commit;
+var
+  Start: Int64;
 begin
   if FLevel = 0 then
     raise ECDDatabaseError.Create(ekTransaction, 'Não há transação para confirmar');
+  Start := CDClock;
   try
     if FLevel = 1 then
-      FTransaction.Commit
+    begin
+      FTransaction.Commit;
+      FDriver.Trace.Add(mkCommit, 'COMMIT', Start);
+    end
     else
       FNative.ExecuteDirect('RELEASE SAVEPOINT pascraft_' + IntToStr(FLevel - 1), FTransaction);
   except
     // A transação continua aberta: dá para corrigir e tentar de novo, ou desfazer
     on E: Exception do
+    begin
+      if FLevel = 1 then
+        FDriver.Trace.Add(mkCommit, 'COMMIT', Start, E.Message);
       Fail(E, '');
+    end;
   end;
   Dec(FLevel);
 end;
@@ -1460,12 +1529,17 @@ end;
 procedure TCDConnection.Rollback;
 var
   Point: String;
+  Start: Int64;
 begin
   if FLevel = 0 then
     raise ECDDatabaseError.Create(ekTransaction, 'Não há transação para desfazer');
+  Start := CDClock;
   try
     if FLevel = 1 then
-      FTransaction.Rollback
+    begin
+      FTransaction.Rollback;
+      FDriver.Trace.Add(mkRollback, 'ROLLBACK', Start);
+    end
     else
     begin
       Point := 'pascraft_' + IntToStr(FLevel - 1);

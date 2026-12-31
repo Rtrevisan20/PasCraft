@@ -15,6 +15,8 @@ pub struct OpenedFile {
     pub byte: usize,
     /// Mostrava o formulário, e não o código.
     pub form: bool,
+    /// O número e a linha de cada bookmark.
+    pub bookmarks: Vec<(u8, usize)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

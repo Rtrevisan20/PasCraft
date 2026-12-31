@@ -11,6 +11,7 @@ use eframe::egui::{
 use super::pascraft_completion_view::PasCraftCompletionView;
 use crate::model::pascraft_call::ASSIGN;
 use super::pascraft_edit_menu as menu;
+use super::pascraft_icons::{self as icons, Tool};
 use super::{pascraft_minimap_view as minimap, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_workspace::{Command, Document};
@@ -22,6 +23,7 @@ use crate::model::pascraft_missing::Fix;
 use crate::model::pascraft_options::EditorOptions;
 use crate::model::pascraft_search::Query;
 use crate::model::pascraft_shortcuts::{Shortcut, Shortcuts};
+use crate::model::pascraft_sync::SyncEdit;
 use crate::model::pascraft_templates::{Expansion, Template, all, expand, insert, word_start};
 use crate::model::pascraft_text::{Pos, TextBuffer};
 use crate::model::pascraft_wrap::{Rows, Segment, segment_of, segments};
@@ -156,6 +158,18 @@ pub struct PasCraftEditorView {
     still: (Option<(u64, u64, Pos)>, f64),
     /// Giro da roda que ainda não completou um passo.
     wheel: f32,
+    /// As linhas em que mudar um nome muda os iguais, e o arquivo delas.
+    sync: Option<(u64, SyncEdit)>,
+    /// Ctrl+K foi usado: o próximo número põe um bookmark.
+    marking: bool,
+    /// O número já foi usado, mas o texto dele ainda vai chegar.
+    skip_text: bool,
+}
+
+/// O número de uma tecla, também no teclado numérico.
+fn digit(key: Key) -> Option<u8> {
+    let name = key.name().as_bytes();
+    (name.len() == 1 && name[0].is_ascii_digit()).then(|| name[0] - b'0')
 }
 
 /// A cor de um trecho. Mais apagada, se um `{$IFDEF}` o deixa fora do programa.
@@ -389,7 +403,9 @@ impl PasCraftEditorView {
                 let response = ui.interact(area.intersect(clip), id, Sense::click_and_drag());
                 let in_gutter = |pos: Pos2| pos.x < clip.left() + gutter - GUTTER_PADDING / 2.0;
                 if response.hovered() && !response.hover_pos().is_some_and(in_gutter) {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                    let link = response.hover_pos().and_then(|pos| self.link(ui, document, pos - text, row));
+                    let icon = if link.is_some() { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Text };
+                    ui.ctx().set_cursor_icon(icon);
                 }
                 // Um clique na margem não move o cursor
                 let on_gutter = ui.input(|i| i.pointer.press_origin()).is_some_and(in_gutter);
@@ -398,9 +414,13 @@ impl PasCraftEditorView {
                 {
                     let row = ((pos.y - text.y) / row).max(0.0) as usize;
                     let line = self.rows.line_at(row).0;
+                    let on_mark = pos.x < clip.left() + GUTTER_MARKS * 2.0;
                     let on_box = pos.x > clip.left() + gutter - GUTTER_FOLDS - 3.0;
                     if options.folding && on_box && self.blocks.1.fold_at(line).is_some() {
                         self.requests.command = Some(Command::ToggleFold(Some(line)));
+                    } else if on_mark && self.sync_line(document) == Some(line) {
+                        self.toggle_sync(document);
+                        response.request_focus();
                     } else {
                         self.requests.breakpoint = Some(line);
                     }
@@ -444,7 +464,7 @@ impl PasCraftEditorView {
                                 tab: true,
                                 horizontal_arrows: true,
                                 vertical_arrows: true,
-                                escape: self.completion.is_some(),
+                                escape: self.completion.is_some() || self.sync.is_some(),
                             },
                         );
                     });
@@ -452,12 +472,26 @@ impl PasCraftEditorView {
                     moved |= self.keyboard(ui, document, page, options, marks.templates);
                 }
 
+                if self.sync.as_mut().is_some_and(|(id, sync)| *id != document.id || !sync.update(&mut document.buffer)) {
+                    self.sync = None;
+                }
                 self.update_rows(document);
                 let caret_on = response.has_focus() && self.caret_on(ui, document);
                 let fixed = self.paint(ui, document, text, row, gutter, caret_on, marks, options);
                 if fixed.is_some() {
                     self.requests.command = fixed;
                     response.request_focus();
+                }
+                let on_sync = |pos: &Pos2| {
+                    let line = self.rows.line_at(((pos.y - text.y) / row).max(0.0) as usize).0;
+                    pos.x < clip.left() + GUTTER_MARKS * 2.0 && self.sync_line(document) == Some(line)
+                };
+                if response.hover_pos().filter(on_sync).is_some() {
+                    let text = match self.sync {
+                        Some(_) => "Terminar a edição conjunta (Esc)",
+                        None => "Editar junto os nomes iguais da seleção",
+                    };
+                    response.clone().on_hover_text_at_pointer(text);
                 }
                 if !response.hover_pos().is_some_and(in_gutter) {
                     self.hover(ui, &response, document, text, row, marks);
@@ -567,6 +601,87 @@ impl PasCraftEditorView {
         }
     }
 
+    /// O nome sob o mouse, com Ctrl apertado: um clique vai até a declaração dele.
+    fn link(&self, ui: &Ui, document: &Document, at: Vec2, row: f32) -> Option<(usize, std::ops::Range<usize>)> {
+        let line = (at.y / row).max(0.0) as usize;
+        let ctrl = ui.input(|i| i.modifiers.command);
+        if !ctrl || document.language != Language::Pascal || line >= self.rows.total() {
+            return None;
+        }
+        let Hit { pos, near } = self.hit(ui, document, at.x, line);
+        let word = document.buffer.word_at(pos);
+        let name = &document.buffer.lines()[pos.line][word.clone()];
+        (near && name.starts_with(|c: char| c.is_alphabetic() || c == '_')).then_some((pos.line, word))
+    }
+
+    /// Onde fica o botão da edição conjunta: ela está ligada, ou há mais de uma linha selecionada.
+    fn sync_line(&self, document: &Document) -> Option<usize> {
+        if let Some((_, sync)) = self.sync.as_ref().filter(|(id, _)| *id == document.id) {
+            return Some(sync.first);
+        }
+        let ok = document.language == Language::Pascal && !document.buffer.read_only;
+        let (from, to) = document.buffer.selection().filter(|_| ok)?;
+        (from.line < to.line).then_some(from.line)
+    }
+
+    fn toggle_sync(&mut self, document: &mut Document) {
+        if self.sync.take().is_some() {
+            return;
+        }
+        let Some((from, _)) = document.buffer.selection() else { return };
+        let state = state_at(document, from.line);
+        self.completion = None;
+        self.sync = SyncEdit::start(&mut document.buffer, state).map(|sync| (document.id, sync));
+    }
+
+    /// Tab, Esc e o desfazer mudam de sentido durante a edição conjunta. Verdadeiro: a tecla foi usada.
+    fn sync_key(&mut self, event: &Event, buffer: &mut TextBuffer) -> bool {
+        let Some((_, sync)) = &mut self.sync else { return false };
+        let Event::Key { key, pressed: true, modifiers, .. } = event else { return false };
+        match key {
+            // Outra tecla no mesmo quadro pode ter mudado o texto
+            Key::Tab if !modifiers.command && sync.update(buffer) => sync.next(buffer, modifiers.shift),
+            Key::Escape => {
+                self.sync = None;
+                buffer.move_to(buffer.cursor(), false);
+                true
+            }
+            Key::Z | Key::Y if modifiers.command => {
+                sync.update(buffer);
+                self.sync = None;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Ctrl+K e um número põe um bookmark, e Ctrl e o número vai até ele. Verdadeiro: a tecla foi usada.
+    fn bookmark_key(&mut self, event: &Event, buffer: &mut TextBuffer) -> bool {
+        match event {
+            Event::Text(_) if std::mem::take(&mut self.skip_text) => true,
+            Event::Key { key, pressed: true, modifiers, .. } => {
+                self.skip_text = false;
+                let marking = std::mem::take(&mut self.marking);
+                match digit(*key) {
+                    Some(number) if marking || modifiers.command && modifiers.shift && !modifiers.alt => {
+                        buffer.toggle_bookmark(number);
+                        self.skip_text = !modifiers.command;
+                        true
+                    }
+                    Some(number) if modifiers.command && !modifiers.alt => {
+                        buffer.go_to_bookmark(number);
+                        true
+                    }
+                    _ => {
+                        self.marking = *key == Key::K && modifiers.command && !modifiers.shift && !modifiers.alt;
+                        self.marking
+                    }
+                }
+            }
+            _ => false,
+        }
+    }
+
     fn mouse(
         &mut self,
         ui: &Ui,
@@ -629,6 +744,10 @@ impl PasCraftEditorView {
         let indent = options.indent;
         let mut moved = false;
         for event in ui.input(|i| i.events.clone()) {
+            if self.bookmark_key(&event, &mut document.buffer) {
+                moved = true;
+                continue;
+            }
             if let Some(list) = &mut self.completion {
                 let (used, open) = list.key(&event, document);
                 if !open {
@@ -646,6 +765,10 @@ impl PasCraftEditorView {
                 }
             }
             let buffer = &mut document.buffer;
+            if self.sync_key(&event, buffer) {
+                moved = true;
+                continue;
+            }
             if self.type_over(&event, buffer) {
                 moved = true;
                 continue;
@@ -901,6 +1024,14 @@ impl PasCraftEditorView {
         let cursor = document.buffer.cursor();
         let selection = document.buffer.selection();
         let search = marks.search.map(Query::matcher);
+        let same = document.buffer.selected_name().map(|name| {
+            Query { text: name.to_owned(), whole_word: true, ..Default::default() }.matcher()
+        });
+        let sync = self.sync.as_ref().map(|(_, sync)| sync);
+        let places = sync.map(SyncEdit::places).unwrap_or_default();
+        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|pos| text_clip.contains(*pos));
+        let link = mouse.and_then(|pos| self.link(ui, document, pos - text, row));
+        let sync_line = self.sync_line(document);
         if marks.line_changes {
             let Document { changes, buffer, .. } = document;
             changes.update(buffer.lines(), buffer.revision);
@@ -923,6 +1054,8 @@ impl PasCraftEditorView {
             let band = Rect::from_min_size(pos2(clip.left(), top), vec2(clip.width(), height));
             if marks.execution == Some(index) {
                 shapes.push(egui::Shape::rect_filled(band, 0.0, theme::execution()));
+            } else if sync.is_some_and(|s| (s.first..=s.last).contains(&index)) {
+                // A faixa delas vem depois do laço, inteira
             } else if index == cursor.line && selection.is_none() && options.current_line {
                 shapes.push(egui::Shape::rect_filled(band, 0.0, theme::current_line()));
             }
@@ -930,6 +1063,7 @@ impl PasCraftEditorView {
             let galley = layout(ui, &self.font, index, line, state, document);
             let offset = (row - galley.size().y) / 2.0;
             let found = search.as_ref().map(|s| s.matches(line)).unwrap_or_default();
+            let same = same.as_ref().map(|s| s.matches(line)).unwrap_or_default();
             let cursor_part = segment_of(&parts, cursor.byte);
             let mut severity = None;
             for problem in document.problems.iter().filter(|p| p.line == index + 1) {
@@ -948,6 +1082,27 @@ impl PasCraftEditorView {
                         let rect = Rect::from_min_max(pos2(from, top), pos2(to, top + row));
                         code.rect_filled(rect, 2.0, theme::warning().gamma_multiply(0.3));
                     }
+                }
+                for range in &same {
+                    let (from, to) = (x(range.start), x(range.end));
+                    if to > from {
+                        let rect = Rect::from_min_max(pos2(from, top), pos2(to, top + row));
+                        code.rect_filled(rect, 0.0, theme::added().gamma_multiply(0.45));
+                    }
+                }
+                for ((_, range), now) in places.iter().filter(|((line, _), _)| *line == index) {
+                    let (from, to) = (x(range.start), x(range.end));
+                    if to > from {
+                        if *now {
+                            let rect = Rect::from_min_max(pos2(from, top), pos2(to, top + row));
+                            code.rect_filled(rect, 0.0, theme::selection());
+                        }
+                        code.hline(from..=to, top + row - 1.5, egui::Stroke::new(1.0, theme::accent()));
+                    }
+                }
+                if let Some((_, range)) = link.as_ref().filter(|(line, _)| *line == index) {
+                    let stroke = egui::Stroke::new(1.0, theme::accent());
+                    code.hline(x(range.start)..=x(range.end), top + row - 1.5, stroke);
                 }
                 if let Some((from, to)) = selection
                     && (from.line..=to.line).contains(&index)
@@ -1033,10 +1188,22 @@ impl PasCraftEditorView {
             if let Some((_, valid)) = marks.breakpoints.iter().find(|(line, _)| *line == index) {
                 let center = pos2(clip.left() + GUTTER_MARKS, top + row / 2.0);
                 if *valid {
-                    painter.circle_filled(center, 5.0, theme::error());
+                    let marked = document.buffer.bookmarks.iter().any(|(_, line)| *line == index);
+                    painter.circle_filled(center, if marked { 8.0 } else { 5.0 }, theme::error());
                 } else {
                     painter.circle_stroke(center, 4.5, egui::Stroke::new(1.5, theme::line_number()));
                 }
+            }
+            let mark = Rect::from_center_size(pos2(clip.left() + GUTTER_MARKS, top + row / 2.0), Vec2::splat(14.0));
+            if let Some((number, _)) = document.buffer.bookmarks.iter().find(|(_, line)| *line == index) {
+                // Sobre um ponto de parada, a borda vermelha dele continua aparecendo
+                painter.rect_filled(mark.shrink(1.5), 2.0, theme::warning());
+                let font = FontId::monospace(10.0);
+                painter.text(mark.center(), Align2::CENTER_CENTER, number, font, theme::background());
+            }
+            if sync_line == Some(index) {
+                painter.rect_filled(mark, 2.0, theme::background());
+                icons::tool(&painter, mark, Tool::SyncEdit);
             }
             if !options.line_numbers {
                 continue;
@@ -1053,6 +1220,13 @@ impl PasCraftEditorView {
                     None => theme::line_number(),
                 },
             );
+        }
+        if let Some(sync) = sync {
+            // Em um retângulo só, para não aparecer um risco entre as linhas
+            let y = |line: usize| text.y + self.rows.first(line) as f32 * row;
+            let below = if sync.last + 1 < count { y(sync.last + 1) } else { text.y + self.rows.total() as f32 * row };
+            let band = Rect::from_x_y_ranges(clip.x_range(), y(sync.first)..=below);
+            shapes.insert(0, egui::Shape::rect_filled(band, 0.0, theme::selection().gamma_multiply(0.4)));
         }
         painter.set(bands, egui::Shape::Vec(shapes));
         let middle = |line: usize| text.y + (self.rows.first(line) as f32 + 0.5) * row;

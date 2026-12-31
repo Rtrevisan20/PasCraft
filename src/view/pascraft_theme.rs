@@ -7,7 +7,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Stroke};
 
 use crate::model::pascraft_changes::LineChange;
-use crate::model::pascraft_fonts::font_info;
+use crate::model::pascraft_fonts::{font_info, is_light};
 use crate::model::pascraft_highlight::Kind;
 use crate::model::pascraft_messages::Severity;
 use crate::model::pascraft_options::{Palette, Rgb};
@@ -15,6 +15,7 @@ use crate::model::pascraft_options::{Palette, Rgb};
 thread_local! {
     /// As cores em uso. Só a thread da janela desenha.
     static COLORS: Cell<Palette> = const { Cell::new(Palette::DARK) };
+    static LIGHT_FONT: Cell<bool> = const { Cell::new(false) };
 }
 
 fn color(rgb: Rgb) -> Color32 {
@@ -138,8 +139,10 @@ pub fn apply_font(ctx: &egui::Context, file: Option<&Path>) -> Result<(), String
     // O egui encerra o programa ao receber uma fonte inválida
     let chosen = file.map(|file| (file, std::fs::read(file).ok().filter(|d| font_info(d).is_some())));
     let mut result = Ok(());
+    LIGHT_FONT.set(false);
     match chosen {
         Some((_, Some(data))) => {
+            LIGHT_FONT.set(is_light(&data));
             fonts.font_data.insert("editor".into(), Arc::new(FontData::from_owned(data)));
             family.insert(0, "editor".into());
         }
@@ -149,7 +152,18 @@ pub fn apply_font(ctx: &egui::Context, file: Option<&Path>) -> Result<(), String
         None => {}
     }
     ctx.set_fonts(fonts);
+    ctx.all_styles_mut(set_thickness);
     result
+}
+
+/// No tema escuro o egui engrossa as letras, e uma fonte Light ficava igual à normal.
+fn set_thickness(style: &mut egui::Style) {
+    let usual = if is_dark() { egui::Visuals::dark() } else { egui::Visuals::light() };
+    let function = match LIGHT_FONT.get() {
+        true => egui::epaint::FontColorTransferFunction::Off,
+        false => usual.text_options.color_transfer_function,
+    };
+    style.visuals.text_options.color_transfer_function = function;
 }
 
 pub fn apply_colors(ctx: &egui::Context, palette: Palette) {
@@ -188,6 +202,7 @@ pub fn apply_colors(ctx: &egui::Context, palette: Palette) {
     // O egui avisa o Windows, que muda a barra de título
     ctx.set_theme(theme);
     ctx.set_visuals_of(theme, visuals);
+    ctx.all_styles_mut(set_thickness);
     ctx.all_styles_mut(|style| {
         style.spacing.button_padding = egui::vec2(8.0, 4.0);
         style.spacing.interact_size.y = 24.0;

@@ -224,3 +224,142 @@ fn talks_to_the_clipboard_of_windows() {
     let lock = include_str!("../Cargo.lock");
     assert!(lock.contains("name = \"arboard\"") && lock.contains("name = \"webbrowser\""));
 }
+
+const NAMES: &str = "program a;\nvar\n  Nome, Outro: String;\nbegin\n  Nome := Outro;\n  Outro := Nome;\n  // Nome\n  Nomes := 1;\nend.\n";
+
+fn names(name: &str) -> (Window, std::path::PathBuf) {
+    let dir = temp_dir(name);
+    let file = dir.join("teste.pas");
+    std::fs::write(&file, NAMES).unwrap();
+    let mut window = Window::open(file);
+    window.settle();
+    let start = window.code_at(0, 0);
+    window.click(start);
+    (window, dir)
+}
+
+/// Os retângulos cheios com a cor dos nomes iguais ao selecionado.
+fn same_names(window: &mut Window) -> usize {
+    let color = pascraft::view::pascraft_theme::added().gamma_multiply(0.45);
+    let mut output = window.frame_output(vec![]);
+    output.textures_delta.clear();
+    let is = |s: &&eframe::egui::epaint::ClippedShape| matches!(&s.shape, eframe::egui::Shape::Rect(r) if r.fill == color);
+    output.shapes.iter().filter(is).count()
+}
+
+#[test]
+fn a_double_click_shows_the_equal_names() {
+    let (mut window, dir) = names("nomes iguais");
+    assert_eq!(same_names(&mut window), 0);
+    let at = window.code_at(4, 4);
+    window.double_click(at);
+    assert_eq!(selected(&window), (4, "Nome".into()));
+    // Nomes é outro nome
+    assert_eq!(same_names(&mut window), 4);
+    window.key(Key::ArrowRight);
+    assert_eq!(same_names(&mut window), 0);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn bookmarks_come_and_go() {
+    let (mut window, dir) = names("bookmarks");
+    let at = window.code_at(4, 4);
+    window.click(at);
+    window.key_with(Key::K, Modifiers::COMMAND);
+    // O número chega como tecla e como texto, e não pode ir para o código
+    window.frame(vec![
+        eframe::egui::Event::Key {
+            key: Key::Num1,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        },
+        eframe::egui::Event::Text("1".into()),
+    ]);
+    assert_eq!(window.code().replace("\r\n", "\n"), NAMES);
+    assert_eq!(window.document().buffer.bookmarks, [(1, 4)]);
+    window.key_with(Key::K, Modifiers::COMMAND);
+    let at = window.code_at(6, 0);
+    window.click(at);
+    window.key_with(Key::K, Modifiers::COMMAND);
+    window.key_with(Key::Num2, Modifiers::COMMAND);
+    // Uma linha nova no começo leva os dois junto
+    let at = window.code_at(0, 0);
+    window.click(at);
+    window.key(Key::Enter);
+    assert_eq!(window.document().buffer.bookmarks, [(1, 5), (2, 7)]);
+    window.key_with(Key::Num1, Modifiers::COMMAND);
+    assert_eq!(window.document().buffer.cursor(), Pos::new(5, 2));
+    window.type_text("9");
+    assert!(window.code().contains("  9Nome := Outro"), "{}", window.code());
+    // De novo no mesmo lugar tira
+    window.key_with(Key::K, Modifiers::COMMAND);
+    window.key(Key::Num1);
+    assert_eq!(window.document().buffer.bookmarks, [(2, 7)]);
+    window.key_with(Key::Num1, Modifiers::COMMAND);
+    assert_eq!(window.document().buffer.cursor().line, 5, "não existe mais");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ctrl_shows_a_hand_over_a_name() {
+    use eframe::egui::{CursorIcon, Event};
+    let (mut window, dir) = names("cursor");
+    let icon = |window: &mut Window, line, column, ctrl| {
+        let at = window.code_at(line, column) + eframe::egui::vec2(2.0, 0.0);
+        let modifiers = if ctrl { Modifiers::COMMAND } else { Modifiers::NONE };
+        let mut found = CursorIcon::Default;
+        for _ in 0..3 {
+            let mut output = window.frame_output(vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(at)]);
+            output.textures_delta.clear();
+            found = output.platform_output.cursor_icon;
+        }
+        found
+    };
+    assert_eq!(icon(&mut window, 4, 3, false), CursorIcon::Text);
+    assert_eq!(icon(&mut window, 4, 3, true), CursorIcon::PointingHand);
+    assert_eq!(icon(&mut window, 4, 60, true), CursorIcon::Text, "depois do fim da linha");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn edits_the_equal_names_together() {
+    let (mut window, dir) = names("edicao conjunta");
+    let from = window.code_at(4, 0);
+    window.click(from);
+    window.key_with(Key::ArrowDown, Modifiers::SHIFT);
+    window.key_with(Key::ArrowDown, Modifiers::SHIFT);
+    // O botão fica à esquerda dos números, na primeira linha da seleção
+    let (editor, next) = (window.code_at(4, 0), window.code_at(4, 1));
+    window.click(editor - eframe::egui::vec2(33.0 + 3.0 * (next.x - editor.x), 0.0));
+    assert_eq!(selected(&window), (4, "Nome".into()));
+    assert!(window.view.workspace.breakpoints.is_empty(), "o botão não põe um ponto de parada");
+    window.type_text("Cliente");
+    let code = window.code().replace("\r\n", "\n");
+    assert!(code.contains("  Cliente := Outro;\n  Outro := Cliente;\n  // Nome"), "{code}");
+    assert!(code.contains("Nome, Outro: String"), "{code}");
+    window.key(Key::Tab);
+    assert_eq!(selected(&window), (4, "Outro".into()));
+    window.type_text("X");
+    let code = window.code().replace("\r\n", "\n");
+    assert!(code.contains("  Cliente := X;\n  X := Cliente;"), "{code}");
+    // Fora das linhas ela termina, e escrever volta ao normal
+    let outside = window.code_at(6, 7);
+    window.click(outside);
+    let inside = window.code_at(4, 2);
+    window.click(inside);
+    window.type_text("a");
+    let code = window.code().replace("\r\n", "\n");
+    assert!(code.contains("  aCliente := X;\n  X := Cliente;"), "{code}");
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    window.key_with(Key::Z, Modifiers::COMMAND);
+    assert_eq!(window.code().replace("\r\n", "\n"), NAMES, "um passo para cada nome");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

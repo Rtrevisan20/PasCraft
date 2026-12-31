@@ -39,6 +39,14 @@
         <UnitName Value="CraftDAC.MemTable"/>
       </Item>
       <Item>
+        <Filename Value="CraftDAC.Monitor.pas"/>
+        <UnitName Value="CraftDAC.Monitor"/>
+      </Item>
+      <Item>
+        <Filename Value="CraftDAC.Trace.pas"/>
+        <UnitName Value="CraftDAC.Trace"/>
+      </Item>
+      <Item>
         <Filename Value="CraftDAC.Script.pas"/>
         <UnitName Value="CraftDAC.Script"/>
       </Item>

@@ -1310,6 +1310,7 @@ impl PasCraftWorkspace {
             line: d.buffer.cursor().line,
             byte: d.buffer.cursor().byte,
             form: d.show_form,
+            bookmarks: d.buffer.bookmarks.clone(),
         });
         ProjectState {
             project: self.project.as_ref().map(|p| p.file.clone()),
@@ -1343,6 +1344,9 @@ impl PasCraftWorkspace {
             document.show_form = file.form && document.form.is_some();
             let pos = document.buffer.clamp(Pos::new(file.line, file.byte));
             document.buffer.move_to(pos, false);
+            // O arquivo pode ter mudado com a IDE fechada
+            let lines = document.buffer.lines().len();
+            document.buffer.bookmarks = file.bookmarks.iter().copied().filter(|(_, line)| *line < lines).collect();
             document.restored = true;
             if state.active == Some(index) {
                 active = Some(document.id);

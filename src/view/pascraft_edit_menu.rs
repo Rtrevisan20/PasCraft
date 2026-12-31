@@ -46,6 +46,47 @@ pub fn text_items(ui: &mut Ui, buffer: &mut TextBuffer) -> bool {
         buffer.align_assignments();
         used = true;
     }
+    ui.separator();
+    used | bookmarks(ui, buffer)
+}
+
+/// Os bookmarks do arquivo, pelo número. Verdadeiro: um foi usado.
+fn bookmarks(ui: &mut Ui, buffer: &mut TextBuffer) -> bool {
+    let mut used = false;
+    let text = |number: u8, line: Option<usize>| match line {
+        Some(line) => format!("Bookmark {number}  (linha {})", line + 1),
+        None => format!("Bookmark {number}"),
+    };
+    let line_of = |buffer: &TextBuffer, number| buffer.bookmarks.iter().find(|(n, _)| *n == number).map(|b| b.1);
+    ui.menu_button("Pôr ou tirar um bookmark", |ui| {
+        for number in 0..10 {
+            let line = line_of(buffer, number);
+            let button = egui::Button::selectable(line.is_some(), text(number, line));
+            if ui.add(button.shortcut_text(format!("Ctrl+K+{number}"))).clicked() {
+                buffer.toggle_bookmark(number);
+                used = true;
+                ui.close();
+            }
+        }
+    });
+    let some = !buffer.bookmarks.is_empty();
+    ui.add_enabled_ui(some, |ui| {
+        ui.menu_button("Ir para o bookmark", |ui| {
+            for number in 0..10 {
+                let Some(line) = line_of(buffer, number) else { continue };
+                let button = egui::Button::new(text(number, Some(line))).shortcut_text(format!("Ctrl+{number}"));
+                if ui.add(button).clicked() {
+                    used = buffer.go_to_bookmark(number);
+                    ui.close();
+                }
+            }
+        });
+        if ui.button("Limpar os bookmarks").clicked() {
+            buffer.bookmarks.clear();
+            used = true;
+            ui.close();
+        }
+    });
     used
 }
 

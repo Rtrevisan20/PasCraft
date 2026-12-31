@@ -50,8 +50,21 @@
        guardar as mudanças pendentes no arquivo de `FileName`.
     7. **Valor inicial de um campo. Feito.** Fica em `DefaultExpression`, no Inspetor: um valor, ou `Date`, `Time`
        e `Now`. Vale no `TCDMemTable`, no `TCDQuery` e no `TCDTable`.
-    8. **`TCDMonitor`:** os comandos enviados e o tempo de cada um, a partir do `OnLog`.
+    8. **`TCDMonitor`. Feito.** Os comandos enviados, com os valores, os registros e o tempo de cada um. `MinTime`
+       mostra só os lentos e `FileName` guarda em um arquivo.
     - **Para o futuro:** `TCDStoredProc`, SQL Server e Oracle.
+    - **Melhorias pedidas em 31/12/2026**, feitas antes do passo 16:
+      1. **Editor. Feito.** Fonte Light mais fina no tema escuro, mão com Ctrl sobre um nome, nomes iguais marcados
+         com um duplo clique, edição conjunta dos nomes iguais da seleção e bookmarks de 0 a 9.
+      2. **Designer. Feito.** Vários componentes selecionados mudam de tamanho juntos, por qualquer alça.
+      3. **Painel do projeto. Feito.** Ícones próprios para o programa, uma unit e um formulário. Falta o do data module.
+      4. **Data module**, como no Delphi, para os componentes de banco.
+      5. **Projeto com um componente que não está instalado:** ao abrir, escolher entre tirar o componente do projeto
+         inteiro, instalar, abrindo a tela de pacotes, ou cancelar.
+      6. **Janela da compilação:** o projeto, a etapa, a unit atual, as linhas, o tempo, os erros, os avisos e as
+         dicas, com um botão de cancelar. O título diz se está compilando ou compilando tudo.
+      7. **Informação ao parar o mouse em um nome:** a declaração colorida, o comentário ou `<summary>` escrito acima
+         dela, a unit e a linha.
 16. **Componentes nativos do LMX.** Hoje há painel, rótulo, campo de texto e botão. A ordem depois da grade ainda pode mudar:
     1. **Grade ligada a dados**, testada com o `TCDMemTable`. As colunas são escolhidas no designer: campo, título, largura e só leitura.
     2. **Campo de texto completo:** o que faltar ao atual, como máscara, texto de ajuda e várias linhas, e a ligação com um campo da tabela.

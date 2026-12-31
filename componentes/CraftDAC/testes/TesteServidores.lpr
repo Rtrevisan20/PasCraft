@@ -12,7 +12,7 @@ program TesteServidores;
 
 uses
   Classes, SysUtils, Variants, DB, fpcunit, testregistry, consoletestrunner, CraftDAC.Driver,
-  CraftDAC.DB, CraftDAC.MemTable, CraftDAC.Script, CraftDAC.Table;
+  CraftDAC.DB, CraftDAC.MemTable, CraftDAC.Monitor, CraftDAC.Script, CraftDAC.Table;
 
 type
 
@@ -74,6 +74,7 @@ type
     procedure FieldsOfTheForm;
     procedure SavesTheChangesOfAMemoryTable;
     procedure SavesAnOrderWithItsItems;
+    procedure ShowsTheCommands;
   end;
 
   { TPostgreSQLTest }
@@ -391,6 +392,49 @@ begin
   AssertEquals(3.0, Q.FieldByName('n').AsFloat);
   AssertEquals(2, Q.ExecSQL('update pc_misto set f = :f', [1.25]));
   AssertEquals(1, Q.ExecSQL('delete from pc_misto where id = :id', [2]));
+end;
+
+procedure TServerTest.ShowsTheCommands;
+var
+  M: TCDMonitor;
+
+  procedure Expect(const AText: String);
+  begin
+    AssertEquals(M.Lines.Text, 1, M.Lines.Count);
+    AssertTrue(M.Lines[0], Pos(AText, M.Lines[0]) > 0);
+    M.Clear;
+  end;
+
+begin
+  M := TCDMonitor.Create(nil);
+  try
+    M.Connection := C;
+    Q.Open('select * from pc_cidade where id > :n order by id', [1]);
+    Expect('2 registros  select * from pc_cidade where id > :n order by id  [n=1]');
+    Q.Edit;
+    Q.FieldByName('nome').AsString := 'São Luís';
+    Q.Post;
+    M.Clear;
+    C.Execute('update pc_cidade set nome = :a where id = :b', ['Açu', 1]);
+    Expect('1 registro  update pc_cidade set nome = :a where id = :b  [a=''Açu'', b=1]');
+    C.StartTransaction;
+    C.Execute('delete from pc_cidade');
+    C.Rollback;
+    AssertEquals(M.Lines.Text, 3, M.Lines.Count);
+    AssertTrue(M.Lines[1], Pos('3 registros  delete from pc_cidade', M.Lines[1]) > 0);
+    M.Clear;
+    try
+      C.Execute('select nada from pc_cidade');
+      Fail('Aceitou');
+    except
+      on E: ECDDatabaseError do ;
+    end;
+    AssertEquals(M.Lines.Text, 1, M.Lines.Count);
+    AssertTrue(M.Lines[0], Pos('select nada from pc_cidade  ERRO: ', M.Lines[0]) > 0);
+  finally
+    M.Free;
+  end;
+  AssertEquals('Açu', Value('select nome from pc_cidade where id = 1'));
 end;
 
 procedure TServerTest.SavesAnOrderWithItsItems;

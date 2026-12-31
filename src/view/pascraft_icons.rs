@@ -251,7 +251,7 @@ pub const COMPONENTS: &[&str] = &[
     "THTMLBrowserHelpViewer", "TPopupNotifier", "TAsyncProcess", "TShellTreeView",
     "TShellListView", "TXMLPropStorage", "TIniPropStorage", "TJSONPropStorage", "TDataSource",
     "TMenuItem", "TTabSheet", "TToolButton", "TAction", "TCDConnection", "TCDQuery", "TCDMemTable",
-    "TCDScript", "TCDTable",
+    "TCDScript", "TCDTable", "TCDMonitor",
 ];
 
 /// O ícone de um componente, pelo nome da classe. Falso se ele não tem um desenho próprio.
@@ -702,6 +702,13 @@ fn draw(p: &Pen, name: &str) -> bool {
             p.line(&[(5.5, 11.5), (15.0, 11.5)], p.ink);
             p.line(&[(10.2, 8.5), (10.2, 14.5)], p.ink);
         }
+        // O banco e os batimentos dele em uma tela
+        "CDMonitor" => {
+            p.barrel(1.0, 1.0, 6.5, 9.0);
+            p.fill(3.5, 5.0, 12.0, 9.5, p.back);
+            p.frame(4.0, 5.5, 11.0, 8.5, p.ink);
+            p.line(&[(5.0, 10.0), (7.0, 10.0), (8.5, 7.3), (10.5, 12.3), (12.0, 10.0), (14.0, 10.0)], GREEN);
+        }
         // Uma folha com vários comandos, e o sinal de executar
         "CDScript" => {
             p.frame(1.5, 1.5, 9.5, 13.0, p.ink);
@@ -762,6 +769,10 @@ pub enum Tool {
     CompileAll,
     Platform,
     Folder,
+    Unit,
+    Form,
+    Program,
+    SyncEdit,
 }
 
 pub fn tool(painter: &Painter, rect: Rect, tool: Tool) {
@@ -792,6 +803,29 @@ pub fn tool(painter: &Painter, rect: Rect, tool: Tool) {
             p.fill(1.5, 4.0, 11.0, 2.8, BLUE);
         }
         Tool::Project => p.window(),
+        Tool::Unit => {
+            p.page();
+            for y in [7.0, 9.5, 12.0] {
+                p.line(&[(5.0, y), (11.0, y)], BLUE);
+            }
+        }
+        // Uma unit com uma janela na frente
+        Tool::Form => {
+            p.page();
+            p.fill(5.0, 6.0, 11.0, 9.5, p.back);
+            p.fill(5.5, 6.5, 10.0, 8.5, theme::background());
+            p.fill(5.5, 6.5, 10.0, 2.8, GREEN);
+            p.frame(5.5, 6.5, 10.0, 8.5, p.ink);
+        }
+        Tool::Program => {
+            p.page();
+            p.solid(&[(5.5, 6.5), (11.5, 10.0), (5.5, 13.5)], GREEN);
+        }
+        Tool::SyncEdit => {
+            p.frame(1.0, 1.0, 14.0, 14.0, BLUE);
+            p.line(&[(4.0, 12.0), (11.5, 4.5)], GREEN);
+            p.line(&[(7.0, 12.0), (12.0, 7.0)], GREEN);
+        }
         Tool::AddProject | Tool::RemoveProject => {
             p.frame(1.5, 2.5, 12.0, 9.5, ink());
             p.fill(1.5, 2.5, 12.0, 2.8, BLUE);
@@ -872,6 +906,7 @@ mod tests {
             assert!(component(&painter, rect, "TCDMemTable"));
             assert!(component(&painter, rect, "TCDScript"));
             assert!(component(&painter, rect, "TCDTable"));
+            assert!(component(&painter, rect, "TCDMonitor"));
             assert!(!component(&painter, rect, "TOutroPacote"));
         });
         output.textures_delta.clear();

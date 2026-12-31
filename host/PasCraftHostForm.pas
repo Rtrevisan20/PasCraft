@@ -448,6 +448,7 @@ begin
     if (FBase <> nil) and not Designed(Component, Foreign)
       and not SameText(Component.UnitName, 'CraftDAC.DB')
       and not SameText(Component.UnitName, 'CraftDAC.MemTable')
+      and not SameText(Component.UnitName, 'CraftDAC.Monitor')
       and not SameText(Component.UnitName, 'CraftDAC.Script')
       and not SameText(Component.UnitName, 'CraftDAC.Table') then
       raise EPasCraftHost.CreateFmt('%s é da LCL, e este projeto é só do LMX.', [AClass])
