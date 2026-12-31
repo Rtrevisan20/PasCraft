@@ -11,6 +11,7 @@ use pascraft::controller::pascraft_lazarus::lazarus_dir;
 use pascraft::model::pascraft_project::ProjectKind;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
+use pascraft::model::pascraft_packages::PackageFinder;
 
 /// Um pacote que ninguém compilou ainda, com uma unit que registra um componente.
 fn package(folder: &Path, name: &str, register: &str) -> PathBuf {
@@ -302,4 +303,14 @@ fn starts_with_the_common_packages() {
     assert!(window.view.workspace.packages.is_installed("SynEditDsgn"));
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// O projeto guarda onde o pacote de banco estava, e a IDE pode ter mudado de pasta.
+#[test]
+fn finds_the_database_package_after_a_move() {
+    let old = PathBuf::from("C:/pasta que não existe/PasCraftDatabase.lpk");
+    let packages = [("PasCraftDatabase".to_owned(), Some(old))];
+    let found = PackageFinder::for_user(&lazarus_dir()).resolve(&packages);
+    assert_eq!(found.warnings, Vec::<String>::new());
+    assert!(found.owners.contains_key("pascraftdb"), "{:?}", found.sources);
 }

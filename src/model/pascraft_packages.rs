@@ -99,6 +99,11 @@ impl PackageFinder {
         if let Some(file) = lmx_package() {
             finder.links.entry("lmx".into()).or_insert(file);
         }
+        // O projeto guarda o caminho do pacote de banco, e a IDE pode ter mudado de pasta
+        let database = own_packages().map(|own| own.join("banco").join(format!("{DATABASE}.lpk")));
+        if let Some(file) = database.filter(|f| f.is_file()) {
+            finder.links.entry(DATABASE.to_lowercase()).or_insert(file);
+        }
         finder
     }
 
