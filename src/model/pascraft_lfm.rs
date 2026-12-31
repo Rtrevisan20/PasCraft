@@ -59,6 +59,44 @@ fn end_of(lines: &[&str], start: usize, indent: usize) -> Option<usize> {
     Some(start + lines[start..].iter().position(is_end)?)
 }
 
+/// O nome e a classe de cada componente, sem o formulário e sem os frames, que são do projeto.
+pub fn components(lfm: &str) -> Vec<(&str, &str)> {
+    let frame = |line: &str| line.trim_start().starts_with("inline ");
+    let lines = lfm.lines().skip(1).filter(|line| !frame(line));
+    lines.filter_map(header).map(|h| (h.name, h.class)).collect()
+}
+
+/// Tira os componentes destas classes, com o que está dentro deles. Devolve o texto e os nomes de
+/// todos os que saíram.
+pub fn remove_classes(lfm: &str, classes: &[String]) -> (String, Vec<String>) {
+    let lines: Vec<&str> = lfm.split_inclusive('\n').collect();
+    let bare: Vec<&str> = lines.iter().map(|line| line.trim_end()).collect();
+    let (mut text, mut names) = (String::with_capacity(lfm.len()), Vec::new());
+    let mut index = 0;
+    while index < lines.len() {
+        let gone = header(bare[index])
+            .filter(|h| index > 0 && classes.iter().any(|c| c.eq_ignore_ascii_case(h.class)))
+            .and_then(|h| end_of(&bare, index, h.indent));
+        match gone {
+            Some(end) => {
+                names.extend(bare[index..=end].iter().filter_map(|l| header(l)).map(|h| h.name.to_owned()));
+                index = end;
+            }
+            None => text.push_str(lines[index]),
+        }
+        index += 1;
+    }
+    (text, names)
+}
+
+/// Tira as propriedades que apontam para estes componentes, como `DataSet = Doce1`.
+pub fn unlink(lfm: &str, names: &[String]) -> String {
+    let lost = |line: &str| {
+        property(line).is_some_and(|(_, _, value)| names.iter().any(|n| n.eq_ignore_ascii_case(value)))
+    };
+    lfm.split_inclusive('\n').filter(|line| !lost(line)).collect()
+}
+
 /// A classe de um formulário herdado de outro. None se ele não é herdado.
 pub fn inherited_class(lfm: &str) -> Option<&str> {
     let line = lfm.trim_start_matches('\u{feff}').lines().next()?;
@@ -287,6 +325,25 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn removes_a_class_with_what_is_inside() {
+        let classes = ["tpanel".to_owned(), "TForm1".to_owned()];
+        let (text, names) = remove_classes(FORM, &classes);
+        assert_eq!(names, ["Panel1", "Button1", "Grid1"]);
+        assert_eq!(
+            text,
+            "object Form1: TForm1\r\n  Left = 300\r\n  Caption = 'object X: TX'\r\n\
+             \x20 object PopupMenu1: TPopupMenu\r\n    Left = 90\r\n    Top = 90\r\n  end\r\nend\r\n"
+        );
+        let (text, names) = remove_classes(FORM, &["TPopupMenu".to_owned()]);
+        assert_eq!(names, ["PopupMenu1"]);
+        let text = unlink(&text, &names);
+        assert!(!text.contains("PopupMenu1") && text.contains("OnClick = Button1Click"), "{text}");
+        assert_eq!(remove_classes(FORM, &["TX".to_owned()]), (FORM.to_owned(), Vec::new()));
+        let all: Vec<_> = components(FORM).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(all, ["Panel1", "Button1", "Grid1", "PopupMenu1"]);
     }
 
     #[test]

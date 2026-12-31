@@ -331,6 +331,51 @@ pub fn add_packages(text: &str, packages: &[(String, Option<PathBuf>)]) -> Optio
     (new.len() == old.len() + missing.len()).then_some(result)
 }
 
+/// Tira pacotes da lista do .lpi, sem mexer no resto. None se não há o que tirar ou se o arquivo não
+/// tem a forma esperada.
+pub fn remove_packages(text: &str, names: &[String]) -> Option<String> {
+    let read = |text: &str| Some(Project::parse(text, Path::new("p.lpi"), Path::new("")).ok()?.packages);
+    let escape = |name: &String| {
+        let name = name.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+        format!("<packagename value=\"{}\"", name.to_lowercase())
+    };
+    let names: Vec<String> = names.iter().map(escape).collect();
+    let old = read(text)?;
+    let start = text.find("<RequiredPackages")?;
+    let end = start + text[start..].find("</RequiredPackages>")?;
+    let (mut section, mut kept, mut block) = (String::new(), 0, None);
+    for line in text[start..end].split_inclusive('\n') {
+        let bare = line.trim();
+        if bare.starts_with("<Item") {
+            block = Some(String::new());
+        }
+        let Some(item) = &mut block else {
+            section.push_str(line);
+            continue;
+        };
+        item.push_str(line);
+        if !bare.starts_with("</Item") {
+            continue;
+        }
+        let item = block.take()?;
+        if names.iter().any(|name| item.to_lowercase().contains(name)) {
+            continue;
+        }
+        // Os arquivos antigos numeram os itens
+        kept += 1;
+        let tag = bare.trim_start_matches("</").trim_end_matches('>');
+        match tag {
+            "Item" => section.push_str(&item),
+            _ => section.push_str(&item.replace(&format!("{tag}>"), &format!("Item{kept}>"))),
+        }
+    }
+    let section = section.replacen(&format!("Count=\"{}\"", old.len()), &format!("Count=\"{kept}\""), 1);
+    let result = format!("{}{section}{}", &text[..start], &text[end..]);
+    // Só vale se o resultado for lido como esperado
+    let new = read(&result)?;
+    (new.len() == kept && kept < old.len()).then_some(result)
+}
+
 /// O que um projeto novo é.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum ProjectKind {
@@ -827,6 +872,17 @@ mod tests {
         let (start, end) = (modern.find("    <RequiredP").unwrap(), modern.find("    <Units").unwrap());
         let none = format!("{}{}", &modern[..start], &modern[end..]);
         assert_eq!(read(&add_packages(&none, &new).unwrap()).len(), 2);
+
+        // Tirar é o contrário, nas duas formas
+        let gone = |name: &str| vec![name.to_owned()];
+        let added = add_packages(&modern, &new).unwrap();
+        assert_eq!(remove_packages(&added, &gone("a&b")).unwrap(), modern);
+        assert!(remove_packages(&modern, &gone("a&b")).is_none(), "ele não está lá");
+        let added = add_packages(&old, &new).unwrap();
+        assert_eq!(remove_packages(&added, &gone("A&B")).unwrap(), old);
+        let first = remove_packages(&added, &gone("LCL")).unwrap();
+        assert!(first.contains("Count=\"1\"") && first.contains("<Item1>") && !first.contains("Item2"), "{first}");
+        assert_eq!(read(&first)[0].0, "A&B");
     }
 
     #[test]

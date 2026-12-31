@@ -123,6 +123,105 @@ fn installs_uses_and_removes_a_package() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Um projeto que usa um componente que esta IDE não tem: a janela pergunta ao abrir.
+#[test]
+fn removes_a_missing_component_from_the_project() {
+    remove_missing("componente que falta", true);
+}
+
+#[test]
+fn removes_a_component_whose_package_is_gone() {
+    remove_missing("pacote que sumiu", false);
+}
+
+/// `here`: o pacote está no disco, só não está instalado.
+fn remove_missing(name: &str, here: bool) {
+    let dir = temp_dir(name);
+    let mut window = window(&dir);
+    install(&mut window, package(&dir.join("doce"), "Doce", "RegisterComponents('Doces', [TDoce]);")).unwrap();
+    window.add("TDoce", 40.0, 40.0);
+    window.set("Height", "100");
+    // Um botão dentro dele, e um rótulo que aponta para ele
+    window.add("TButton", 60.0, 60.0);
+    window.add("TLabel", 40.0, 200.0);
+    window.set("FocusControl", "Doce1");
+    let new = window.view.workspace.suggest_unit(true);
+    window.run(Command::NewUnit(new));
+    window.settle();
+    window.add("TDoce", 40.0, 40.0);
+    window.add("TEdit", 40.0, 200.0);
+    window.run(Command::SaveAll { overwrite: true });
+    let project = window.view.workspace.project.as_ref().unwrap().clone();
+    let read = |name: &str| std::fs::read_to_string(project.folder().join(name)).unwrap();
+    assert!(read("unit1.lfm").contains("FocusControl = Doce1") && read("unit2.pas").contains("DoceUnit"));
+    assert!(lpi(&window).contains("\"Doce\""));
+    drop(window);
+
+    if !here {
+        std::fs::remove_dir_all(dir.join("doce")).unwrap();
+    }
+    let mut window = Window::with_config(&dir.join("outra"));
+    let wait = |window: &mut Window| {
+        let start = Instant::now();
+        while !window.view.missing.open {
+            assert!(start.elapsed() < Duration::from_secs(40), "a janela não abriu");
+            std::thread::sleep(Duration::from_millis(10));
+            window.frame(vec![]);
+        }
+        window.settle();
+    };
+    window.run(Command::Open(project.file.clone()));
+    wait(&mut window);
+    let missing = &window.view.workspace.missing;
+    assert_eq!((missing.len(), missing[0].class.as_str(), missing[0].places.len()), (1, "TDoce", 2));
+    let before = [read("unit1.lfm"), read("unit1.pas"), read("unit2.lfm"), read("unit2.pas"), lpi(&window)];
+
+    // Cancelar não muda nada, e o designer oferece a janela de novo
+    let press = |window: &mut Window, text: &str| {
+        window.frame(vec![]);
+        let at = window.find_text(text).unwrap_or_else(|| panic!("{text}"));
+        window.click(at);
+        window.settle();
+    };
+    press(&mut window, "Cancelar");
+    assert!(!window.view.missing.open);
+    assert_eq!([read("unit1.lfm"), read("unit1.pas"), read("unit2.lfm"), read("unit2.pas"), lpi(&window)], before);
+    window.run(Command::ShowForm(true));
+    window.settle();
+    press(&mut window, "Instalar ou remover...");
+    wait(&mut window);
+    press(&mut window, "Instalar...");
+    assert!(window.view.packages.open && !window.view.missing.open);
+    window.view.packages.open = false;
+    press(&mut window, "Instalar ou remover...");
+    press(&mut window, "Remover do projeto...");
+    press(&mut window, "Remover");
+    let start = Instant::now();
+    while window.view.workspace.status.starts_with("Procurando") {
+        assert!(start.elapsed() < Duration::from_secs(50), "a remoção não terminou");
+        std::thread::sleep(Duration::from_millis(10));
+        window.frame(vec![]);
+    }
+    window.settle();
+
+    // Saiu dos dois formulários, dos dois códigos e do projeto; o resto ficou
+    let status = &window.view.workspace.status;
+    assert!(status.starts_with("3 componentes saíram do projeto."), "{status}");
+    assert!(window.view.workspace.missing.is_empty());
+    for name in ["unit1.lfm", "unit1.pas", "unit2.lfm", "unit2.pas"] {
+        assert!(!read(name).contains("Doce"), "{name}: {}", read(name));
+    }
+    assert!(read("unit1.lfm").contains("Label1: TLabel") && read("unit2.pas").contains("Edit1: TEdit;"));
+    assert!(read("unit1.pas").contains("Forms") && read("unit2.pas").contains("StdCtrls"));
+    assert!(!read("unit1.lfm").contains("FocusControl") && !read("unit1.pas").contains("Button1"));
+    assert!(!lpi(&window).contains("Doce") && lpi(&window).contains("LCL"), "{}", lpi(&window));
+    assert_eq!(window.designer().load_error, None);
+    assert!(window.designer().design.find("Label1").is_some() || window.designer().design.find("Edit1").is_some());
+    compile(&mut window);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_bad_package_changes_nothing() {
     let dir = temp_dir("defeito");

@@ -62,8 +62,9 @@
          Inspetor o que está nele, como `DataModule1.CDQuery1`, sem precisar da unit no `uses`. Vale também no LMX.
          Limite: trocar o nome de um componente do data module não muda os formulários que o usam; eles avisam ao
          abrir.
-      5. **Projeto com um componente que não está instalado:** ao abrir, escolher entre tirar o componente do projeto
-         inteiro, instalar, abrindo a tela de pacotes, ou cancelar.
+      5. **Projeto com um componente que não está instalado. Feito.** Ao abrir, uma janela mostra quais são e onde
+         estão, e oferece instalar, abrindo a tela de pacotes, remover do projeto ou cancelar. Remover tira também o que
+         está dentro deles, a unit do `uses` e o pacote do projeto. A versão de antes fica no Histórico.
       6. **Janela da compilação:** o projeto, a etapa, a unit atual, as linhas, o tempo, os erros, os avisos e as
          dicas, com um botão de cancelar. O título diz se está compilando ou compilando tudo.
       7. **Informação ao parar o mouse em um nome:** a declaração colorida, o comentário ou `<summary>` escrito acima

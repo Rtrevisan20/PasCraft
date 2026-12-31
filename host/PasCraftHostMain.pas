@@ -113,6 +113,17 @@ begin
     end;
 end;
 
+{ Destas classes de componentes, as que este processo não tem }
+function MissingClasses(ANames: TJSONArray): TJSONArray;
+var
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to ANames.Count - 1 do
+    if GetClass(ANames.Strings[I]) = nil then
+      Result.Add(ANames.Strings[I]);
+end;
+
 { Devolve True se o formulário deve ser enviado na resposta }
 function TPasCraftHost.Execute(ACommand: TJSONObject; AReply: TJSONObject): Boolean;
 var
@@ -150,6 +161,11 @@ begin
       end;
     'select': FModel.RevealPages(Name);
     'save': Result := False;
+    'classes':
+      begin
+        AReply.Add('missing', MissingClasses(ACommand.Arrays['names']));
+        Exit(False);
+      end;
   else
     raise EPasCraftHost.CreateFmt('Comando desconhecido: %s', [ACommand.Get('cmd', '')]);
   end;

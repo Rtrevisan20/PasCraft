@@ -157,6 +157,9 @@ pub struct PasCraftDesigner {
     pub load_error: Option<String>,
     pub changes: Vec<FormChange>,
     pub methods: Vec<MethodRequest>,
+    /// A resposta de `ask_classes`.
+    pub missing: Option<Vec<String>>,
+    asked: u64,
     forms: HashMap<u64, Form>,
     /// O formulário na tela e o que o processo tem aberto.
     current: Option<u64>,
@@ -181,6 +184,8 @@ impl PasCraftDesigner {
             load_error: None,
             changes: Vec::new(),
             methods: Vec::new(),
+            missing: None,
+            asked: 0,
             forms: HashMap::new(),
             current: None,
             loaded: None,
@@ -366,6 +371,14 @@ impl PasCraftDesigner {
         self.host.send(command.to_string());
     }
 
+    /// Pergunta quais destas classes de componentes não estão instaladas.
+    pub fn ask_classes(&mut self, names: &[String]) {
+        self.missing = None;
+        self.next_id += 1;
+        self.asked = self.next_id;
+        self.host.send(json!({"cmd": "classes", "id": self.next_id, "names": names}).to_string());
+    }
+
     /// Um componente do formulário na tela, no texto do .lfm.
     pub fn component_text(&self, name: &str) -> Option<String> {
         let form = self.current.and_then(|id| self.forms.get(&id))?;
@@ -528,6 +541,11 @@ impl PasCraftDesigner {
             // Os de banco não usam nenhuma das duas bibliotecas de janelas
             palette.retain(|item| item.page == DATABASE_PAGE || (item.page == LMX) == self.lmx);
             self.palette = palette;
+        }
+        if reply.missing.is_some() {
+            // A de um projeto que já fechou não interessa
+            self.missing = reply.missing.filter(|_| reply.id == self.asked);
+            return;
         }
         let Some(index) = self.pending.iter().position(|p| p.id == reply.id) else { return };
         let pending = self.pending.remove(index);

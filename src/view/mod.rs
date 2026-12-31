@@ -15,6 +15,7 @@ pub mod pascraft_inspector_view;
 pub mod pascraft_main_view;
 pub mod pascraft_minimap_view;
 pub mod pascraft_new_project_view;
+pub mod pascraft_missing_view;
 pub mod pascraft_new_unit_view;
 pub mod pascraft_options_view;
 pub mod pascraft_packages_view;

@@ -77,6 +77,8 @@ pub struct PasCraftDesignerView {
     pub edited: Option<String>,
     /// Mostra o nome embaixo de cada ícone.
     pub icon_names: bool,
+    /// Pediu a janela dos componentes que faltam.
+    pub wants_missing: bool,
 }
 
 const ICON_BORDER: Color32 = Color32::from_gray(150);
@@ -442,7 +444,16 @@ impl PasCraftDesignerView {
         if let Some(error) = &controller.load_error {
             self.origin = None;
             let text = format!("Não foi possível abrir o formulário.\n{error}");
-            ui.centered_and_justified(|ui| ui.colored_label(theme::warning(), text));
+            if !error.contains("não está instalado") {
+                ui.centered_and_justified(|ui| ui.colored_label(theme::warning(), text));
+                return;
+            }
+            ui.vertical_centered(|ui| {
+                ui.add_space((ui.available_height() / 2.0 - 40.0).max(0.0));
+                ui.colored_label(theme::warning(), text);
+                ui.add_space(8.0);
+                self.wants_missing = ui.button("Instalar ou remover...").clicked();
+            });
             return;
         }
         if controller.image.is_empty() {

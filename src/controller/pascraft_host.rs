@@ -56,6 +56,8 @@ pub struct Reply {
     pub package_errors: Vec<String>,
     /// Os métodos que os eventos do formulário chamam.
     pub events: Vec<String>,
+    /// Das classes perguntadas, as que não estão instaladas.
+    pub missing: Option<Vec<String>>,
     pub image_bytes: usize,
     /// Pixels BGRA, que vêm logo depois da linha em JSON.
     #[serde(skip)]

@@ -19,6 +19,7 @@ use super::pascraft_history_view::PasCraftHistoryView;
 use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
 use super::pascraft_new_project_view::PasCraftNewProjectView;
+use super::pascraft_missing_view::{Choice as MissingChoice, PasCraftMissingView};
 use super::pascraft_new_unit_view::{Kind as NewKind, PasCraftNewUnitView};
 use super::pascraft_options_view::{PasCraftOptionsView, Page as OptionsPage};
 use super::pascraft_packages_view::PasCraftPackagesView;
@@ -82,6 +83,7 @@ pub struct PasCraftMainView {
     pub options: PasCraftOptionsView,
     pub new_project: PasCraftNewProjectView,
     pub new_unit: PasCraftNewUnitView,
+    pub missing: PasCraftMissingView,
     pub rename: PasCraftRenameView,
     pub remove: PasCraftRemoveView,
     pub find_unit: PasCraftUnitFinderView,
@@ -174,6 +176,7 @@ impl PasCraftMainView {
             packages: PasCraftPackagesView::default(),
             new_project: PasCraftNewProjectView::default(),
             new_unit: PasCraftNewUnitView::default(),
+            missing: PasCraftMissingView::default(),
             rename: PasCraftRenameView::default(),
             remove: PasCraftRemoveView::default(),
             find_unit: PasCraftUnitFinderView::default(),
@@ -329,6 +332,8 @@ impl PasCraftMainView {
             self.workspace.reveal_cursor = true;
         } else if self.rename.draft.is_some() {
             self.rename.draft = None;
+        } else if self.missing.open {
+            self.missing.open = false;
         } else if self.new_unit.draft.is_some() {
             self.new_unit.draft = None;
         } else if self.project_options.draft.is_some() {
@@ -1811,6 +1816,10 @@ impl PasCraftMainView {
         self.format.show(ui.ctx(), &mut self.workspace.options.options.format.ask, &mut commands);
         self.workspace.reveal_cursor |= asking && self.format.draft.is_none();
         self.new_unit.show(ui.ctx(), &self.workspace, &mut commands);
+        self.missing.open |= std::mem::take(&mut self.workspace.ask_missing) || std::mem::take(&mut self.designer.wants_missing);
+        if self.missing.show(ui.ctx(), &self.workspace, &mut commands) == Some(MissingChoice::Install) {
+            (self.packages.open, self.packages.plugins) = (true, false);
+        }
         self.rename.show(ui.ctx(), &self.workspace, &mut commands);
         self.remove.show(ui.ctx(), &mut commands);
         self.project_options.show(ui.ctx(), &self.workspace, &mut commands);

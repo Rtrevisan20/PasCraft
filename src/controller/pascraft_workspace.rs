@@ -20,6 +20,7 @@ use super::pascraft_project_search::PasCraftProjectSearch;
 use super::pascraft_session_manager::PasCraftSessionManager;
 use super::pascraft_unit_finder::PasCraftUnitFinder;
 use super::pascraft_versions::{PasCraftVersions, Version};
+use crate::model::pascraft_design::Component;
 use crate::model::pascraft_blocks::Blocks;
 use crate::model::pascraft_build_modes::{Platform, change_all};
 use crate::model::pascraft_outputs::{set_platform, split_modes};
@@ -32,11 +33,11 @@ use crate::model::pascraft_library::Overlay;
 use crate::model::pascraft_changes::LineChanges;
 use crate::model::pascraft_component_rename::{method_renames, rename_members, renamed_links};
 use crate::model::pascraft_icon;
-use crate::model::pascraft_lfm::{FormRename, form_name, inherited_class, keep_links, linked_forms, rename_form};
+use crate::model::pascraft_lfm::{FormRename, components, form_name, inherited_class, keep_links, linked_forms, remove_classes, rename_form, unlink};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::{PackageFinder, PackageRef};
 use crate::model::pascraft_plugin_api::{Event, PluginRequest};
-use crate::model::pascraft_project::{FormOrigin, LMX, NewForm, NewUnit, Project, ProjectForm, ProjectKind, add_packages, create_project, lmx_unit, project_to_open};
+use crate::model::pascraft_project::{remove_packages, FormOrigin, LMX, NewForm, NewUnit, Project, ProjectForm, ProjectKind, add_packages, create_project, lmx_unit, project_to_open};
 use crate::model::pascraft_project_list::{
     ListedUnit, add_unit, add_unit_path, relative, remove_unit, rename_unit_file, same_path,
     set_form_name,
@@ -88,6 +89,8 @@ pub enum Command {
     InstallExtension,
     /// Troca o nome do formulário desta unit em todo o projeto, e salva os arquivos mudados.
     RenameForm { unit: PathBuf, name: String },
+    /// Tira do projeto inteiro os componentes que não estão instalados.
+    RemoveMissing,
     /// Troca o nome do arquivo e da unit, também em todo o projeto. `name`: sem a extensão.
     RenameUnit { unit: PathBuf, name: String },
     /// Troca o nome do projeto deste .lpi, do programa e do executável.
@@ -315,6 +318,14 @@ fn acting_text(unit: &str) -> String {
     format!("O código não usa a {unit}, mas ela executa código ao iniciar o programa. Confira antes de tirar.")
 }
 
+/// Uma classe de componente que não está instalada, e onde o projeto a usa.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MissingClass {
+    pub class: String,
+    /// A unit e os nomes dos componentes.
+    pub places: Vec<(PathBuf, Vec<String>)>,
+}
+
 enum SaveError {
     /// Outro programa mudou o arquivo depois que ele foi aberto aqui.
     Conflict(PathBuf),
@@ -371,6 +382,14 @@ pub struct PasCraftWorkspace {
     neighbors: HashMap<PathBuf, (Option<SystemTime>, Option<Project>)>,
     pub messages: Vec<Message>,
     pub status: String,
+    /// Os componentes que o projeto usa e não estão instalados.
+    pub missing: Vec<MissingClass>,
+    /// O projeto acabou de abrir e faltam componentes: a janela pergunta o que fazer.
+    pub ask_missing: bool,
+    /// A remoção deles espera o índice das units.
+    removing_missing: bool,
+    /// A próxima resposta do designer é sobre um projeto que acabou de abrir.
+    just_opened: bool,
     /// Arquivo mudado por fora: a janela pergunta e repete o comando.
     pub conflict: Option<(PathBuf, Command)>,
     /// O cursor mudou por comando da IDE, e a tela precisa ir até ele.
@@ -495,6 +514,10 @@ impl PasCraftWorkspace {
             active: None,
             project: None,
             messages: problem.map(|p| Message::new(Severity::Warning, p)).into_iter().collect(),
+            missing: Vec::new(),
+            ask_missing: false,
+            just_opened: false,
+            removing_missing: false,
             status: String::new(),
             conflict: None,
             reveal_cursor: false,
@@ -599,6 +622,7 @@ impl PasCraftWorkspace {
                 | Command::RenameUnit { .. }
                 | Command::RenameProject { .. }
                 | Command::RenameForm { .. }
+                | Command::RemoveMissing
                 | Command::UninstallPackage(_)
         );
         let waits = self.designer.busy() && !self.designer.stuck();
@@ -705,6 +729,12 @@ impl PasCraftWorkspace {
             }
             Command::RemoveUnit(path) => {
                 self.status = self.remove_project_unit(&path).unwrap_or_else(|error| error);
+            }
+            Command::RemoveMissing => {
+                // Só com todas as units lidas dá para saber quais não existem
+                self.status = "Procurando o que sai do projeto...".into();
+                self.removing_missing = true;
+                self.refresh_units(true);
             }
             Command::DeleteUnit(path) => {
                 self.status = self.delete_project_unit(&path).unwrap_or_else(|error| error);
@@ -2025,6 +2055,157 @@ impl PasCraftWorkspace {
             packages.push((LMX.into(), None));
         }
         self.designer.set_packages(packages, lmx);
+        self.ask_classes();
+    }
+
+    /// Pergunta ao designer quais componentes do projeto não estão instalados.
+    fn ask_classes(&mut self) {
+        self.missing.clear();
+        let mut classes: Vec<String> = Vec::new();
+        for (_, _, lfm) in self.project_lfms() {
+            classes.extend(components(&lfm).into_iter().map(|(_, class)| class.to_owned()));
+        }
+        classes.sort_unstable();
+        classes.dedup();
+        // Um frame do projeto, escrito como um componente qualquer
+        let own = self.form_origins();
+        classes.retain(|class| !own.iter().any(|o| o.class.eq_ignore_ascii_case(class)));
+        if !classes.is_empty() {
+            self.designer.ask_classes(&classes);
+        }
+    }
+
+    /// A unit, o código e o .lfm de cada formulário do projeto.
+    fn project_lfms(&self) -> Vec<(PathBuf, String, String)> {
+        let units = self.project.iter().flat_map(|p| &p.units);
+        units.filter_map(|unit| self.unit_texts(unit).map(|(code, lfm)| (unit.clone(), code, lfm))).collect()
+    }
+
+    fn found_missing(&mut self, classes: Vec<String>) {
+        let forms = self.project_lfms();
+        let place = |class: &str| {
+            let names = |lfm: &str| -> Vec<String> {
+                let mine = components(lfm).into_iter().filter(|(_, c)| c.eq_ignore_ascii_case(class));
+                mine.map(|(name, _)| name.to_owned()).collect()
+            };
+            let places = forms.iter().map(|(unit, _, lfm)| (unit.clone(), names(lfm)));
+            places.filter(|(_, names)| !names.is_empty()).collect()
+        };
+        self.missing = classes
+            .into_iter()
+            .map(|class| MissingClass { places: place(&class), class })
+            .filter(|m: &MissingClass| !m.places.is_empty())
+            .collect();
+        self.ask_missing = std::mem::take(&mut self.just_opened) && !self.missing.is_empty();
+    }
+
+    fn remove_missing(&mut self) -> Result<String, String> {
+        let classes: Vec<String> = self.missing.iter().map(|m| m.class.clone()).collect();
+        if classes.is_empty() {
+            return Ok("Nenhum componente para remover.".into());
+        }
+        let affected = |lfm: &str| components(lfm).iter().any(|(_, c)| classes.iter().any(|m| m.eq_ignore_ascii_case(c)));
+        // Salvar antes mostra logo se outro programa mudou algum destes arquivos
+        for (unit, _, lfm) in self.project_lfms() {
+            if affected(&lfm)
+                && let Some(index) = self.open_document(&unit)
+                && !self.save(index..index + 1, false, Command::Save { overwrite: true })
+            {
+                return Err(self.status.clone());
+            }
+        }
+        // Os que vêm de um formulário aparecem também nos que herdam dele e nos que o usam
+        let forms = self.project_lfms();
+        let mut gone: Vec<String> = Vec::new();
+        for (_, _, lfm) in &forms {
+            let form = form_name(lfm).map_or("", |f| f.0);
+            let names = remove_classes(lfm, &classes).1;
+            gone.extend(names.into_iter().map(|name| format!("{form}.{name}")));
+        }
+        let index = self.units.index();
+        // Sem o Lazarus inteiro lido, uma unit dele pareceria não existir
+        let complete = ["sysutils", "classes", "forms", "stdctrls"].iter().all(|u| index.origin(u).is_some());
+        let project = self.project.as_ref().ok_or("Nenhum projeto aberto.")?;
+        let finder = PackageFinder::for_user(&lazarus_dir());
+        let owners = finder.resolve(&project.packages).owners;
+        // Os pacotes de componentes que o projeto pede e a IDE não tem
+        let mut lost = project.packages.clone();
+        lost.retain(|(name, file)| {
+            let used = finder.resolve(&[(name.clone(), file.clone())]);
+            let registers = used.register.iter().any(|(p, _)| p.eq_ignore_ascii_case(name));
+            !self.packages.is_installed(name) && (registers || !used.warnings.is_empty())
+        });
+        let is_lost = |unit: &str| {
+            let owner = owners.get(&unit.to_lowercase());
+            owner.is_some_and(|(name, _)| lost.iter().any(|(l, _)| l.eq_ignore_ascii_case(name)))
+        };
+        let (mut plan, mut count, mut left) = (Vec::new(), 0, Vec::new());
+        for (unit, code, lfm) in &forms {
+            let form = form_name(lfm).map_or("", |f| f.0);
+            let (text, names) = remove_classes(lfm, &classes);
+            let mut links = gone.clone();
+            links.extend(names.iter().cloned());
+            // Um formulário herdado aponta para o que é da origem sem dizer de quem é
+            if inherited_class(lfm).is_some() {
+                links.extend(gone.iter().filter_map(|g| g.split_once('.')).map(|(_, name)| name.to_owned()));
+            }
+            let text = unlink(&text, &links);
+            if text != *lfm {
+                plan.push((unit.with_extension("lfm"), text));
+            }
+            if names.is_empty() {
+                continue;
+            }
+            count += names.len();
+            let old: Vec<Component> =
+                names.iter().map(|name| Component { name: name.clone(), ..Default::default() }).collect();
+            let class = form_class(lfm).unwrap_or_default();
+            let mut new = sync_fields(code, &class, &old, &[])
+                .ok_or_else(|| format!("A classe {class} não está em {}.", file_name(unit)))?;
+            // A unit deles sai junto, se nada mais no código é dela
+            let written = names_of(&new);
+            for (used, _) in used_units(&new) {
+                let unknown = complete && index.origin(&used).is_none();
+                if unknown || is_lost(&used) && !index.mentioned(&used, &written) {
+                    new = remove_from_program(&new, &used, None);
+                }
+            }
+            left.extend(names.iter().filter(|n| mentions(&new, n)).map(|n| format!("{form}.{n}")));
+            if new != *code {
+                plan.push((unit.clone(), new));
+            }
+        }
+        // O pacote sai do projeto quando nenhuma unit dele é mais usada
+        let main = self.program_text().unwrap_or_default();
+        let planned = |unit: &PathBuf| plan.iter().find(|(p, _)| p == unit).map(|(_, text)| text.clone());
+        let codes = project.units.iter().filter_map(|u| planned(u).or_else(|| self.source_of(u)));
+        let used: Vec<String> = codes
+            .chain([main])
+            .flat_map(|code| used_units(&code).into_iter().map(|(u, _)| u.to_lowercase()).collect::<Vec<_>>())
+            .collect();
+        let names: Vec<String> = lost.into_iter().map(|(name, _)| name).collect();
+        let free = names.into_iter().filter(|name| {
+            !used.iter().any(|unit| owners.get(unit).is_some_and(|(owner, _)| owner.eq_ignore_ascii_case(name)))
+        });
+        let free: Vec<String> = free.collect();
+        let list = match free.is_empty() {
+            true => None,
+            false => self.change_list(|text| remove_packages(text, &free)).ok().flatten(),
+        };
+        let files = plan.len();
+        self.apply_plan(plan, list)?;
+        self.missing.clear();
+        self.reload_project();
+        self.ask_classes();
+        let removed = match count {
+            1 => "1 componente saiu".to_owned(),
+            n => format!("{n} componentes saíram"),
+        };
+        let mut text = format!("{removed} do projeto. Mudou em {}.", counted(files, "arquivo"));
+        if !left.is_empty() {
+            text += &format!(" O código ainda usa {}: compilar mostra onde.", left.join(", "));
+        }
+        Ok(text)
     }
 
     /// Reabre o designer só se o projeto trocou de biblioteca.
@@ -2235,6 +2416,10 @@ impl PasCraftWorkspace {
         if let Some(error) = unsaved {
             self.status = error;
         }
+        self.just_opened = true;
+        self.removing_missing = false;
+        self.ask_missing = false;
+        self.ask_classes();
     }
 
     fn open_file(&mut self, path: &Path) {
@@ -2976,6 +3161,16 @@ impl PasCraftWorkspace {
             None => None,
         };
         let count = plan.len();
+        self.apply_plan(plan, list)?;
+        let mut text = format!("{old} agora é {name}. Mudou em {}.", counted(count, "arquivo"));
+        if self.unit_texts(unit).is_some_and(|(source, _)| mentions(&source, &old)) {
+            text += &format!(" {} ainda cita {old} como parte de outra coisa.", file_name(unit));
+        }
+        Ok(text)
+    }
+
+    /// Grava o texto novo destes arquivos e do .lpi. Os que estão abertos mudam na tela e são salvos.
+    fn apply_plan(&mut self, plan: Vec<(PathBuf, String)>, list: Option<String>) -> Result<(), String> {
         let (open, mut closed): (Vec<_>, Vec<_>) =
             plan.into_iter().partition(|(path, _)| self.open_document(path).is_some());
         closed.extend(self.project.as_ref().map(|p| p.file.clone()).zip(list));
@@ -3005,11 +3200,7 @@ impl PasCraftWorkspace {
             self.relate(id);
             self.designer.reload(id);
         }
-        let mut text = format!("{old} agora é {name}. Mudou em {}.", counted(count, "arquivo"));
-        if self.unit_texts(unit).is_some_and(|(source, _)| mentions(&source, &old)) {
-            text += &format!(" {} ainda cita {old} como parte de outra coisa.", file_name(unit));
-        }
-        Ok(text)
+        Ok(())
     }
 
     /// Grava arquivos que não estão abertos, com o histórico de cada um.
@@ -3805,6 +3996,9 @@ impl PasCraftWorkspace {
         if self.packages.poll() {
             self.set_designer_packages();
         }
+        if let Some(classes) = self.designer.missing.take() {
+            self.found_missing(classes);
+        }
         // Uma ligação que entrou ou saiu pelo Inspetor muda as units que fazem falta
         if self.linked_image != self.designer.image_version {
             self.linked_image = self.designer.image_version;
@@ -3872,6 +4066,10 @@ impl PasCraftWorkspace {
         self.poll_plugins();
         self.poll_assistant();
         self.units.poll();
+        if self.removing_missing && !self.units.busy() {
+            self.removing_missing = false;
+            self.status = self.remove_missing().unwrap_or_else(|error| error);
+        }
         if self.organizing.is_some() && !self.units.busy() {
             // Quem foi para outro arquivo enquanto isso já não espera por ele
             let here = self.document().map(|d| d.id);
