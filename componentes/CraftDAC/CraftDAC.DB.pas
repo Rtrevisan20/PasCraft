@@ -849,6 +849,21 @@ function TCDConnection.Execute(const ASQL: String): Integer;
 var
   Query: TCDQuery;
 begin
+  if (FLevel = 0) and not CDHasSecondCommand(ASQL, FDriver.BackslashEscapes) then
+  begin
+    Open;
+    try
+      if not FTransaction.Active and FDriver.RunOutside(FNative, ASQL) then
+      begin
+        if Assigned(FOnLog) then
+          FOnLog(Self, ASQL);
+        Exit(0);
+      end;
+    except
+      on E: Exception do
+        Fail(E, ASQL);
+    end;
+  end;
   Query := TCDQuery.Create(nil);
   try
     // Aqui não há parâmetros: dois-pontos dentro do texto são só texto

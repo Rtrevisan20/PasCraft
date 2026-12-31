@@ -13,12 +13,14 @@ use super::pascraft_widgets::primary_button;
 use crate::controller::pascraft_database_tool::{Question, Reply, Table};
 use crate::controller::pascraft_designer::PasCraftDesigner;
 use crate::model::pascraft_design::Design;
+use crate::model::pascraft_files::read_text;
 use crate::model::pascraft_packages::DATABASE;
 use crate::model::pascraft_sql::tokens;
 
 const CONNECTION: &str = "TCDConnection";
 const QUERY: &str = "TCDQuery";
 const TABLE: &str = "TCDMemTable";
+const SCRIPT: &str = "TCDScript";
 const SQLITE: &str = "dkSQLite";
 const FIREBIRD: &str = "dkFirebird";
 /// O valor de Database, o nome e a porta usual.
@@ -56,6 +58,8 @@ struct SqlEdit {
     /// O TCDConnection no texto do .lfm, ou por que não há um.
     connection: Result<String, String>,
     needs_password: bool,
+    /// Vários comandos: não há como testar aqui, porque nem todo banco desfaz um CREATE ou um DROP.
+    script: bool,
     sql: String,
     params: Vec<(String, String)>,
     tables: Vec<Table>,
@@ -105,7 +109,7 @@ impl Asker<'_> {
 pub fn editor_name(class: &str) -> Option<&'static str> {
     match class {
         CONNECTION => Some("Conexão..."),
-        QUERY => Some("Editar SQL..."),
+        QUERY | SCRIPT => Some("Editar SQL..."),
         TABLE => Some("Campos..."),
         _ => None,
     }
@@ -147,7 +151,7 @@ impl PasCraftDatabaseView {
                 question: None,
                 result: None,
             });
-        } else if component.class == QUERY {
+        } else if [QUERY, SCRIPT].contains(&component.class.as_str()) {
             let used = value(design, "Connection");
             let connection = match controller.component_text(&used) {
                 Some(text) => Ok(text),
@@ -166,6 +170,7 @@ impl PasCraftDatabaseView {
                 key: key(&used),
                 connection,
                 needs_password,
+                script: component.class == SCRIPT,
                 sql: value(design, "SQL").replace('\r', "").trim_end_matches('\n').to_owned(),
                 params: Vec::new(),
                 tables: Vec::new(),
@@ -405,6 +410,21 @@ impl SqlEdit {
         Some(request)
     }
 
+    /// Troca o texto pelo de um arquivo. O OK ou o Cancelar decide se ele fica.
+    fn load_file(&mut self) {
+        let dialog = rfd::FileDialog::new()
+            .add_filter("Script SQL", &["sql"])
+            .add_filter("Todos os arquivos", &["*"]);
+        let Some(file) = dialog.pick_file() else { return };
+        self.result = match read_text(&file) {
+            Ok(text) => {
+                self.sql = text.trim_start_matches('\u{feff}').replace('\r', "").trim_end().to_owned();
+                None
+            }
+            Err(error) => Some(Err(format!("{}: {error}", file.display()))),
+        };
+    }
+
     fn load_tables(&mut self, asker: &Asker, password: &str) {
         // Tentar sem a senha só mostraria um erro
         if self.needs_password && password.is_empty() {
@@ -540,16 +560,31 @@ impl SqlEdit {
             let font = egui::TextStyle::Monospace.resolve(ui.style());
             ui.fonts_mut(|f| f.layout_job(colored(text.as_str(), font, width)))
         };
-        ScrollArea::vertical().id_salt("sql").max_height(200.0).show(ui, |ui| {
+        // Sem a grade do resultado, o script fica com a altura toda, menos a dos botões
+        let height = if self.script { ui.available_height() - 64.0 } else { 200.0 };
+        let rows = if self.script { ((height - 12.0) / 18.0) as usize } else { 11 };
+        ScrollArea::vertical().id_salt("sql").max_height(height).show(ui, |ui| {
             ui.add(
                 TextEdit::multiline(&mut self.sql)
                     .id(editor)
                     .code_editor()
-                    .desired_rows(11)
+                    .desired_rows(rows)
                     .desired_width(f32::INFINITY)
                     .layouter(&mut layouter),
             );
         });
+        if self.script {
+            ui.horizontal(|ui| {
+                if ui.button("Abrir arquivo...").clicked() {
+                    self.load_file();
+                }
+                ui.label(weak("Todos os comandos rodam quando o programa chama Execute."));
+            });
+            if let Some(Err(error)) = &self.result {
+                ui.label(RichText::new(error).color(theme::warning()));
+            }
+            return;
+        }
         if let Err(error) = &self.connection {
             ui.label(RichText::new(error).color(theme::warning()));
             return;

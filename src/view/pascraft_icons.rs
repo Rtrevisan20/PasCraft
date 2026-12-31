@@ -251,6 +251,7 @@ pub const COMPONENTS: &[&str] = &[
     "THTMLBrowserHelpViewer", "TPopupNotifier", "TAsyncProcess", "TShellTreeView",
     "TShellListView", "TXMLPropStorage", "TIniPropStorage", "TJSONPropStorage", "TDataSource",
     "TMenuItem", "TTabSheet", "TToolButton", "TAction", "TCDConnection", "TCDQuery", "TCDMemTable",
+    "TCDScript",
 ];
 
 /// O ícone de um componente, pelo nome da classe. Falso se ele não tem um desenho próprio.
@@ -692,6 +693,15 @@ fn draw(p: &Pen, name: &str) -> bool {
             p.line(&[(3.0, 9.6), (13.0, 9.6)], p.ink);
             p.line(&[(8.0, 5.7), (8.0, 13.5)], p.ink);
         }
+        // Uma folha com vários comandos, e o sinal de executar
+        "CDScript" => {
+            p.frame(1.5, 1.5, 9.5, 13.0, p.ink);
+            for y in [4.5, 7.5, 10.5] {
+                p.line(&[(3.5, y), (8.5, y)], BLUE);
+            }
+            p.dot(11.5, 11.0, 4.2, p.back);
+            p.solid(&[(9.5, 7.8), (15.0, 11.0), (9.5, 14.2)], GREEN);
+        }
         _ => return false,
     }
     true
@@ -851,6 +861,7 @@ mod tests {
             assert!(component(&painter, rect, "TDBGrid"));
             assert!(component(&painter, rect, "TCDConnection") && component(&painter, rect, "TCDQuery"));
             assert!(component(&painter, rect, "TCDMemTable"));
+            assert!(component(&painter, rect, "TCDScript"));
             assert!(!component(&painter, rect, "TOutroPacote"));
         });
         output.textures_delta.clear();

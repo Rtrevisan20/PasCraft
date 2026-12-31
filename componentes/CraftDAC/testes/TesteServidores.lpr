@@ -12,7 +12,7 @@ program TesteServidores;
 
 uses
   Classes, SysUtils, Variants, DB, fpcunit, testregistry, consoletestrunner, CraftDAC.Driver,
-  CraftDAC.DB;
+  CraftDAC.DB, CraftDAC.Script;
 
 type
 
@@ -25,8 +25,11 @@ type
     Q: TCDQuery;
     procedure Drop(const ATable: String);
     procedure Fails(AKind: TCDErrorKind; const ASQL: String);
+    procedure KeepGoing(Sender: TObject; const ACommand: TCDCommand; AError: ECDDatabaseError;
+      var AContinue: Boolean);
     procedure Lost(Sender: TObject);
     procedure OpenCities;
+    function RunScript(const ASQL: String; AContinue: Boolean = False): Integer;
     procedure Setup(AConnection: TCDConnection);
     function Value(const ASQL: String): String;
   protected
@@ -34,6 +37,8 @@ type
     class function Kind: TCDDatabaseKind; virtual; abstract;
     class function KeyType: String; virtual; abstract;
     class function MixedColumns: String; virtual; abstract;
+    // Cria pc_script com dois registros, com o que é próprio dos scripts deste banco
+    class function Script: String; virtual; abstract;
     // Derruba a conexão de C, visto de fora
     procedure Kill; virtual; abstract;
     procedure SetUp; override;
@@ -59,6 +64,9 @@ type
     procedure QueryStaysOpen;
     procedure MasterAndDetail;
     procedure ManyRecords;
+    procedure RunsAScript;
+    procedure AScriptIsAllOrNothing;
+    procedure AScriptCanContinue;
   end;
 
   { TPostgreSQLTest }
@@ -69,6 +77,7 @@ type
     class function Kind: TCDDatabaseKind; override;
     class function KeyType: String; override;
     class function MixedColumns: String; override;
+    class function Script: String; override;
     procedure Kill; override;
   published
     procedure OpenQueriesShareOneConnection;
@@ -82,6 +91,7 @@ type
     class function Kind: TCDDatabaseKind; override;
     class function KeyType: String; override;
     class function MixedColumns: String; override;
+    class function Script: String; override;
     procedure Kill; override;
   end;
 
@@ -93,6 +103,7 @@ type
     class function Kind: TCDDatabaseKind; override;
     class function KeyType: String; override;
     class function MixedColumns: String; override;
+    class function Script: String; override;
     procedure Kill; override;
   end;
 
@@ -179,6 +190,66 @@ begin
     end;
   end;
   Fail('devia falhar: ' + ASQL);
+end;
+
+procedure TServerTest.KeepGoing(Sender: TObject; const ACommand: TCDCommand;
+  AError: ECDDatabaseError; var AContinue: Boolean);
+begin
+  AContinue := True;
+end;
+
+function TServerTest.RunScript(const ASQL: String; AContinue: Boolean): Integer;
+var
+  S: TCDScript;
+begin
+  S := TCDScript.Create(nil);
+  try
+    S.Connection := C;
+    S.SQL.Text := ASQL;
+    if AContinue then
+      S.OnError := @KeepGoing;
+    Result := S.Execute;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TServerTest.RunsAScript;
+begin
+  Drop('pc_script');
+  AssertTrue(RunScript(Script) > 3);
+  AssertFalse(C.InTransaction);
+  AssertEquals('2', Value('select count(*) from pc_script'));
+  // De outra conexão: foi mesmo confirmado
+  C.Close;
+  AssertEquals('2', Value('select count(*) from pc_script where nome = ''a;b'''));
+  RunScript('drop table pc_script;');
+end;
+
+procedure TServerTest.AScriptIsAllOrNothing;
+begin
+  try
+    RunScript('insert into pc_cidade (nome) values (''Olinda'');'#10
+      + 'insert into pc_cidade (nome) values (''Natal'');');
+    Fail('Não falhou');
+  except
+    on E: ECDDatabaseError do
+    begin
+      AssertTrue(E.Message, E.Kind = ekUniqueKey);
+      AssertTrue(E.Message, Pos('Linha 2: ', E.Message) = 1);
+    end;
+  end;
+  AssertFalse(C.InTransaction);
+  AssertEquals('3', Value('select count(*) from pc_cidade'));
+end;
+
+procedure TServerTest.AScriptCanContinue;
+begin
+  AssertEquals(2, RunScript('insert into pc_cidade (nome) values (''Olinda'');'
+    + 'insert into pc_cidade (nome) values (''Natal''); nada disso;'
+    + 'insert into pc_cidade (nome) values (''Caruaru'');', True));
+  C.Close;
+  AssertEquals('5', Value('select count(*) from pc_cidade'));
 end;
 
 procedure TServerTest.OpenCities;
@@ -620,6 +691,16 @@ begin
   Result := 'serial';
 end;
 
+class function TPostgreSQLTest.Script: String;
+begin
+  Result := '\restrict abc'#10'SELECT pg_catalog.set_config(''search_path'', ''public'', false);'#10
+    + 'create table pc_script (id serial primary key, nome varchar(20));'#10
+    + 'create or replace function pc_f() returns trigger language plpgsql as $$ begin new.nome := ''a;b''; return new; end $$;'#10
+    + 'create trigger pc_t before insert on pc_script for each row execute procedure pc_f();'#10
+    + 'insert into pc_script (nome) values (''x'');'#10'insert into pc_script (nome) values (E''it\''s;'');'#10
+    + '\unrestrict abc'#10;
+end;
+
 class function TPostgreSQLTest.MixedColumns: String;
 begin
   Result := 'g bigint, f double precision, n numeric(10,2), d date, dt timestamp, h time, t text, x bytea, v varchar(20)';
@@ -670,6 +751,14 @@ begin
   Result := 'integer generated by default as identity';
 end;
 
+class function TFirebirdTest.Script: String;
+begin
+  Result := 'SET SQL DIALECT 3;'#10'create table pc_script (id integer not null primary key, nome varchar(20));'#10
+    + 'SET TERM ^ ;'#10'create trigger pc_t for pc_script active before insert position 0 as begin new.nome = ''a;b''; end^'#10
+    + 'SET TERM ; ^'#10'insert into pc_script values (1, ''x'');'#10'COMMIT WORK;'#10
+    + 'execute block as declare i integer; begin i = 2; insert into pc_script values (:i, ''y''); end;'#10;
+end;
+
 class function TFirebirdTest.MixedColumns: String;
 begin
   Result := 'g bigint, f double precision, n numeric(10,2), d date, dt timestamp, h time, '
@@ -697,6 +786,15 @@ end;
 class function TMySQLTest.KeyType: String;
 begin
   Result := 'integer auto_increment';
+end;
+
+class function TMySQLTest.Script: String;
+begin
+  Result := '/*!40101 SET NAMES utf8mb4 */;'#10'# it''s; um comentário'#10
+    + 'create table pc_script (id integer auto_increment primary key, nome varchar(20)) engine=InnoDB;'#10
+    + 'DELIMITER //'#10'create trigger pc_t before insert on pc_script for each row begin set new.nome = ''a;b''; end//'#10
+    + 'DELIMITER ;'#10'insert into pc_script (nome) values (''it\''s;'');'#10'select * from pc_script;'#10
+    + 'insert into pc_script (nome) values (''y'');'#10;
 end;
 
 class function TMySQLTest.MixedColumns: String;

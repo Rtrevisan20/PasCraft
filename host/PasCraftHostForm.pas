@@ -447,7 +447,8 @@ begin
     // Os de banco não usam nenhuma das duas bibliotecas de janelas
     if (FBase <> nil) and not Designed(Component, Foreign)
       and not SameText(Component.UnitName, 'CraftDAC.DB')
-      and not SameText(Component.UnitName, 'CraftDAC.MemTable') then
+      and not SameText(Component.UnitName, 'CraftDAC.MemTable')
+      and not SameText(Component.UnitName, 'CraftDAC.Script') then
       raise EPasCraftHost.CreateFmt('%s é da LCL, e este projeto é só do LMX.', [AClass])
     else if AddItem(Component, Parent) then
       // já está no lugar

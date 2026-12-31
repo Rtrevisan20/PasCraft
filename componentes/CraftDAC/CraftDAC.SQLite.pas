@@ -49,6 +49,7 @@ type
     function CreateNative(AOwner: TComponent): TSQLConnection; override;
     procedure Prepare(ANative: TSQLConnection; const ASettings: TCDSettings); override;
     procedure Opened(ANative: TSQLConnection); override;
+    function RunOutside(ANative: TSQLConnection; const ASQL: String): Boolean; override;
     function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): ECDDatabaseError;
       override;
   end;
@@ -226,6 +227,14 @@ begin
   sqlite3_busy_timeout(ANative.Handle, FOptions.BusyTimeout);
   // O SQLite só lê o arquivo no primeiro comando. Assim um arquivo errado falha já ao abrir
   Check(ANative, 'PRAGMA schema_version');
+end;
+
+function TCDSQLiteDriver.RunOutside(ANative: TSQLConnection; const ASQL: String): Boolean;
+begin
+  // Dentro de uma transação, o VACUUM falha e a troca de foreign_keys não faz nada
+  Result := CDStartsWith(ASQL, ['PRAGMA', 'VACUUM', 'ATTACH', 'DETACH']);
+  if Result then
+    Check(ANative, ASQL);
 end;
 
 function TCDSQLiteDriver.Translate(ANative: TSQLConnection; E: Exception;

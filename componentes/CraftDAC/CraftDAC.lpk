@@ -35,6 +35,10 @@
         <UnitName Value="CraftDAC.MemTable"/>
       </Item>
       <Item>
+        <Filename Value="CraftDAC.Script.pas"/>
+        <UnitName Value="CraftDAC.Script"/>
+      </Item>
+      <Item>
         <Filename Value="CraftDAC.Reg.pas"/>
         <HasRegisterProc Value="True"/>
         <UnitName Value="CraftDAC.Reg"/>

@@ -98,6 +98,8 @@ type
     function PingSQL: String; virtual;
     // Os registros já vieram todos: solta o que a consulta aberta ainda prende no servidor
     procedure Release(ANative: TSQLConnection; ACursor: TSQLCursor); virtual;
+    // Executa o que o banco só aceita ou só obedece fora de uma transação. Falso: não é o caso.
+    function RunOutside(ANative: TSQLConnection; const ASQL: String): Boolean; virtual;
     // A barra invertida protege uma aspa dentro do texto
     function BackslashEscapes: Boolean; virtual;
     // O que vai no fim de um SELECT para segurar o registro até o Commit
@@ -115,6 +117,22 @@ function CDPasswordRefused(E: ECDDatabaseError): Boolean;
 // Diz se há outro comando depois do primeiro. O SQLdb só executaria o primeiro, sem avisar.
 // ABackslash: a barra invertida protege uma aspa dentro do texto, como no MySQL.
 function CDHasSecondCommand(const ASQL: String; ABackslash: Boolean = False): Boolean;
+
+// Se o comando começa com uma destas palavras, em maiúsculas e separadas por um espaço
+function CDStartsWith(const ASQL: String; const AWords: array of String): Boolean;
+
+type
+  // Um comando de um script, e a linha onde ele começa
+  TCDCommand = record
+    SQL: String;
+    Line: Integer;
+  end;
+
+  TCDCommands = array of TCDCommand;
+
+// Separa os comandos de um script. O corpo de um gatilho ou procedimento fica inteiro, e vale trocar
+// o fim de comando com DELIMITER, do MySQL, ou SET TERM, do Firebird.
+function CDSplitScript(const ASQL: String; ABackslash: Boolean = False): TCDCommands;
 
 implementation
 
@@ -156,19 +174,117 @@ begin
         or (Pos(' EVENT ', AStart) > 0)));
 end;
 
-function CDHasSecondCommand(const ASQL: String; ABackslash: Boolean): Boolean;
+// Passa do texto, nome ou comentário que começa em I. Falso se não há um ali.
+function SkipQuoted(const ASQL: String; ABackslash: Boolean; var I: Integer;
+  out AComment: Boolean): Boolean;
 var
-  I, J, N: Integer;
-  Ended: Boolean;
-  Tag, Words: String;
+  J, N: Integer;
+  Escapes: Boolean;
 
   procedure SkipTo(const AEnd: String);
   begin
-    while (I <= N) and (Copy(ASQL, I, Length(AEnd)) <> AEnd) do
+    while (I <= N) and not ((ASQL[I] = AEnd[1]) and (Copy(ASQL, I, Length(AEnd)) = AEnd)) do
       Inc(I);
     Inc(I, Length(AEnd));
   end;
 
+begin
+  Result := True;
+  AComment := False;
+  N := Length(ASQL);
+  case ASQL[I] of
+    '-', '/', '#':
+      if (Copy(ASQL, I, 2) = '--') or (ABackslash and (ASQL[I] = '#')) then
+      begin
+        AComment := True;
+        SkipTo(#10);
+      end
+      else if Copy(ASQL, I, 2) = '/*' then
+      begin
+        // O MySQL executa o que está em /*! ... */
+        AComment := not (ABackslash and (Copy(ASQL, I, 3) = '/*!'));
+        Inc(I, 2);
+        SkipTo('*/');
+      end
+      else
+        Result := False;
+    '''', '"', '`':
+      begin
+        J := I;
+        // E'...', do PostgreSQL, também usa a barra
+        Escapes := (ABackslash and (ASQL[I] <> '`'))
+          or ((ASQL[I] = '''') and (I > 1) and (ASQL[I - 1] in ['E', 'e'])
+            and ((I = 2) or not (ASQL[I - 2] in ['A'..'Z', 'a'..'z', '0'..'9', '_'])));
+        Inc(I);
+        while (I <= N) and (ASQL[I] <> ASQL[J]) do
+          if Escapes and (ASQL[I] = '\') then
+            Inc(I, 2)
+          else
+            Inc(I);
+        Inc(I);
+      end;
+    '$':
+      begin
+        // O texto entre $$ ou $nome$, do PostgreSQL
+        J := I + 1;
+        while (J <= N) and (ASQL[J] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) do
+          Inc(J);
+        Result := (J <= N) and (ASQL[J] = '$') and not (ASQL[I + 1] in ['0'..'9'])
+          and ((I = 1) or not (ASQL[I - 1] in ['A'..'Z', 'a'..'z', '0'..'9', '_']));
+        if Result then
+        begin
+          N := J - I + 1;
+          J := I;
+          Inc(I, N);
+          N := Length(ASQL);
+          SkipTo(Copy(ASQL, J, Pos('$', Copy(ASQL, J + 1, N)) + 1));
+        end;
+      end;
+    '[':
+      SkipTo(']');
+  else
+    Result := False;
+  end;
+end;
+
+function CDStartsWith(const ASQL: String; const AWords: array of String): Boolean;
+var
+  I: Integer;
+  Start, Word: String;
+  Comment: Boolean;
+begin
+  I := 1;
+  Start := '';
+  while (I <= Length(ASQL)) and (Length(Start) < 60) do
+    if ASQL[I] <= ' ' then
+    begin
+      if (Start <> '') and (Start[Length(Start)] <> ' ') then
+        Start := Start + ' ';
+      Inc(I);
+    end
+    else if SkipQuoted(ASQL, False, I, Comment) then
+    begin
+      if not Comment then
+        Start := Start + '?';
+    end
+    else
+    begin
+      Start := Start + UpCase(ASQL[I]);
+      Inc(I);
+    end;
+  for Word in AWords do
+    if (Copy(Start, 1, Length(Word)) = Word) and ((Length(Start) = Length(Word))
+      or not (Start[Length(Word) + 1] in ['A'..'Z', '0'..'9', '_', '$'])) then
+      Exit(True);
+  Result := False;
+end;
+
+function CDHasSecondCommand(const ASQL: String; ABackslash: Boolean): Boolean;
+var
+  I, N: Integer;
+  Ended, Comment: Boolean;
+  Words: String;
+  First: Char;
 begin
   Result := False;
   Ended := False;
@@ -177,67 +293,198 @@ begin
   I := 1;
   while I <= N do
   begin
-    if ASQL[I] <= ' ' then
+    First := ASQL[I];
+    if First <= ' ' then
     begin
       if (Words <> '') and (Words[Length(Words)] <> ' ') then
         Words := Words + ' ';
       Inc(I);
     end
-    else if Copy(ASQL, I, 2) = '--' then
-      SkipTo(#10)
-    else if Copy(ASQL, I, 2) = '/*' then
-    begin
-      Inc(I, 2);
-      SkipTo('*/');
-    end
-    else if ASQL[I] = ';' then
+    else if First = ';' then
     begin
       Ended := True;
       Inc(I);
     end
     else
     begin
+      if SkipQuoted(ASQL, ABackslash, I, Comment) then
+      begin
+        if Comment then
+          Continue;
+      end
+      else
+        Inc(I);
       if Ended then
         Exit(True);
       // As primeiras palavras dizem que tipo de comando é
       if Length(Words) < 60 then
-        Words := Words + UpCase(ASQL[I]);
+        Words := Words + UpCase(First);
       if HasBody(Words) then
         Exit(False);
-      case ASQL[I] of
-        '''', '"', '`':
-          begin
-            J := I;
-            Inc(I);
-            while (I <= N) and (ASQL[I] <> ASQL[J]) do
-              if ABackslash and (ASQL[I] = '\') and (ASQL[J] <> '`') then
-                Inc(I, 2)
-              else
-                Inc(I);
-            Inc(I);
-          end;
-        '$':
-          begin
-            // O texto entre $$ ou $nome$, do PostgreSQL
-            J := I + 1;
-            while (J <= N) and (ASQL[J] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) do
-              Inc(J);
-            if (J <= N) and (ASQL[J] = '$') and not (ASQL[I + 1] in ['0'..'9']) then
-            begin
-              Tag := Copy(ASQL, I, J - I + 1);
-              I := J + 1;
-              SkipTo(Tag);
-            end
-            else
-              Inc(I);
-          end;
-        '[':
-          SkipTo(']');
-      else
-        Inc(I);
-      end;
     end;
   end;
+end;
+
+function CDSplitScript(const ASQL: String; ABackslash: Boolean): TCDCommands;
+const
+  Letters = ['A'..'Z', 'a'..'z', '0'..'9', '_', '$', #128..#255];
+var
+  I, J, N, Start, Finish, Counted, Lines, Count, Depth: Integer;
+  Body, Began, Declares, Comment: Boolean;
+  Terminator, Words, Word, Before: String;
+
+  function LineAt(APosition: Integer): Integer;
+  begin
+    while Counted < APosition do
+    begin
+      if ASQL[Counted] = #10 then
+        Inc(Lines);
+      Inc(Counted);
+    end;
+    Result := Lines;
+  end;
+
+  procedure Clear;
+  begin
+    Start := 0;
+    Finish := 0;
+    Depth := 0;
+    Body := False;
+    Began := False;
+    Declares := False;
+    Words := '';
+    Before := '';
+  end;
+
+  procedure Add;
+  var
+    Text: String;
+  begin
+    if Start = 0 then
+      Exit;
+    Text := Copy(ASQL, Start, Finish - Start);
+    if SameText(Copy(Words, 1, 9), 'SET TERM ') then
+    begin
+      Text := Trim(Copy(Trim(Text), 10, MaxInt));
+      if Text <> '' then
+        Terminator := Text;
+    end
+    else
+    begin
+      if Count = Length(Result) then
+        SetLength(Result, Count * 2 + 16);
+      Result[Count].SQL := Text;
+      Result[Count].Line := LineAt(Start);
+      Inc(Count);
+    end;
+    Clear;
+  end;
+
+  // BEGIN e CASE abrem, END fecha. END IF, END LOOP e os outros fecham o que não foi contado.
+  procedure Follow;
+  begin
+    if Word = 'DECLARE' then
+      Declares := True
+    else if (Word = 'BEGIN') or ((Word = 'CASE') and (Before <> 'END')) then
+    begin
+      Inc(Depth);
+      Began := Began or (Word = 'BEGIN');
+    end
+    else if Word = 'END' then
+      Dec(Depth)
+    else if (Before = 'END') and ((Word = 'IF') or (Word = 'LOOP') or (Word = 'WHILE')
+      or (Word = 'REPEAT') or (Word = 'FOR')) then
+      Inc(Depth);
+  end;
+
+begin
+  Result := nil;
+  Terminator := ';';
+  Count := 0;
+  Counted := 1;
+  Lines := 1;
+  N := Length(ASQL);
+  I := 1;
+  Clear;
+  while I <= N do
+  begin
+    if ASQL[I] <= ' ' then
+    begin
+      if (Words <> '') and (Words[Length(Words)] <> ' ') and (Length(Words) < 60) then
+        Words := Words + ' ';
+      Inc(I);
+      Continue;
+    end;
+    if (ASQL[I] = Terminator[1]) and (Copy(ASQL, I, Length(Terminator)) = Terminator)
+      // Em um corpo, o ";" só termina o comando depois do último END
+      and not (Body and (Terminator = ';') and ((Depth > 0) or (Declares and not Began))) then
+    begin
+      Inc(I, Length(Terminator));
+      Add;
+      Continue;
+    end;
+    J := I;
+    if (Start = 0) and (ASQL[I] = '\') then
+    begin
+      // Um comando do psql, que ocupa a linha inteira
+      while (I <= N) and not (ASQL[I] in [#10, #13]) do
+        Inc(I);
+      Start := J;
+      Finish := I;
+      Add;
+      Continue;
+    end;
+    if SkipQuoted(ASQL, ABackslash, I, Comment) then
+    begin
+      if I > N + 1 then
+        I := N + 1;
+      if Comment then
+        Continue;
+      if Length(Words) < 60 then
+        Words := Words + ASQL[J];
+      Before := '';
+    end
+    else if ASQL[I] in Letters then
+    begin
+      repeat
+        Inc(I);
+      until (I > N) or not (ASQL[I] in Letters)
+        or ((ASQL[I] = Terminator[1]) and (Copy(ASQL, I, Length(Terminator)) = Terminator));
+      Word := UpperCase(Copy(ASQL, J, I - J));
+      if (Start = 0) and (Word = 'DELIMITER') then
+      begin
+        // Vale a linha inteira, sem fim de comando
+        J := I;
+        while (I <= N) and not (ASQL[I] in [#10, #13]) do
+          Inc(I);
+        Word := Trim(Copy(ASQL, J, I - J));
+        if Word <> '' then
+          Terminator := Word;
+        Clear;
+        Continue;
+      end;
+      if Length(Words) < 60 then
+      begin
+        Words := Words + Word;
+        Body := Body or HasBody(Words + ' ');
+      end;
+      if Body then
+        Follow;
+      Before := Word;
+    end
+    else
+    begin
+      Inc(I);
+      if Length(Words) < 60 then
+        Words := Words + ASQL[J];
+      Before := '';
+    end;
+    if Start = 0 then
+      Start := J;
+    Finish := I;
+  end;
+  Add;
+  SetLength(Result, Count);
 end;
 
 { ECDDatabaseError }
@@ -311,6 +558,11 @@ end;
 
 procedure TCDDriver.Release(ANative: TSQLConnection; ACursor: TSQLCursor);
 begin
+end;
+
+function TCDDriver.RunOutside(ANative: TSQLConnection; const ASQL: String): Boolean;
+begin
+  Result := False;
 end;
 
 function TCDDriver.BackslashEscapes: Boolean;

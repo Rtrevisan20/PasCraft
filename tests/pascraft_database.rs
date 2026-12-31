@@ -85,6 +85,12 @@ fn the_query_works_in_a_grid() {
 }
 
 #[test]
+fn the_script_passes_its_own_tests() {
+    let (text, total) = run("TesteScript", "script");
+    assert!(total >= 17, "{text}");
+}
+
+#[test]
 fn the_memory_table_passes_its_own_tests() {
     let (text, total) = run("TesteMemoria", "memória");
     assert!(total >= 19, "{text}");
@@ -385,6 +391,33 @@ fn press(window: &mut Window, text: &str) {
     window.click(pos);
 }
 
+/// O script usa a janela de SQL, sem o botão de teste: nem todo banco desfaz um CREATE ou um DROP.
+#[test]
+fn edits_and_compiles_a_script_in_the_ide() {
+    let (mut window, dir) = project("banco script");
+    window.add("TCDConnection", 10.0, 10.0);
+    window.add("TCDScript", 50.0, 10.0);
+    window.set("Connection", "CDConnection1");
+    press(&mut window, "Editar SQL...");
+    assert!(shows(&mut window, "SQL de CDScript1") && shows(&mut window, "Abrir arquivo..."));
+    assert!(window.find_text("Executar SQL").is_none());
+    let editor = egui::Id::unique("sql editor");
+    window.ctx.memory_mut(|m| m.request_focus(editor));
+    window.type_text("create table x (a int); insert into x values (1);");
+    press(&mut window, "OK");
+    let lfm = window.lfm();
+    assert!(lfm.contains("CDScript1: TCDScript") && lfm.contains("create table x (a int); insert"), "{lfm}");
+    // O que é padrão não vai para o formulário
+    assert!(!lfm.contains("UseTransaction"), "{lfm}");
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().all(|m| m.severity == Severity::Info), "{messages:#?}");
+    assert!(window.code().contains("CraftDAC.Script"), "{}", window.code());
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Um banco SQLite com a tabela cliente e um registro.
 fn database_with_a_table() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dados/cliente.db")
@@ -400,7 +433,7 @@ fn project(name: &str) -> (Window, PathBuf) {
     window.run(Command::Open(dir.join("demo.lpi")));
     window.run(Command::ShowForm(true));
     assert_eq!(window.designer().load_error, None);
-    for class in ["TCDConnection", "TCDQuery", "TCDMemTable"] {
+    for class in ["TCDConnection", "TCDQuery", "TCDMemTable", "TCDScript"] {
         let item = window.designer().palette.iter().find(|i| i.class == class);
         assert!(item.is_some_and(|i| !i.visual && i.page == "CraftDAC"), "{class}");
     }

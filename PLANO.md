@@ -37,7 +37,8 @@
     - **Pacote que faltava:** apagar o componente antes de salvar deixava a unit no `uses` sem o pacote no projeto, e ele não compilava.
 15. **CraftDAC, os componentes de banco.** Ficam em `componentes/CraftDAC`, com units `CraftDAC.DB`, `CraftDAC.MemTable` e assim por diante, e as classes começam com `TCD`, como `TCDQuery`. Nesta ordem, todos para projetos da LCL e do LMX:
     1. **`TCDMemTable`. Feito.** Tabela na memória sobre o `TBufDataset`, com uma janela de campos como a do Delphi, que abre com um duplo clique, `CopyFrom` de uma consulta, filtro e ordem por texto, gravar e abrir em arquivo.
-    2. **`TCDScript`:** vários comandos de um arquivo `.sql`.
+    2. **`TCDScript`. Feito.** Vários comandos de um arquivo `.sql`, tudo ou nada, com a linha do
+       erro. Entende `DELIMITER`, `SET TERM` e o corpo de gatilhos e procedimentos.
     3. **`TCDTable`:** abre uma tabela pelo nome, sem SQL.
     4. **Parâmetros no `Execute`** do `TCDConnection`.
     5. **Janela de campos no `TCDQuery`**, igual à do `TCDMemTable`.
