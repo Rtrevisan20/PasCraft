@@ -91,6 +91,12 @@ fn the_script_passes_its_own_tests() {
 }
 
 #[test]
+fn the_table_passes_its_own_tests() {
+    let (text, total) = run("TesteTabela", "tabela");
+    assert!(total >= 12, "{text}");
+}
+
+#[test]
 fn the_memory_table_passes_its_own_tests() {
     let (text, total) = run("TesteMemoria", "memória");
     assert!(total >= 19, "{text}");
@@ -418,6 +424,46 @@ fn edits_and_compiles_a_script_in_the_ide() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A tabela é escolhida em uma lista, e o programa a abre em uma grade.
+#[test]
+fn chooses_a_table_in_the_ide() {
+    let (mut window, dir) = project("banco tabela");
+    let file = dir.join("ação.db");
+    std::fs::copy(database_with_a_table(), &file).unwrap();
+    window.add("TCDConnection", 10.0, 10.0);
+    window.set("DatabaseName", &file.to_string_lossy());
+    window.add("TCDTable", 50.0, 10.0);
+    window.set("Connection", "CDConnection1");
+    // O que ele mesmo escreve não aparece no Inspetor
+    let names: Vec<_> = window.designer().design.props.iter().map(|p| p.name.clone()).collect();
+    assert!(names.iter().any(|n| n == "TableName") && names.iter().any(|n| n == "IndexFieldNames"), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("SQL") || n == "Params" || n == "Transaction"), "{names:?}");
+    press(&mut window, "Escolher tabela...");
+    let start = Instant::now();
+    while window.find_text("cliente").is_none() {
+        assert!(start.elapsed() < Duration::from_secs(50), "as tabelas não apareceram");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    press(&mut window, "cliente");
+    press(&mut window, "OK");
+    window.set("Active", "True");
+    let lfm = window.lfm();
+    assert!(lfm.contains("TableName = 'cliente'") && lfm.contains("Active = True"), "{lfm}");
+    assert!(!lfm.contains("SQL.Strings") && !lfm.contains("Params"), "{lfm}");
+    window.add("TDataSource", 90.0, 10.0);
+    window.set("DataSet", "CDTable1");
+    window.add("TDBGrid", 40.0, 100.0);
+    window.set("DataSource", "DataSource1");
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().all(|m| m.severity == Severity::Info), "{messages:#?}");
+    assert!(window.code().contains("CraftDAC.Table"), "{}", window.code());
+    opens_and_stays(&window);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Um banco SQLite com a tabela cliente e um registro.
 fn database_with_a_table() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dados/cliente.db")
@@ -433,7 +479,7 @@ fn project(name: &str) -> (Window, PathBuf) {
     window.run(Command::Open(dir.join("demo.lpi")));
     window.run(Command::ShowForm(true));
     assert_eq!(window.designer().load_error, None);
-    for class in ["TCDConnection", "TCDQuery", "TCDMemTable", "TCDScript"] {
+    for class in ["TCDConnection", "TCDQuery", "TCDTable", "TCDMemTable", "TCDScript"] {
         let item = window.designer().palette.iter().find(|i| i.class == class);
         assert!(item.is_some_and(|i| !i.visual && i.page == "CraftDAC"), "{class}");
     }

@@ -12,7 +12,7 @@ program TesteServidores;
 
 uses
   Classes, SysUtils, Variants, DB, fpcunit, testregistry, consoletestrunner, CraftDAC.Driver,
-  CraftDAC.DB, CraftDAC.Script;
+  CraftDAC.DB, CraftDAC.Script, CraftDAC.Table;
 
 type
 
@@ -67,6 +67,9 @@ type
     procedure RunsAScript;
     procedure AScriptIsAllOrNothing;
     procedure AScriptCanContinue;
+    procedure OpensATable;
+    procedure ATableWithMixedCase;
+    procedure MasterAndDetailTables;
   end;
 
   { TPostgreSQLTest }
@@ -250,6 +253,113 @@ begin
     + 'insert into pc_cidade (nome) values (''Caruaru'');', True));
   C.Close;
   AssertEquals('5', Value('select count(*) from pc_cidade'));
+end;
+
+procedure TServerTest.OpensATable;
+var
+  Name: String;
+  T: TCDTable;
+begin
+  T := TCDTable.Create(nil);
+  try
+    T.Connection := C;
+    // Sem aspas no banco, vale de qualquer jeito, menos no MySQL do Linux
+    for Name in TStringArray.Create('pc_cidade', 'PC_CIDADE', 'Pc_Cidade') do
+    begin
+      if (Kind = dkMySQL) and (Name <> 'pc_cidade') then
+        Continue;
+      T.TableName := Name;
+      T.Open;
+      AssertEquals(Name, 3, T.RecordCount);
+    end;
+    T.Append;
+    T.FieldByName('nome').AsString := 'Olinda';
+    T.Post;
+    AssertTrue('chave', T.FieldByName('id').AsInteger > 0);
+    T.Edit;
+    T.FieldByName('nome').AsString := 'Paulista';
+    T.Post;
+    AssertEquals('1', Value('select count(*) from pc_cidade where nome = ''Paulista'''));
+    T.Delete;
+    AssertEquals('3', Value('select count(*) from pc_cidade'));
+    T.Close;
+    T.ServerFilter := 'nome = ''Natal''';
+    T.ServerFiltered := True;
+    T.Open;
+    AssertEquals(1, T.RecordCount);
+  finally
+    T.Free;
+  end;
+end;
+
+procedure TServerTest.ATableWithMixedCase;
+var
+  Name: String;
+  T: TCDTable;
+begin
+  Name := C.QuoteName('Pc Misto');
+  Drop(Name);
+  C.Execute('create table ' + Name + ' (' + C.QuoteName('Id') + ' integer not null primary key, '
+    + C.QuoteName('Order') + ' varchar(20))');
+  T := TCDTable.Create(nil);
+  try
+    T.Connection := C;
+    T.TableName := 'Pc Misto';
+    T.Open;
+    T.AppendRecord([1, 'um']);
+    T.Edit;
+    T.FieldByName('Order').AsString := 'dois';
+    T.Post;
+    AssertEquals('dois', Value('select ' + C.QuoteName('Order') + ' from ' + Name));
+    T.Close;
+    T.TableName := 'pc_nada';
+    try
+      T.Open;
+      Fail('Abriu');
+    except
+      on E: ECDDatabaseError do
+        AssertTrue(E.Message, E.Kind = ekSQL);
+    end;
+  finally
+    T.Free;
+    C.Close;
+    Drop(Name);
+  end;
+end;
+
+procedure TServerTest.MasterAndDetailTables;
+var
+  Detail, Master: TCDTable;
+  Source: TDataSource;
+begin
+  C.Execute('insert into pc_pessoa (id, idade, cidade) select 10, 20, id from pc_cidade where nome = ''Natal''');
+  C.Execute('insert into pc_pessoa (id, idade, cidade) select 11, 30, id from pc_cidade where nome = ''Recife''');
+  C.Execute('insert into pc_pessoa (id, idade, cidade) select 12, 40, id from pc_cidade where nome = ''Recife''');
+  Master := TCDTable.Create(nil);
+  Detail := TCDTable.Create(Master);
+  Source := TDataSource.Create(Master);
+  try
+    Master.Connection := C;
+    Master.TableName := 'pc_cidade';
+    Source.DataSet := Master;
+    Detail.Connection := C;
+    Detail.TableName := 'pc_pessoa';
+    Detail.MasterSource := Source;
+    Detail.MasterFields := 'id';
+    Detail.DetailFields := 'cidade';
+    Master.Open;
+    Detail.Open;
+    AssertTrue(Master.Locate('nome', 'Natal', []));
+    AssertEquals(1, Detail.RecordCount);
+    AssertTrue(Master.Locate('nome', 'Recife', []));
+    AssertEquals(2, Detail.RecordCount);
+    Detail.Append;
+    Detail.FieldByName('id').AsInteger := 13;
+    Detail.Post;
+    AssertEquals('3', Value('select count(*) from pc_pessoa p join pc_cidade c on c.id = p.cidade where c.nome = ''Recife'''));
+  finally
+    Master.Free;
+  end;
 end;
 
 procedure TServerTest.OpenCities;

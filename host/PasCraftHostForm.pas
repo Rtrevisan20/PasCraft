@@ -448,7 +448,8 @@ begin
     if (FBase <> nil) and not Designed(Component, Foreign)
       and not SameText(Component.UnitName, 'CraftDAC.DB')
       and not SameText(Component.UnitName, 'CraftDAC.MemTable')
-      and not SameText(Component.UnitName, 'CraftDAC.Script') then
+      and not SameText(Component.UnitName, 'CraftDAC.Script')
+      and not SameText(Component.UnitName, 'CraftDAC.Table') then
       raise EPasCraftHost.CreateFmt('%s é da LCL, e este projeto é só do LMX.', [AClass])
     else if AddItem(Component, Parent) then
       // já está no lugar
@@ -1801,6 +1802,12 @@ begin
       // No TCDMemTable, os índices são criados sozinhos a partir de IndexFieldNames
       if AInstance.ClassNameIs('TCDMemTable') and ((Info^.Name = 'IndexDefs') or (Info^.Name = 'IndexName')
          or (Info^.Name = 'MaxIndexesCount') or (Info^.Name = 'PacketRecords')) then
+        Continue;
+      // O TCDTable escreve o próprio SQL
+      if AInstance.ClassNameIs('TCDTable') and (AnsiIndexText(Info^.Name, ['SQL', 'InsertSQL',
+         'UpdateSQL', 'DeleteSQL', 'RefreshSQL', 'Params', 'ParamCheck', 'Macros', 'MacroCheck',
+         'MacroChar', 'ParseSQL', 'Options', 'IndexDefs', 'IndexName', 'MaxIndexesCount',
+         'PacketRecords', 'ServerIndexDefs', 'UsePrimaryKeyAsKey', 'UpdateMode', 'FileName']) >= 0) then
         Continue;
       if (AInstance = FForm) and (FBase <> nil)
         and (GetPropInfo(FBase, Info^.Name) = nil) then

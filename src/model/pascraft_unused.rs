@@ -25,7 +25,8 @@ const QUIET: &str = "fmtbcd";
 
 /// A unit dos componentes de banco. Ela traz os conectores do SQLdb, que se registram ao iniciar, mas
 /// só um programa que usa o SQLdb por conta própria sentiria falta deles.
-const DATABASE: [&str; 3] = ["craftdac.db", "craftdac.memtable", "craftdac.script"];
+const DATABASE: [&str; 4] =
+    ["craftdac.db", "craftdac.memtable", "craftdac.script", "craftdac.table"];
 
 pub struct Around<'a> {
     pub index: &'a UnitIndex,

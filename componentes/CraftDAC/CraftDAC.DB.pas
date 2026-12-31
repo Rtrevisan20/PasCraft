@@ -58,6 +58,8 @@ type
     procedure Ready;
     procedure SetConnection(AValue: TCDConnection);
   protected
+    // Antes de abrir ou executar: a hora de quem escreve o próprio SQL, como o TCDTable
+    procedure BuildSQL; virtual;
     procedure ApplyRecUpdate(UpdateKind: TUpdateKind); override;
     {$IF FPC_FULLVERSION >= 30204}
     function ApplyRecUpdateEx(UpdateKind: TUpdateKind): TApplyRecUpdateResult; override;
@@ -138,7 +140,6 @@ type
     procedure EndCommand(ASucceeded: Boolean);
     // Sai sempre por exceção
     procedure Fail(E: Exception; const ASQL: String);
-    function QuoteName(const AName: String): String;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -147,6 +148,11 @@ type
     procedure Close;
     // Pergunta ao banco se ele ainda responde
     function Ping: Boolean;
+    // O nome entre as aspas deste banco. Assim ele precisa estar igual ao do banco.
+    function QuoteName(const AName: String): String;
+    // As tabelas e os campos, como o banco os escreve
+    procedure GetTableNames(AList: TStrings);
+    procedure GetFieldNames(const ATable: String; AList: TStrings);
     // Executa um comando e devolve quantos registros ele mudou
     function Execute(const ASQL: String): Integer;
     procedure StartTransaction;
@@ -242,12 +248,18 @@ begin
   Result := (FConnection = nil) and (Database <> nil);
 end;
 
+procedure TCDQuery.BuildSQL;
+begin
+  // Aqui quem escreve o SQL é o programa
+end;
+
 procedure TCDQuery.Ready;
 begin
   if IsInternal then
     Exit;
   if FConnection = nil then
     raise ECDDatabaseError.Create(ekOption, 'Informe a conexão em Connection');
+  BuildSQL;
   if Trim(SQL.Text) = '' then
     raise ECDDatabaseError.Create(ekOption, 'O SQL está vazio');
   if CDHasSecondCommand(SQL.Text, FConnection.FDriver.BackslashEscapes) then
@@ -768,6 +780,30 @@ end;
 function TCDConnection.QuoteName(const AName: String): String;
 begin
   Result := FNative.FieldNameQuoteChars[0] + AName + FNative.FieldNameQuoteChars[1];
+end;
+
+procedure TCDConnection.GetTableNames(AList: TStrings);
+begin
+  Open;
+  try
+    FNative.GetTableNames(AList, False);
+  except
+    on E: Exception do
+      Fail(E, '');
+  end;
+  EndCommand(True);
+end;
+
+procedure TCDConnection.GetFieldNames(const ATable: String; AList: TStrings);
+begin
+  Open;
+  try
+    FNative.GetFieldNames(ATable, AList);
+  except
+    on E: Exception do
+      Fail(E, '');
+  end;
+  EndCommand(True);
 end;
 
 procedure TCDConnection.EndCommand(ASucceeded: Boolean);

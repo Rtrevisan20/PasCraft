@@ -85,7 +85,7 @@ pub fn missing_passwords(lfm: &str) -> Vec<MissingPassword> {
         if connection.get("Connected") == "True" {
             add(connection, "Connected");
         }
-        for query in done.iter().filter(|q| q.class == "TCDQuery" && q.get("Active") == "True") {
+        for query in done.iter().filter(|q| ["TCDQuery", "TCDTable"].contains(&q.class) && q.get("Active") == "True") {
             if query.get("Connection").eq_ignore_ascii_case(connection.name) {
                 add(query, "Active");
             }

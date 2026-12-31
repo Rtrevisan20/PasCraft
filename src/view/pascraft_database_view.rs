@@ -19,7 +19,8 @@ use crate::model::pascraft_sql::tokens;
 
 const CONNECTION: &str = "TCDConnection";
 const QUERY: &str = "TCDQuery";
-const TABLE: &str = "TCDMemTable";
+const MEMORY: &str = "TCDMemTable";
+const TABLE: &str = "TCDTable";
 const SCRIPT: &str = "TCDScript";
 const SQLITE: &str = "dkSQLite";
 const FIREBIRD: &str = "dkFirebird";
@@ -60,6 +61,8 @@ struct SqlEdit {
     needs_password: bool,
     /// Vários comandos: não há como testar aqui, porque nem todo banco desfaz um CREATE ou um DROP.
     script: bool,
+    /// Só a escolha de uma tabela: `sql` é o nome dela.
+    table: bool,
     sql: String,
     params: Vec<(String, String)>,
     tables: Vec<Table>,
@@ -110,7 +113,8 @@ pub fn editor_name(class: &str) -> Option<&'static str> {
     match class {
         CONNECTION => Some("Conexão..."),
         QUERY | SCRIPT => Some("Editar SQL..."),
-        TABLE => Some("Campos..."),
+        MEMORY => Some("Campos..."),
+        TABLE => Some("Escolher tabela..."),
         _ => None,
     }
 }
@@ -133,7 +137,7 @@ impl PasCraftDatabaseView {
         let design = &controller.design;
         let Some(component) = design.find(&design.selected) else { return };
         let key = |name: &str| format!("{}.{name}", design.form);
-        if component.class == TABLE {
+        if component.class == MEMORY {
             self.fields.open(&design.form, &component.name);
         } else if component.class == CONNECTION {
             let key = key(&component.name);
@@ -151,14 +155,14 @@ impl PasCraftDatabaseView {
                 question: None,
                 result: None,
             });
-        } else if [QUERY, SCRIPT].contains(&component.class.as_str()) {
+        } else if [QUERY, SCRIPT, TABLE].contains(&component.class.as_str()) {
             let used = value(design, "Connection");
             let connection = match controller.component_text(&used) {
                 Some(text) => Ok(text),
                 None if used.is_empty() => {
-                    Err("Escolha a conexão em Connection para testar o SQL.".to_owned())
+                    Err("Escolha a conexão em Connection primeiro.".to_owned())
                 }
-                None => Err(format!("{used} não está neste formulário: não dá para testar aqui.")),
+                None => Err(format!("{used} não está neste formulário: daqui não dá para usá-la.")),
             };
             let has = |start: &str| {
                 connection.as_ref().is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with(start)))
@@ -171,7 +175,8 @@ impl PasCraftDatabaseView {
                 connection,
                 needs_password,
                 script: component.class == SCRIPT,
-                sql: value(design, "SQL").replace('\r', "").trim_end_matches('\n').to_owned(),
+                table: component.class == TABLE,
+                sql: value(design, if component.class == TABLE { "TableName" } else { "SQL" }).replace('\r', "").trim_end_matches('\n').to_owned(),
                 params: Vec::new(),
                 tables: Vec::new(),
                 loading: None,
@@ -513,6 +518,44 @@ impl SqlEdit {
         chosen
     }
 
+    /// O nome da tabela, escrito ou escolhido na lista. Verdadeiro com dois cliques em uma.
+    fn choose_table(&mut self, ui: &mut Ui, asker: &Asker, password: &mut String) -> bool {
+        let mut done = false;
+        ui.add(
+            TextEdit::singleline(&mut self.sql)
+                .hint_text("Nome da tabela")
+                .desired_width(f32::INFINITY),
+        );
+        if self.needs_password {
+            ui.horizontal(|ui| {
+                ui.label("Senha do banco");
+                ui.add(TextEdit::singleline(password).password(true).desired_width(120.0));
+                if ui.button("Listar tabelas").clicked() {
+                    self.result = None;
+                    self.load_tables(asker, password);
+                }
+            });
+        }
+        if let Err(error) = &self.connection {
+            ui.label(RichText::new(error).color(theme::warning()));
+        } else if let Some(Err(error)) = &self.result {
+            error_label(ui, error);
+        }
+        ScrollArea::vertical().id_salt("choose table").auto_shrink(false).show(ui, |ui| {
+            if self.loading.is_some() {
+                ui.spinner();
+            }
+            for table in &self.tables {
+                let label = ui.selectable_label(self.sql == table.name, &table.name);
+                if label.clicked() {
+                    self.sql = table.name.clone();
+                }
+                done |= label.double_clicked();
+            }
+        });
+        done
+    }
+
     fn result(&self, ui: &mut Ui) {
         let reply = match &self.result {
             Some(Ok(reply)) => reply,
@@ -621,14 +664,22 @@ impl SqlEdit {
         self.poll();
         let mut answer = Answer::Waiting;
         let screen = asker.ctx.content_rect().size();
-        let size = vec2((screen.x - 80.0).clamp(480.0, 920.0), (screen.y - 160.0).clamp(320.0, 560.0));
+        let mut size = vec2((screen.x - 80.0).clamp(480.0, 920.0), (screen.y - 160.0).clamp(320.0, 560.0));
+        if self.table {
+            size = vec2(380.0, 340.0);
+        }
         let editor = egui::Id::unique("sql editor");
+        let mut done = false;
         let modal = egui::Modal::new(egui::Id::unique("sql window")).show(asker.ctx, |ui| {
             ui.set_width(size.x);
-            ui.strong(format!("SQL de {}", self.component));
+            ui.strong(format!("{} de {}", if self.table { "Tabela" } else { "SQL" }, self.component));
             ui.add_space(6.0);
             ui.horizontal_top(|ui| {
                 ui.set_height(size.y);
+                if self.table {
+                    ui.vertical(|ui| done = self.choose_table(ui, asker, password));
+                    return;
+                }
                 let list = (size.x * 0.24).floor();
                 let mut chosen = None;
                 ui.vertical(|ui| {
@@ -646,11 +697,11 @@ impl SqlEdit {
             });
             ui.add_space(6.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary_button(ui, "OK", false).clicked() {
+                if primary_button(ui, "OK", false).clicked() || done {
                     answer = Answer::Chosen(vec![(
                         self.component.clone(),
-                        "SQL".into(),
-                        self.sql.clone(),
+                        if self.table { "TableName" } else { "SQL" }.into(),
+                        self.sql.trim_end().to_owned(),
                     )]);
                 }
                 if ui.button("Cancelar").clicked() {

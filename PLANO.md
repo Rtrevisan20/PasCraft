@@ -39,7 +39,7 @@
     1. **`TCDMemTable`. Feito.** Tabela na memória sobre o `TBufDataset`, com uma janela de campos como a do Delphi, que abre com um duplo clique, `CopyFrom` de uma consulta, filtro e ordem por texto, gravar e abrir em arquivo.
     2. **`TCDScript`. Feito.** Vários comandos de um arquivo `.sql`, tudo ou nada, com a linha do
        erro. Entende `DELIMITER`, `SET TERM` e o corpo de gatilhos e procedimentos.
-    3. **`TCDTable`:** abre uma tabela pelo nome, sem SQL.
+    3. **`TCDTable`. Feito.** Abre uma tabela pelo nome, sem SQL, e liga a principal com o detalhe.
     4. **Parâmetros no `Execute`** do `TCDConnection`.
     5. **Janela de campos no `TCDQuery`**, igual à do `TCDMemTable`.
     6. **Gravar só o que mudou:** o `TCDMemTable` guarda as mudanças e as envia ao banco de uma vez, em uma transação.
