@@ -32,7 +32,7 @@ use crate::model::pascraft_library::Overlay;
 use crate::model::pascraft_changes::LineChanges;
 use crate::model::pascraft_component_rename::{method_renames, rename_members, renamed_links};
 use crate::model::pascraft_icon;
-use crate::model::pascraft_lfm::{FormRename, form_name, inherited_class, keep_links, rename_form};
+use crate::model::pascraft_lfm::{FormRename, form_name, inherited_class, keep_links, linked_forms, rename_form};
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::{PackageFinder, PackageRef};
 use crate::model::pascraft_plugin_api::{Event, PluginRequest};
@@ -243,6 +243,8 @@ pub struct Document {
     accused: (Vec<String>, u64),
     /// Dessas, as que podem sair do `uses`. Estão em `problems` também.
     pub unused: Vec<String>,
+    /// Os outros formulários que o deste usava na última conta.
+    links: Vec<String>,
     /// As que o código não usa, mas que rodam ao iniciar o programa: só saem uma a uma.
     pub acting: Vec<String>,
     /// Linhas que havia quando `problems` foi atualizado.
@@ -338,6 +340,8 @@ pub struct PasCraftWorkspace {
     units_due: Option<Instant>,
     /// As units e as opções com que as não usadas foram marcadas.
     marked: (Arc<UnitIndex>, UsesOptions),
+    /// A imagem do designer na última conta das ligações entre formulários.
+    linked_image: u64,
     /// As units que resolvem os erros à vista, no código e no painel de mensagens.
     pub fixes: Vec<Fix>,
     /// O arquivo que espera a leitura das units para ter o `uses` organizado.
@@ -438,6 +442,11 @@ struct ProjectRename {
 /// O que acompanha uma unit com o mesmo nome.
 const UNIT_FILES: [&str; 5] = ["lfm", "lrs", "lrj", "lrt", "dfm"];
 
+/// A classe de que todo data module herda.
+fn is_module(base: &str) -> bool {
+    base.eq_ignore_ascii_case("TDataModule")
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
@@ -467,6 +476,7 @@ impl PasCraftWorkspace {
             units: PasCraftUnitFinder::new(config, lazarus_dir(), wake.clone()),
             units_due: None,
             marked: Default::default(),
+            linked_image: 0,
             fixes: Vec::new(),
             organizing: None,
             check: PasCraftCheck::new(lazarus_dir(), wake.clone()),
@@ -1521,6 +1531,15 @@ impl PasCraftWorkspace {
     fn mark_unused(&mut self, id: u64) {
         let Some(document) = self.documents.iter().find(|d| d.id == id) else { return };
         let (mut found, mut found_acting) = (Vec::new(), Vec::new());
+        let links = self.designer.form(id).map(|f| linked_forms(&f.lfm)).unwrap_or_default();
+        let linked: Vec<String> = match links.is_empty() {
+            true => Vec::new(),
+            false => {
+                let mut forms = self.project_forms();
+                forms.retain(|f| links.contains(&f.name.to_lowercase()));
+                forms.into_iter().map(|f| f.unit.to_lowercase()).collect()
+            }
+        };
         let options = &self.options.options.uses;
         if !options.hide_unused && !document.buffer.read_only {
             let (code, index) = (document.buffer.text(), self.units.index());
@@ -1543,8 +1562,13 @@ impl PasCraftWorkspace {
                     ..Message::new(severity, text)
                 }
             };
-            let free = removable(&code, &names, &around);
+            // A que só o formulário usa, em uma ligação como "Dados.Conn", não aparece no código
+            let mut free = removable(&code, &names, &around);
+            free.retain(|(unit, _)| !linked.contains(&unit.to_lowercase()));
             for (unit, at) in acting(&code, &around) {
+                if linked.contains(&unit.to_lowercase()) {
+                    continue;
+                }
                 if !free.iter().any(|(u, _)| *u == unit) {
                     let message = message(at, Severity::Info, acting_text(&unit));
                     found_acting.push((unit, message));
@@ -1556,6 +1580,7 @@ impl PasCraftWorkspace {
             }
         }
         if let Some(document) = self.documents.iter_mut().find(|d| d.id == id) {
+            document.links = links;
             document.problems.retain(|p| !matches!(p.severity, Severity::Hint | Severity::Info));
             for (found, units) in [(found, &mut document.unused), (found_acting, &mut document.acting)] {
                 let (names, messages): (Vec<_>, Vec<_>) = found.into_iter().unzip();
@@ -2249,6 +2274,7 @@ impl PasCraftWorkspace {
             problems: Vec::new(),
             accused: Default::default(),
             unused: Vec::new(),
+            links: Vec::new(),
             acting: Vec::new(),
             problem_lines: buffer.lines().len(),
             // No projeto, o que já estava errado aparece ao abrir
@@ -2316,6 +2342,14 @@ impl PasCraftWorkspace {
             .collect()
     }
 
+    /// Os de que um formulário novo pode herdar: um data module não é um formulário.
+    pub fn form_parents(&self) -> Vec<FormOrigin> {
+        let modules: Vec<_> = self.project_forms().into_iter().filter(|f| f.module).collect();
+        let mut origins = self.form_origins();
+        origins.retain(|o| !modules.iter().any(|m| m.class.eq_ignore_ascii_case(&o.class)));
+        origins
+    }
+
     /// As units do projeto, com o nome como está no código, e não no arquivo.
     pub fn project_units(&self) -> Vec<(String, PathBuf)> {
         let name = |path: &PathBuf| {
@@ -2332,10 +2366,15 @@ impl PasCraftWorkspace {
         let form = |path: &PathBuf| {
             let (source, lfm) = self.unit_texts(path)?;
             let class = form_class(&lfm)?;
-            let parent = parent_class(&source, &class).unwrap_or_default();
+            let mut parent = parent_class(&source, &class).unwrap_or_default();
+            if inherited_class(&lfm).is_some()
+                && let Ok((_, base)) = self.origins(path.clone(), source.clone(), lfm.clone())
+            {
+                parent = base;
+            }
             let name = form_name(&lfm)?.0.to_owned();
             (!parent.eq_ignore_ascii_case("TFrame")).then(|| ProjectForm {
-                module: parent.eq_ignore_ascii_case("TDataModule"),
+                module: is_module(&parent),
                 declared: declares(&source, &name, &class),
                 unit: unit_name(&source).unwrap_or_default(),
                 class,
@@ -2375,6 +2414,18 @@ impl PasCraftWorkspace {
         Some((pascraft_files::read_text(path).ok()?, lfm))
     }
 
+    /// Um data module novo: DataModule1, em uma unit com o próximo nome livre.
+    pub fn suggest_module(&self) -> NewUnit {
+        let new = |n: usize, unit: String| {
+            let name = format!("DataModule{n}");
+            let form = NewForm { name, origin: None, auto_create: true, module: true };
+            NewUnit { unit, form: Some(form) }
+        };
+        let unit = self.suggest_unit(false).unit;
+        let free = |n: &NewUnit| self.check_new_unit(n).is_ok();
+        (1..1000).map(|n| new(n, unit.clone())).find(free).unwrap_or_else(|| new(1, unit.clone()))
+    }
+
     /// Os próximos nomes livres: Unit2 e Form2.
     pub fn suggest_unit(&self, form: bool) -> NewUnit {
         let new = |n: usize| NewUnit {
@@ -2383,6 +2434,7 @@ impl PasCraftWorkspace {
                 name: format!("Form{n}"),
                 origin: None,
                 auto_create: true,
+                module: false,
             }),
         };
         (1..1000).map(new).find(|n| self.check_new_unit(n).is_ok()).unwrap_or_else(|| new(1))
@@ -2432,7 +2484,7 @@ impl PasCraftWorkspace {
         let listed = ListedUnit {
             file: relative("", project.folder(), &path),
             unit: new.unit.clone(),
-            form: new.form.as_ref().map(|f| (f.name.clone(), "Form")),
+            form: new.form.as_ref().map(|f| (f.name.clone(), f.base())),
         };
         let list = self.change_list(|text| add_unit(text, &listed))?;
 
@@ -2879,16 +2931,15 @@ impl PasCraftWorkspace {
                 None => pascraft_files::read_text(&path)
                     .map_err(|e| format!("{}: {e}", file_name(&path)))?,
             };
-            if !own && !uses_unit(&text, &declared) {
-                continue;
-            }
-            for new in [name, class.as_str()].into_iter().filter(|new| taken(new)) {
+            // Um formulário pode usar um data module só pelo .lfm, sem a unit no "uses"
+            let uses = own || uses_unit(&text, &declared);
+            for new in [name, class.as_str()].into_iter().filter(|new| uses && taken(new)) {
                 if mentions(&text, new) {
                     return Err(format!("O nome {new} já é usado em {}.", file_name(&path)));
                 }
             }
             let new = rename_names(&text, &declared, &[(old, name), (old_class, &class)]);
-            if new != text {
+            if uses && new != text {
                 changed.push((path.clone(), new));
             }
             let form = open.and_then(|d| self.designer.form(d.id)).map(|f| f.lfm.clone());
@@ -2951,8 +3002,7 @@ impl PasCraftWorkspace {
         }
         // O que está na tela pode ser este formulário, ou um que herda dele
         if let Some(id) = self.document().filter(|d| d.show_form).map(|d| d.id) {
-            let ancestors = self.ancestors(id);
-            self.designer.set_ancestors(id, ancestors);
+            self.relate(id);
             self.designer.reload(id);
         }
         let mut text = format!("{old} agora é {name}. Mudou em {}.", counted(count, "arquivo"));
@@ -3280,8 +3330,7 @@ impl PasCraftWorkspace {
         {
             self.designer.replace(id, new);
             if document.show_form {
-                let ancestors = self.ancestors(id);
-                self.designer.set_ancestors(id, ancestors);
+                self.relate(id);
                 self.designer.reload(id);
             }
         }
@@ -3299,19 +3348,47 @@ impl PasCraftWorkspace {
     }
 
     fn show_form(&mut self, id: u64) {
-        let ancestors = self.ancestors(id);
-        self.designer.set_ancestors(id, ancestors);
+        self.relate(id);
         self.designer.show(id);
     }
 
-    /// O .lfm de cada formulário de onde este herda, do primeiro ao pai.
-    fn ancestors(&self, id: u64) -> Result<Vec<String>, String> {
-        let mut result = Vec::new();
-        let Some(document) = self.documents.iter().find(|d| d.id == id) else { return Ok(result) };
-        let Some(mut lfm) = self.designer.form(id).map(|f| f.lfm.clone()) else {
-            return Ok(result);
+    /// Diz ao designer de quem este formulário herda e quais data modules ele pode usar.
+    fn relate(&mut self, id: u64) {
+        let (ancestors, base) = match self.ancestors(id) {
+            Ok((list, base)) => (Ok(list), base),
+            Err(error) => (Err(error), String::new()),
         };
-        let (mut path, mut source) = (document.path.clone(), document.buffer.text());
+        self.designer.set_ancestors(id, ancestors);
+        let own = self.documents.iter().find(|d| d.id == id).map(|d| d.path.clone());
+        let units = self.project.iter().flat_map(|p| &p.units);
+        let others = units.filter(|path| own.as_ref().is_none_or(|own| !same_file(own, path)));
+        let modules = others.filter_map(|path| {
+            let (source, lfm) = self.unit_texts(path)?;
+            let (mut list, base) = self.origins(path.clone(), source, lfm.clone()).ok()?;
+            list.push(lfm);
+            is_module(&base).then_some(list)
+        });
+        let modules = modules.collect();
+        self.designer.set_modules(id, is_module(&base), modules);
+    }
+
+    /// O .lfm de cada formulário de onde este herda, do primeiro ao pai, e a classe de que o
+    /// primeiro herda, como TForm ou TDataModule.
+    fn ancestors(&self, id: u64) -> Result<(Vec<String>, String), String> {
+        let document = self.documents.iter().find(|d| d.id == id);
+        match document.and_then(|d| Some((d, self.designer.form(id)?.lfm.clone()))) {
+            Some((d, lfm)) => self.origins(d.path.clone(), d.buffer.text(), lfm),
+            None => Ok((Vec::new(), String::new())),
+        }
+    }
+
+    fn origins(
+        &self,
+        mut path: PathBuf,
+        mut source: String,
+        mut lfm: String,
+    ) -> Result<(Vec<String>, String), String> {
+        let mut result = Vec::new();
         while let Some(class) = inherited_class(&lfm) {
             let parent = parent_class(&source, class).ok_or_else(|| {
                 format!("A classe {class} não está em {}.", path.display())
@@ -3326,7 +3403,8 @@ impl PasCraftWorkspace {
                 return Err(format!("{parent} herda de si mesmo."));
             }
         }
-        Ok(result)
+        let base = form_class(&lfm).and_then(|class| parent_class(&source, &class));
+        Ok((result, base.unwrap_or_default()))
     }
 
     /// A unit, o código e o .lfm do formulário desta classe: primeiro os abertos, como estão na
@@ -3726,6 +3804,15 @@ impl PasCraftWorkspace {
         self.designer.poll();
         if self.packages.poll() {
             self.set_designer_packages();
+        }
+        // Uma ligação que entrou ou saiu pelo Inspetor muda as units que fazem falta
+        if self.linked_image != self.designer.image_version {
+            self.linked_image = self.designer.image_version;
+            let shown = self.document().and_then(|d| Some((d, self.designer.form(d.id)?)));
+            let changed = shown.filter(|(d, form)| linked_forms(&form.lfm) != d.links);
+            if let Some(id) = changed.map(|(d, _)| d.id) {
+                self.mark_unused(id);
+            }
         }
         for change in std::mem::take(&mut self.designer.changes) {
             let known = |unit: &str| change.old.iter().any(|c| c.unit == unit);

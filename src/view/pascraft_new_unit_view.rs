@@ -14,6 +14,7 @@ pub enum Kind {
     Form,
     /// Já começa com um formulário de origem escolhido.
     Inherited,
+    DataModule,
 }
 
 #[derive(Default)]
@@ -29,10 +30,13 @@ pub struct PasCraftNewUnitView {
 
 impl PasCraftNewUnitView {
     pub fn open(&mut self, kind: Kind, workspace: &PasCraftWorkspace) {
-        self.origins = workspace.form_origins();
+        self.origins = workspace.form_parents();
         let lmx = workspace.project.as_ref().is_some_and(Project::is_lmx);
         self.plain = format!("Nenhum ({})", if lmx { LMX_FORM } else { "TForm" });
-        self.draft = Some(workspace.suggest_unit(kind != Kind::Unit));
+        self.draft = Some(match kind {
+            Kind::DataModule => workspace.suggest_module(),
+            _ => workspace.suggest_unit(kind != Kind::Unit),
+        });
         self.focus = true;
         if kind == Kind::Inherited
             && let Some(form) = self.draft.as_mut().and_then(|d| d.form.as_mut())
@@ -48,7 +52,11 @@ impl PasCraftNewUnitView {
         commands: &mut Vec<Command>,
     ) {
         let Some(draft) = &mut self.draft else { return };
-        let title = if draft.form.is_some() { "Novo formulário" } else { "Nova unit" };
+        let title = match &draft.form {
+            Some(form) if form.module => "Novo data module",
+            Some(_) => "Novo formulário",
+            None => "Nova unit",
+        };
         let (mut open, mut done) = (true, false);
         egui::Window::new(title)
             .id(egui::Id::unique("new-unit"))
@@ -59,10 +67,12 @@ impl PasCraftNewUnitView {
             .show(ctx, |ui| {
                 egui::Grid::new("new-unit-fields").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     let mut first = None;
-                    if let Some(NewForm { name, origin, .. }) = &mut draft.form {
-                        ui.label("Nome do formulário");
+                    if let Some(NewForm { name, module, .. }) = &mut draft.form {
+                        ui.label(if *module { "Nome do data module" } else { "Nome do formulário" });
                         first = Some(ui.text_edit_singleline(name));
                         ui.end_row();
+                    }
+                    if let Some(NewForm { origin, module: false, .. }) = &mut draft.form {
                         ui.label("Herdar de");
                         let text = origin.as_ref().map_or(self.plain.as_str(), |o| &o.class);
                         egui::ComboBox::from_id_salt("origin").selected_text(text).show_ui(ui, |ui| {

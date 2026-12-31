@@ -73,6 +73,10 @@ pub struct Form {
     pub modified: bool,
     /// O .lfm dos formulários de origem, do primeiro ao pai deste, ou por que faltam.
     ancestors: Result<Vec<String>, String>,
+    /// É um data module.
+    pub module: bool,
+    /// Os outros data modules do projeto: para cada um, os de onde ele herda e o .lfm dele.
+    modules: Vec<Vec<String>>,
     components: Vec<Component>,
     /// Métodos que os eventos chamam. Vazio até o formulário ser aberto no designer.
     pub events: Vec<String>,
@@ -90,6 +94,8 @@ impl Form {
             lfm,
             modified: false,
             ancestors: Ok(Vec::new()),
+            module: false,
+            modules: Vec::new(),
             components: Vec::new(),
             events: Vec::new(),
             saved: None,
@@ -289,6 +295,18 @@ impl PasCraftDesigner {
         }
     }
 
+    /// Se este é um data module, e os outros do projeto, que ele pode usar. Antes de `show`.
+    pub fn set_modules(&mut self, id: u64, module: bool, modules: Vec<Vec<String>>) {
+        if let Some(form) = self.forms.get_mut(&id) {
+            (form.module, form.modules) = (module, modules);
+        }
+    }
+
+    /// O que está na tela é um data module.
+    pub fn is_module(&self) -> bool {
+        self.current.and_then(|id| self.forms.get(&id)).is_some_and(|f| f.module)
+    }
+
     /// Põe um formulário na tela.
     pub fn show(&mut self, id: u64) {
         if self.current != Some(id) {
@@ -335,6 +353,14 @@ impl PasCraftDesigner {
             && !ancestors.is_empty()
         {
             command["ancestors"] = json!(ancestors);
+        }
+        if command["cmd"] == "load"
+            && let Some(form) = self.forms.get(&form)
+        {
+            if form.module {
+                command["base"] = "TDataModule".into();
+            }
+            command["modules"] = json!(form.modules);
         }
         self.pending.push(Pending { id: self.next_id, sent: Instant::now(), form, request });
         self.host.send(command.to_string());

@@ -26,12 +26,25 @@ type
     procedure MarkInherited;
   end;
 
+  // Um data module que não está na tela: os componentes dele servem para este formulário
+  TPasCraftDesignModule = class(TDataModule)
+  public
+    procedure EnableDesignMode;
+  end;
+
   TPasCraftFormModel = class
   private
     FForm: TPasCraftDesignForm;
     FFormClass: String;
     // Do que o formulário herda no código, se não for um TForm: o LMX não usa a LCL
     FBase: TClass;
+    // O que está na tela é um data module. O formulário só mostra os ícones dele
+    FModule: Boolean;
+    // As linhas do .lfm que um TDataModule tem e um formulário não, como HorizontalOffset
+    FModuleProps: TStringList;
+    // Os outros data modules do projeto, e o texto de que foram feitos
+    FLinks: TFPList;
+    FLinksText: String;
     FEvents: TStringList;
     // Só com o que vem dos formulários de origem. nil se este não é herdado
     FAncestor: TPasCraftDesignForm;
@@ -44,8 +57,12 @@ type
     procedure WriteMethod(Writer: TWriter; Instance: TPersistent; PropInfo: PPropInfo;
       const MethodValue, DefMethodValue: TMethod; var Handled: Boolean);
     procedure CreateForm;
-    function ReadLfm(AForm: TPasCraftDesignForm; AEvents: TStringList;
-      const ALfm: String): String;
+    function ReadLfm(ARoot: TComponent; AEvents: TStringList; const ALfm: String): String;
+    function TakeModuleProps(const ALfm: String; AProps: TStringList): String;
+    function PutModuleProps(const ALfm: String): String;
+    function ReadLinks(AModules: TJSONArray): TFPList;
+    procedure WarnLostLinks(const ALfm: String);
+    function PathOf(AComponent: TComponent): String;
     procedure PlaceForm(AContainer: TWinControl);
     procedure ForgetEvents(AInstance: TPersistent);
     procedure DeleteComponent(AComponent: TComponent);
@@ -70,7 +87,7 @@ type
     destructor Destroy; override;
     procedure NewForm(AContainer: TWinControl);
     procedure SetBase(const AClass: String);
-    procedure Load(AContainer: TWinControl; const ALfm: String; AAncestors: TJSONArray);
+    procedure Load(AContainer: TWinControl; const ALfm: String; AAncestors, AModules: TJSONArray);
     function Save: String;
     function Find(const AName: String): TComponent;
     function Add(const AClass, AParent: String; ALeft, ATop: Integer): String;
@@ -90,6 +107,7 @@ type
     function PropsToJSON(const AName: String): TJSONArray;
     property Form: TPasCraftDesignForm read FForm;
     property FormClass: String read FFormClass;
+    property IsModule: Boolean read FModule;
   end;
 
 implementation
@@ -105,6 +123,42 @@ end;
 procedure TPasCraftDesignForm.MarkInherited;
 begin
   SetAncestor(True);
+end;
+
+procedure TPasCraftDesignModule.EnableDesignMode;
+begin
+  SetDesigning(True, True);
+end;
+
+var
+  // Onde o leitor da FCL procura "DataModule1" em "DataModule1.CDQuery1"
+  LinkedModules: TFPList = nil;
+
+function FindLinkedModule(const AName: String): TComponent;
+var
+  I: Integer;
+begin
+  if LinkedModules <> nil then
+    for I := 0 to LinkedModules.Count - 1 do
+    begin
+      Result := TComponent(LinkedModules[I]);
+      if SameText(Result.Name, AName) then
+        Exit;
+    end;
+  Result := nil;
+end;
+
+procedure FreeLinks(ALinks: TFPList);
+var
+  I: Integer;
+begin
+  if ALinks = nil then
+    Exit;
+  if LinkedModules = ALinks then
+    LinkedModules := nil;
+  for I := 0 to ALinks.Count - 1 do
+    TObject(ALinks[I]).Free;
+  ALinks.Free;
 end;
 
 function AcceptsControls(AControl: TControl): Boolean;
@@ -154,12 +208,15 @@ begin
   inherited Create;
   FEvents := NewEvents;
   FAncestorEvents := NewEvents;
+  FModuleProps := TStringList.Create;
 end;
 
 destructor TPasCraftFormModel.Destroy;
 begin
   FForm.Free;
   FAncestor.Free;
+  FreeLinks(FLinks);
+  FModuleProps.Free;
   FEvents.Free;
   FAncestorEvents.Free;
   inherited Destroy;
@@ -229,7 +286,7 @@ begin
 end;
 
 { Lê um .lfm por cima do que o formulário já tem. Devolve a classe dele }
-function TPasCraftFormModel.ReadLfm(AForm: TPasCraftDesignForm; AEvents: TStringList;
+function TPasCraftFormModel.ReadLfm(ARoot: TComponent; AEvents: TStringList;
   const ALfm: String): String;
 var
   Text: TStringStream;
@@ -246,14 +303,14 @@ begin
     Result := GetClassNameFromLRSStream(Binary, IsInherited);
     // "object Nome: TClasse": em modo de design o leitor não aplica o nome
     RootName := Trim(Copy(ALfm, 1, Pos(':', ALfm) - 1));
-    AForm.Name := Trim(Copy(RootName, Pos(' ', RootName) + 1, MaxInt));
+    ARoot.Name := Trim(Copy(RootName, Pos(' ', RootName) + 1, MaxInt));
     Binary.Position := 0;
     DestroyDriver := False;
     FReading := AEvents;
     Reader := CreateLRSReader(Binary, DestroyDriver);
     try
       Reader.OnSetMethodProperty := @ReadMethod;
-      Reader.ReadRootComponent(AForm);
+      Reader.ReadRootComponent(ARoot);
     finally
       if DestroyDriver then
         Reader.Driver.Free;
@@ -265,13 +322,185 @@ begin
   end;
 end;
 
+{ Quantas linhas, a partir da segunda, são propriedades da raiz }
+function RootProps(ALines: TStrings): Integer;
+begin
+  Result := 1;
+  while (Result < ALines.Count) and (ALines[Result] <> 'end')
+    and (Pos('  object ', ALines[Result]) <> 1) and (Pos('  inherited ', ALines[Result]) <> 1)
+    and (Pos('  inline ', ALines[Result]) <> 1) do
+    Inc(Result);
+  Dec(Result);
+end;
+
+{ Tag e os eventos o formulário também tem. O resto fica em AProps, como está no texto }
+function TPasCraftFormModel.TakeModuleProps(const ALfm: String; AProps: TStringList): String;
+var
+  Lines: TStringList;
+  Count, I, Old: Integer;
+  Name: String;
+begin
+  Lines := TStringList.Create;
+  try
+    Lines.Text := ALfm;
+    I := 1;
+    for Count := 1 to RootProps(Lines) do
+    begin
+      Name := Trim(Copy(Lines[I], 1, Pos(' = ', Lines[I])));
+      if (AnsiIndexText(Name, ['OnCreate', 'OnDestroy', 'Tag']) >= 0) then
+      begin
+        Inc(I);
+        Continue;
+      end;
+      if Name <> '' then
+      begin
+        for Old := AProps.Count - 1 downto 0 do
+          if Pos('  ' + Name + ' = ', AProps[Old]) = 1 then
+            AProps.Delete(Old);
+        AProps.Add(Lines[I]);
+      end
+      else if AProps.Count > 0 then
+        // A continuação de um valor com várias linhas
+        AProps[AProps.Count - 1] := AProps[AProps.Count - 1] + LineEnding + Lines[I];
+      Lines.Delete(I);
+    end;
+    Result := Lines.Text;
+  finally
+    Lines.Free;
+  end;
+end;
+
+function ModuleSize(AProps: TStringList; const AName: String; ADefault: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := ADefault;
+  for I := 0 to AProps.Count - 1 do
+    if Pos('  ' + AName + ' = ', AProps[I]) = 1 then
+      Result := StrToIntDef(Trim(Copy(AProps[I], Pos('=', AProps[I]) + 1, MaxInt)), ADefault);
+end;
+
+{ O contrário: tira o que só um formulário tem e devolve o que é do data module }
+function TPasCraftFormModel.PutModuleProps(const ALfm: String): String;
+var
+  Lines, Ignored: TStringList;
+  I, Last: Integer;
+  Prop: String;
+begin
+  Ignored := TStringList.Create;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := TakeModuleProps(ALfm, Ignored);
+    Last := RootProps(Lines) + 1;
+    for I := 0 to FModuleProps.Count - 1 do
+    begin
+      Prop := FModuleProps[I];
+      if Pos('  Height = ', Prop) = 1 then
+        Prop := '  Height = ' + IntToStr(FForm.ClientHeight)
+      else if Pos('  Width = ', Prop) = 1 then
+        Prop := '  Width = ' + IntToStr(FForm.ClientWidth);
+      Lines.Insert(Last + I, Prop);
+    end;
+    Result := Lines.Text;
+  finally
+    Lines.Free;
+    Ignored.Free;
+  end;
+end;
+
+{ Cada item é a lista dos .lfm de um data module: os de onde ele herda e o dele. Um que não abre
+  fica de fora, e quem o usa recebe o aviso }
+function TPasCraftFormModel.ReadLinks(AModules: TJSONArray): TFPList;
+var
+  I, J: Integer;
+  Module: TPasCraftDesignModule;
+  Events, Ignored: TStringList;
+begin
+  Result := TFPList.Create;
+  LinkedModules := Result;
+  if AModules = nil then
+    Exit;
+  Events := NewEvents;
+  Ignored := TStringList.Create;
+  try
+    for I := 0 to AModules.Count - 1 do
+    begin
+      Module := TPasCraftDesignModule.CreateNew(nil);
+      try
+        Module.EnableDesignMode;
+        for J := 0 to AModules.Arrays[I].Count - 1 do
+          ReadLfm(Module, Events, TakeModuleProps(AModules.Arrays[I].Strings[J], Ignored));
+        Result.Add(Module);
+      except
+        on E: Exception do
+        begin
+          FWarning := Module.Name + ': ' + E.Message;
+          Module.Free;
+        end;
+      end;
+    end;
+    // Um pode usar o outro, em qualquer ordem
+    GlobalFixupReferences;
+    for I := 0 to Result.Count - 1 do
+      RemoveFixupReferences(TComponent(Result[I]), '');
+  finally
+    Ignored.Free;
+    Events.Free;
+  end;
+end;
+
+{ O que o formulário usa de um data module e não foi achado sairia do .lfm sem aviso }
+procedure TPasCraftFormModel.WarnLostLinks(const ALfm: String);
+var
+  Line, Value, Root, Lost: String;
+  Module: TComponent;
+  P: Integer;
+begin
+  Lost := '';
+  for Line in ALfm.Split([#10]) do
+  begin
+    P := Pos(' = ', Line);
+    if P = 0 then
+      Continue;
+    Value := Trim(Copy(Line, P + 3, MaxInt));
+    P := Pos('.', Value);
+    Root := Copy(Value, 1, P - 1);
+    // Um texto está entre aspas, e um número não é um nome
+    if (P = 0) or not IsValidIdent(Root) or not IsValidIdent(Copy(Value, P + 1, MaxInt))
+      or SameText(Root, FForm.Name) or (FForm.FindComponent(Root) <> nil) then
+      Continue;
+    Module := FindLinkedModule(Root);
+    if (Module <> nil) and (Module.FindComponent(Copy(Value, P + 1, MaxInt)) <> nil) then
+      Continue;
+    if Pos(Value, Lost) = 0 then
+      Lost := Lost + IfThen(Lost <> '', ', ') + Value;
+  end;
+  if Lost <> '' then
+    FWarning := Format('Não achei %s, que este formulário usa. Se você mudar algo e salvar, a '
+      + 'ligação se perde. Confira se o data module está no projeto e se o nome não mudou.',
+      [Lost]);
+  RemoveFixupReferences(FForm, '');
+end;
+
+{ "CDQuery1", ou "DataModule1.CDQuery1" se está em outro }
+function TPasCraftFormModel.PathOf(AComponent: TComponent): String;
+begin
+  Result := AComponent.Name;
+  if (AComponent.Owner <> nil) and (AComponent.Owner <> FForm) and (FLinks <> nil)
+    and (FLinks.IndexOf(AComponent.Owner) >= 0) then
+    Result := AComponent.Owner.Name + '.' + Result;
+end;
+
 { AAncestors: o .lfm de cada formulário de origem, do primeiro ao pai deste. O filho guarda só
   as diferenças: ele é lido por cima dos outros, e um segundo formulário, só com os de origem,
   fica de lado para a gravação saber o que mudou }
 procedure TPasCraftFormModel.SetBase(const AClass: String);
 begin
   FBase := nil;
-  if AClass = '' then
+  FModule := SameText(AClass, 'TDataModule');
+  if FModule then
+    FBase := TDataModule;
+  if (AClass = '') or FModule then
     Exit;
   FBase := GetClass(AClass);
   if FBase = nil then
@@ -279,9 +508,21 @@ begin
 end;
 
 procedure TPasCraftFormModel.Load(AContainer: TWinControl; const ALfm: String;
-  AAncestors: TJSONArray);
+  AAncestors, AModules: TJSONArray);
 var
   I: Integer;
+  OldLinks: TFPList;
+  LinksText: String;
+  Props, OldProps: TStringList;
+
+  function Own(const AText: String; AProps: TStringList): String;
+  begin
+    Result := AText;
+    if FModule then
+      Result := TakeModuleProps(AText, AProps);
+  end;
+
+var
   OldForm, OldAncestor: TPasCraftDesignForm;
   OldEvents, OldAncestorEvents: TStringList;
   NewClass: String;
@@ -294,7 +535,18 @@ begin
   FAncestor := nil;
   FEvents := NewEvents;
   FAncestorEvents := NewEvents;
+  OldProps := FModuleProps;
+  FModuleProps := TStringList.Create;
+  // Abrir de novo os mesmos data modules poderia ligar para o servidor outra vez
+  OldLinks := FLinks;
+  LinksText := '';
+  if AModules <> nil then
+    LinksText := AModules.AsJSON;
+  Props := TStringList.Create;
   try
+    if (FLinks = nil) or (LinksText <> FLinksText) then
+      FLinks := ReadLinks(AModules);
+    LinkedModules := FLinks;
     CreateForm;
     if (AAncestors <> nil) and (AAncestors.Count > 0) then
     begin
@@ -302,13 +554,21 @@ begin
       FAncestor.EnableDesignMode;
       for I := 0 to AAncestors.Count - 1 do
       begin
-        ReadLfm(FAncestor, FAncestorEvents, AAncestors.Strings[I]);
-        ReadLfm(FForm, FEvents, AAncestors.Strings[I]);
+        ReadLfm(FAncestor, FAncestorEvents, Own(AAncestors.Strings[I], Props));
+        ReadLfm(FForm, FEvents, Own(AAncestors.Strings[I], FModuleProps));
       end;
       FForm.MarkInherited;
     end;
-    NewClass := ReadLfm(FForm, FEvents, ALfm);
+    NewClass := ReadLfm(FForm, FEvents, Own(ALfm, FModuleProps));
+    WarnLostLinks(ALfm);
+    if FModule then
+      FForm.Color := clWhite;
     PlaceForm(AContainer);
+    if FModule then
+    begin
+      FForm.ClientWidth := ModuleSize(FModuleProps, 'Width', 150);
+      FForm.ClientHeight := ModuleSize(FModuleProps, 'Height', 150);
+    end;
   except
     if FForm <> OldForm then
       FForm.Free;
@@ -319,9 +579,21 @@ begin
     FEvents := OldEvents;
     FAncestorEvents.Free;
     FAncestorEvents := OldAncestorEvents;
+    FModuleProps.Free;
+    FModuleProps := OldProps;
+    if FLinks <> OldLinks then
+      FreeLinks(FLinks);
+    FLinks := OldLinks;
+    LinkedModules := FLinks;
+    Props.Free;
     raise;
   end;
+  Props.Free;
+  OldProps.Free;
+  FLinksText := LinksText;
   OldForm.Free;
+  if FLinks <> OldLinks then
+    FreeLinks(OldLinks);
   OldEvents.Free;
   OldAncestor.Free;
   OldAncestorEvents.Free;
@@ -372,7 +644,10 @@ begin
     LRSObjectBinaryToText(Binary, Text);
     // A classe da raiz é a do projeto, não a deste processo
     Result := StringReplace(Text.DataString, ': ' + FForm.ClassName, ': ' + FFormClass, []);
-    Result := AddLCLVersion(Result);
+    if FModule then
+      Result := PutModuleProps(Result)
+    else
+      Result := AddLCLVersion(Result);
   finally
     Binary.Free;
     Text.Free;
@@ -386,6 +661,12 @@ begin
   if (AName = '') or SameText(AName, FForm.Name) then
     Exit(FForm);
   Result := FForm.FindComponent(AName);
+  if (Result = nil) and (Pos('.', AName) > 0) then
+  begin
+    Result := FindLinkedModule(Copy(AName, 1, Pos('.', AName) - 1));
+    if Result <> nil then
+      Result := Result.FindComponent(Copy(AName, Pos('.', AName) + 1, MaxInt));
+  end;
   if Result = nil then
     raise EPasCraftHost.CreateFmt('Componente não encontrado: %s', [AName]);
 end;
@@ -441,11 +722,17 @@ begin
   ComponentClass := GetClass(AClass);
   if (ComponentClass = nil) or not ComponentClass.InheritsFrom(TComponent) then
     raise EPasCraftHost.CreateFmt('Componente não instalado: %s', [AClass]);
+  if FModule and ComponentClass.InheritsFrom(TControl) then
+    raise EPasCraftHost.CreateFmt('%s aparece na tela, e um data module só guarda os que não '
+      + 'aparecem, como os de banco.', [AClass]);
   Component := TComponentClass(ComponentClass).Create(FForm);
   try
+    if FModule and Designed(Component, Foreign) then
+      raise EPasCraftHost.CreateFmt('%s aparece na tela, e um data module só guarda os que não '
+        + 'aparecem, como os de banco.', [AClass]);
     Component.Name := UniqueName(AClass);
     // Os de banco não usam nenhuma das duas bibliotecas de janelas
-    if (FBase <> nil) and not Designed(Component, Foreign)
+    if (FBase <> nil) and not FModule and not Designed(Component, Foreign)
       and not SameText(Component.UnitName, 'CraftDAC.DB')
       and not SameText(Component.UnitName, 'CraftDAC.MemTable')
       and not SameText(Component.UnitName, 'CraftDAC.Monitor')
@@ -473,7 +760,7 @@ begin
     else
     begin
       PlaceIcon(Component, ALeft, ATop);
-      if (Component is TMainMenu) and (FForm.Menu = nil) then
+      if (Component is TMainMenu) and (FForm.Menu = nil) and not FModule then
         FForm.Menu := TMainMenu(Component);
     end;
   except
@@ -967,7 +1254,9 @@ begin
     Method := FEvents.Values[EventKey(Component, Prop)];
   if Method = '' then
   begin
-    if Component = FForm then
+    if (Component = FForm) and FModule then
+      Method := 'DataModule'
+    else if Component = FForm then
       Method := 'Form'
     else
       Method := Component.Name;
@@ -1562,7 +1851,8 @@ var
   Kind: TClass;
   Value: TObject;
   Graphic: TGraphic;
-  I: Integer;
+  Module: TComponent;
+  I, J: Integer;
 begin
   AOptions := nil;
   AValue := '(' + AInfo^.PropType^.Name + ')';
@@ -1576,11 +1866,19 @@ begin
       Exit('readonly');
     AValue := '';
     if Value <> nil then
-      AValue := TComponent(Value).Name;
+      AValue := PathOf(TComponent(Value));
     AOptions := TJSONArray.Create(['']);
     for I := 0 to FForm.ComponentCount - 1 do
       if (FForm.Components[I] <> AInstance) and FForm.Components[I].InheritsFrom(Kind) then
         AOptions.Add(FForm.Components[I].Name);
+    if FLinks <> nil then
+      for J := 0 to FLinks.Count - 1 do
+      begin
+        Module := TComponent(FLinks[J]);
+        for I := 0 to Module.ComponentCount - 1 do
+          if Module.Components[I].InheritsFrom(Kind) then
+            AOptions.Add(PathOf(Module.Components[I]));
+      end;
     Exit('choice');
   end;
   if Value = nil then
@@ -1892,5 +2190,8 @@ begin
   Result := TJSONArray.Create;
   AddProps(Find(AName), '', 1, Result);
 end;
+
+initialization
+  RegisterFindGlobalComponentProc(@FindLinkedModule);
 
 end.

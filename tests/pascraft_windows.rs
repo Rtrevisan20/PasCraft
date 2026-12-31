@@ -17,7 +17,7 @@ use pascraft::model::pascraft_uses::Section;
 const CTRL_ALT: Modifiers = Modifiers { ctrl: true, command: true, alt: true, shift: false, mac_cmd: false };
 
 fn new_form(window: &mut Window, unit: &str, name: &str, auto_create: bool) {
-    let form = NewForm { name: name.into(), origin: None, auto_create };
+    let form = NewForm { name: name.into(), origin: None, auto_create, module: false };
     window.run(Command::NewUnit(NewUnit { unit: unit.into(), form: Some(form) }));
     window.settle();
 }

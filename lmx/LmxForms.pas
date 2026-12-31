@@ -95,7 +95,8 @@ type
   public
     procedure Initialize;
     // A primeira é a principal
-    procedure CreateForm(AClass: TLmxFormClass; out AForm);
+    // Um formulário ou um data module
+    procedure CreateForm(AClass: TComponentClass; out AForm);
     procedure Run;
     procedure Terminate;
     property MainForm: TLmxForm read FMainForm;
@@ -203,21 +204,21 @@ begin
     FMainForm := nil;
 end;
 
-procedure TLmxApplication.CreateForm(AClass: TLmxFormClass; out AForm);
+procedure TLmxApplication.CreateForm(AClass: TComponentClass; out AForm);
 var
-  Form: TLmxForm;
+  Form: TComponent;
 begin
   // A variável já vale durante o OnCreate
-  Form := TLmxForm(AClass.NewInstance);
-  TLmxForm(AForm) := Form;
+  Form := TComponent(AClass.NewInstance);
+  TComponent(AForm) := Form;
   try
     Form.Create(Self);
   except
-    TLmxForm(AForm) := nil;
+    TComponent(AForm) := nil;
     raise;
   end;
-  if FMainForm = nil then
-    FMainForm := Form;
+  if (FMainForm = nil) and (Form is TLmxForm) then
+    FMainForm := TLmxForm(Form);
 end;
 
 procedure TLmxApplication.Run;
@@ -707,11 +708,21 @@ begin
   end;
 end;
 
+{ O DataModule1 de "DataSet = DataModule1.CDQuery1", no .lfm de um formulário }
+function FindRoot(const AName: String): TComponent;
+begin
+  Result := nil;
+  if Application <> nil then
+    Result := Application.FindComponent(AName);
+end;
+
 initialization
+  RegisterFindGlobalComponentProc(@FindRoot);
   // Os controles precisam estar registrados para o formulário (.lfm) os criar
   RegisterClasses([TLmxPanel, TLmxLabel, TLmxEdit, TLmxButton]);
   Application := TLmxApplication.Create(nil);
 
 finalization
+  UnregisterFindGlobalComponentProc(@FindRoot);
   FreeAndNil(Application);
 end.

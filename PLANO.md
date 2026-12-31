@@ -57,8 +57,11 @@
       1. **Editor. Feito.** Fonte Light mais fina no tema escuro, mão com Ctrl sobre um nome, nomes iguais marcados
          com um duplo clique, edição conjunta dos nomes iguais da seleção e bookmarks de 0 a 9.
       2. **Designer. Feito.** Vários componentes selecionados mudam de tamanho juntos, por qualquer alça.
-      3. **Painel do projeto. Feito.** Ícones próprios para o programa, uma unit e um formulário. Falta o do data module.
-      4. **Data module**, como no Delphi, para os componentes de banco.
+      3. **Painel do projeto. Feito.** Ícones próprios para o programa, uma unit e um formulário e um data module.
+      4. **Data module. Feito.** Criado pelo "+", guarda só o que não aparece na tela. Um formulário escolhe no
+         Inspetor o que está nele, como `DataModule1.CDQuery1`, sem precisar da unit no `uses`. Vale também no LMX.
+         Limite: trocar o nome de um componente do data module não muda os formulários que o usam; eles avisam ao
+         abrir.
       5. **Projeto com um componente que não está instalado:** ao abrir, escolher entre tirar o componente do projeto
          inteiro, instalar, abrindo a tela de pacotes, ou cancelar.
       6. **Janela da compilação:** o projeto, a etapa, a unit atual, as linhas, o tempo, os erros, os avisos e as

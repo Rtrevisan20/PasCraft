@@ -145,7 +145,7 @@ fn creates_a_form_in_a_unit_with_dots() {
     let mut window = Window::new_project(&dir);
     let new = NewUnit {
         unit: "Teste.View.Main".into(),
-        form: Some(NewForm { name: "ViewClientes".into(), origin: None, auto_create: true }),
+        form: Some(NewForm { name: "ViewClientes".into(), origin: None, auto_create: true, module: false }),
     };
     assert_eq!(window.view.workspace.check_new_unit(&new), Ok(()));
     window.run(Command::NewUnit(new.clone()));
@@ -172,7 +172,7 @@ fn adds_and_removes_existing_units() {
     fs::create_dir_all(&shared).unwrap();
     let new = |unit: &str, form: Option<&str>| NewUnit {
         unit: unit.into(),
-        form: form.map(|name| NewForm { name: name.into(), origin: None, auto_create: true }),
+        form: form.map(|name| NewForm { name: name.into(), origin: None, auto_create: true, module: false }),
     };
     let helper = new("Helper", None);
     let about = new("About", Some("FormAbout"));

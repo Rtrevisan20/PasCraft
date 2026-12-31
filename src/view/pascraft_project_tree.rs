@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use eframe::egui::{Align2, Button, Color32, FontId, Painter, Rect, Role, Sense, Shape, Stroke, TextStyle, Ui, WidgetInfo, pos2, vec2};
+use eframe::egui::{self, Align2, Button, Color32, FontId, Painter, Rect, Role, Sense, Shape, Stroke, TextStyle, Ui, WidgetInfo, pos2, vec2};
 
 use super::pascraft_icons::{self as icons, Tool};
 use super::pascraft_new_unit_view::Kind as NewKind;
@@ -11,6 +12,7 @@ use super::pascraft_theme as theme;
 use super::pascraft_widgets::bold;
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use crate::model::pascraft_build_modes::Platform;
+use crate::model::pascraft_files;
 use crate::model::pascraft_project::Project;
 use crate::model::pascraft_project_list::{relative, same_path};
 use crate::model::pascraft_shortcuts::Shortcut;
@@ -218,8 +220,9 @@ fn project_menu(
         ui.menu_button("Adicionar nova", |ui| {
             ask(ui, "Unit", keys(Shortcut::NewUnit), true, Wish::New(NewKind::Unit));
             ask(ui, "Formulário", keys(Shortcut::NewForm), true, Wish::New(NewKind::Form));
-            let can_inherit = !workspace.form_origins().is_empty();
+            let can_inherit = !workspace.form_parents().is_empty();
             ask(ui, "Formulário herdado", String::new(), can_inherit, Wish::New(NewKind::Inherited));
+            ask(ui, "Data module", String::new(), true, Wish::New(NewKind::DataModule));
         });
     });
     ask(ui, "Remover do grupo", String::new(), list.len() > 1, Wish::RemoveProject(file.clone()));
@@ -399,6 +402,7 @@ impl Files<'_> {
         let main = *unit == self.project.main;
         let icon = match unit.with_extension("lfm").is_file() {
             _ if main => Tool::Program,
+            true if is_module(ui, unit) => Tool::DataModule,
             true => Tool::Form,
             false => Tool::Unit,
         };
@@ -432,6 +436,21 @@ impl Files<'_> {
             }
         });
     }
+}
+
+/// A unit é de um data module. O arquivo só é lido de novo quando muda.
+fn is_module(ui: &Ui, unit: &Path) -> bool {
+    let id = egui::Id::unique(("data-module", unit));
+    let changed = std::fs::metadata(unit).and_then(|m| m.modified()).ok();
+    if let Some((seen, module)) = ui.data(|d| d.get_temp::<(Option<SystemTime>, bool)>(id))
+        && seen == changed
+    {
+        return module;
+    }
+    let text = pascraft_files::read_text(unit).unwrap_or_default().to_lowercase();
+    let module = text.contains("class(tdatamodule)");
+    ui.data_mut(|d| d.insert_temp(id, (changed, module)));
+    module
 }
 
 fn project_icon(painter: &Painter, rect: Rect) {

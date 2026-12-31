@@ -521,6 +521,15 @@ pub struct NewForm {
     pub origin: Option<FormOrigin>,
     /// O programa o cria ao iniciar.
     pub auto_create: bool,
+    /// Um data module, que só guarda componentes que não aparecem na tela.
+    pub module: bool,
+}
+
+impl NewForm {
+    /// Como o .lpi chama este tipo.
+    pub fn base(&self) -> &'static str {
+        if self.module { "DataModule" } else { "Form" }
+    }
 }
 
 /// Uma unit a criar no projeto, com ou sem formulário.
@@ -560,6 +569,11 @@ impl NewUnit {
             );
         };
         let source = new_form_unit(&self.unit, &form.name);
+        if form.module {
+            return source
+                .replacen(", Forms, Controls, Graphics, Dialogs", "", 1)
+                .replacen("class(TForm)", "class(TDataModule)", 1);
+        }
         match &form.origin {
             Some(origin) => source
                 .replacen("Dialogs;", &format!("Dialogs, {};", origin.unit), 1)
@@ -571,6 +585,12 @@ impl NewUnit {
     pub fn lfm(&self) -> Option<String> {
         let form = self.form.as_ref()?;
         let name = &form.name;
+        if form.module {
+            return Some(format!(
+                "object {name}: T{name}\n  Height = 320\n  HorizontalOffset = 300\n  \
+                 VerticalOffset = 200\n  Width = 480\nend\n"
+            ));
+        }
         Some(match form.origin {
             Some(_) => format!("inherited {name}: T{name}\n  Caption = '{name}'\nend\n"),
             None => new_form_lfm(name),

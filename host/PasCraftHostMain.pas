@@ -126,7 +126,7 @@ begin
     begin
       FModel.SetBase(ACommand.Get('base', ''));
       FModel.Load(FContainer, ACommand.Get('lfm', ''),
-        ACommand.Get('ancestors', TJSONArray(nil)));
+        ACommand.Get('ancestors', TJSONArray(nil)), ACommand.Get('modules', TJSONArray(nil)));
     end;
     'add': AReply.Add('added', FModel.Add(ACommand.Get('class', ''), ACommand.Get('parent', ''),
              ACommand.Get('left', 0), ACommand.Get('top', 0)));
@@ -200,7 +200,10 @@ begin
           PaintDesigned(FModel.Form, @Image[0], W, H);
         Reply.Add('form', FModel.Form.Name);
         Reply.Add('formClass', FModel.FormClass);
-        Reply.Add('caption', FModel.Form.Caption);
+        if FModel.IsModule then
+          Reply.Add('caption', FModel.Form.Name)
+        else
+          Reply.Add('caption', FModel.Form.Caption);
         if FModel.Form.Menu <> nil then
           Reply.Add('menu', FModel.Form.Menu.Name);
         Reply.Add('width', W);

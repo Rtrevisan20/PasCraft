@@ -771,6 +771,7 @@ pub enum Tool {
     Folder,
     Unit,
     Form,
+    DataModule,
     Program,
     SyncEdit,
 }
@@ -816,6 +817,14 @@ pub fn tool(painter: &Painter, rect: Rect, tool: Tool) {
             p.fill(5.5, 6.5, 10.0, 8.5, theme::background());
             p.fill(5.5, 6.5, 10.0, 2.8, GREEN);
             p.frame(5.5, 6.5, 10.0, 8.5, p.ink);
+        }
+        // Uma unit com um banco de dados na frente
+        Tool::DataModule => {
+            p.page();
+            p.fill(5.0, 6.0, 11.0, 9.5, p.back);
+            p.fill(6.0, 8.0, 9.0, 6.0, BLUE);
+            p.frame(6.0, 8.0, 9.0, 6.0, p.ink);
+            p.line(&[(6.0, 11.0), (15.0, 11.0)], p.ink);
         }
         Tool::Program => {
             p.page();

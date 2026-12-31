@@ -626,7 +626,7 @@ impl PasCraftMainView {
             ui.add_enabled_ui(has_project, |ui| ui.menu_button("+", |ui| self.new_menu(ui, commands)))
                 .inner
                 .response
-                .on_hover_text("Nova unit ou formulário no projeto");
+                .on_hover_text("Nova unit, formulário ou data module no projeto");
             for (shortcut, kind) in
                 [(Shortcut::NewUnit, NewKind::Unit), (Shortcut::NewForm, NewKind::Form)]
             {
@@ -866,8 +866,9 @@ impl PasCraftMainView {
             ("Unit", NewKind::Unit, shortcuts.label(Shortcut::NewUnit)),
             ("Formulário", NewKind::Form, shortcuts.label(Shortcut::NewForm)),
             ("Formulário herdado", NewKind::Inherited, String::new()),
+            ("Data module", NewKind::DataModule, String::new()),
         ];
-        let can_inherit = !self.workspace.form_origins().is_empty();
+        let can_inherit = !self.workspace.form_parents().is_empty();
         for (text, kind, keys) in items {
             let button = egui::Button::new(text).shortcut_text(keys);
             let enabled = kind != NewKind::Inherited || can_inherit;
@@ -904,7 +905,7 @@ impl PasCraftMainView {
             ui.add_enabled_ui(has_project, |ui| ui.menu_button(new, |ui| self.new_menu(ui, commands)))
                 .inner
                 .response
-                .on_hover_text("Nova unit ou formulário no projeto");
+                .on_hover_text("Nova unit, formulário ou data module no projeto");
             let button = |ui: &mut Ui, icon: Tool, hint: &str, enabled: bool| {
                 let button = ui.add_enabled_ui(enabled, |ui| {
                     icon_button(ui, false, "", |painter, rect| icons::tool(painter, rect, icon))

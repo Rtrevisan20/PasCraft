@@ -36,6 +36,23 @@ fn property(line: &str) -> Option<(usize, &str, &str)> {
     valid.then_some((prop.len() - name.len(), name, value.trim()))
 }
 
+/// Os outros formulários e data modules que este usa, em minúsculas: "dados" em
+/// `Connection = Dados.Conn`.
+pub fn linked_forms(lfm: &str) -> Vec<String> {
+    let mut result: Vec<String> = Vec::new();
+    for (_, _, value) in lfm.lines().filter_map(property) {
+        if let Some((root, name)) = value.split_once('.')
+            && is_name(root)
+            && is_name(name)
+        {
+            result.push(root.to_lowercase());
+        }
+    }
+    result.sort_unstable();
+    result.dedup();
+    result
+}
+
 /// Onde termina o componente que começa em `start`.
 fn end_of(lines: &[&str], start: usize, indent: usize) -> Option<usize> {
     let is_end = |line: &&str| line.trim_start_matches(' ') == "end" && line.len() == indent + 3;

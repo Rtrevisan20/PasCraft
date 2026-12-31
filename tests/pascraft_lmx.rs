@@ -104,7 +104,7 @@ fn compiles_and_runs_without_the_lcl() {
     window.set("Text", "coração");
     window.run(Command::NewUnit(NewUnit {
         unit: "Unit2".into(),
-        form: Some(NewForm { name: "Form2".into(), origin: None, auto_create: true }),
+        form: Some(NewForm { name: "Form2".into(), origin: None, auto_create: true, module: false }),
     }));
     window.settle();
     assert!(window.code().contains("TForm2 = class(TLmxForm)"), "{}", window.code());
