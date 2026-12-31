@@ -224,7 +224,7 @@ impl Pen<'_> {
     }
 }
 
-/// Os componentes da LCL que têm um desenho aqui.
+/// Os componentes da LCL e os nossos de banco que têm um desenho aqui.
 pub const COMPONENTS: &[&str] = &[
     "TMainMenu", "TPopupMenu", "TBitBtn", "TSpeedButton", "TButton", "TLabel", "TEdit", "TMemo",
     "TToggleBox", "TCheckBox", "TRadioButton", "TListBox", "TComboBox", "TScrollBar", "TGroupBox",
@@ -245,7 +245,7 @@ pub const COMPONENTS: &[&str] = &[
     "TValueListEditor", "TButtonPanel", "TLazComponentQueue", "THTMLHelpDatabase",
     "THTMLBrowserHelpViewer", "TPopupNotifier", "TAsyncProcess", "TShellTreeView",
     "TShellListView", "TXMLPropStorage", "TIniPropStorage", "TJSONPropStorage", "TDataSource",
-    "TMenuItem", "TTabSheet", "TToolButton", "TAction",
+    "TMenuItem", "TTabSheet", "TToolButton", "TAction", "TPcConnection", "TPcQuery",
 ];
 
 /// O ícone de um componente, pelo nome da classe. Falso se ele não tem um desenho próprio.
@@ -652,6 +652,21 @@ fn draw(p: &Pen, name: &str) -> bool {
             p.line(&[(9.5, 8.0), (14.5, 8.0)], BLUE);
             p.solid(&[(12.0, 5.5), (15.0, 8.0), (12.0, 10.5)], BLUE);
         }
+        // Uma tomada ligada ao banco
+        "PcConnection" => {
+            p.barrel(1.0, 2.0, 7.0, 12.0);
+            p.line(&[(8.0, 8.0), (10.0, 8.0)], GREEN);
+            p.fill(10.0, 5.0, 2.8, 6.0, GREEN);
+            p.line(&[(12.8, 6.5), (15.2, 6.5)], GREEN);
+            p.line(&[(12.8, 9.5), (15.2, 9.5)], GREEN);
+        }
+        // Uma lupa sobre o banco
+        "PcQuery" => {
+            p.barrel(1.0, 2.0, 7.0, 12.0);
+            p.dot(10.0, 7.5, 4.4, theme::field());
+            p.circle(10.0, 7.5, 3.2, BLUE);
+            p.line(&[(12.3, 9.8), (15.0, 13.5)], BLUE);
+        }
         _ => return false,
     }
     true
@@ -809,6 +824,7 @@ mod tests {
             let rect = Rect::from_min_size(Pos2::ZERO, vec2(16.0, 16.0));
             assert!(component(&painter, rect, "TButton"));
             assert!(component(&painter, rect, "TDBGrid"));
+            assert!(component(&painter, rect, "TPcConnection") && component(&painter, rect, "TPcQuery"));
             assert!(!component(&painter, rect, "TOutroPacote"));
         });
         output.textures_delta.clear();
