@@ -37,12 +37,22 @@
     - **Pacote que faltava:** apagar o componente antes de salvar deixava a unit no `uses` sem o pacote no projeto, e ele não compilava.
 15. **Mais componentes de banco.** Nesta ordem, todos para projetos da LCL e do LMX:
     1. **`TPcMemTable`. Feito.** Tabela na memória sobre o `TBufDataset`, com uma janela de campos como a do Delphi, que abre com um duplo clique, `CopyFrom` de uma consulta, filtro e ordem por texto, gravar e abrir em arquivo.
-    2. **Grade do LMX ligada a dados**, testada com o `TPcMemTable`.
-    3. **Parâmetros no `Execute`** do `TPcConnection`.
-    4. **`TPcScript`:** vários comandos de um arquivo `.sql`.
-    5. **`TPcTable`:** abre uma tabela pelo nome, sem SQL.
-    6. **`TPcMonitor`:** os comandos enviados e o tempo de cada um, a partir do `OnLog`.
-    7. **`TPcStoredProc`:** procedures e funções do banco, com os parâmetros no Inspetor.
+    2. **`TPcScript`:** vários comandos de um arquivo `.sql`.
+    3. **`TPcTable`:** abre uma tabela pelo nome, sem SQL.
+    4. **Parâmetros no `Execute`** do `TPcConnection`.
+    5. **Janela de campos no `TPcQuery`**, igual à do `TPcMemTable`.
+    6. **Gravar só o que mudou:** o `TPcMemTable` guarda as mudanças e as envia ao banco de uma vez, em uma transação.
+    7. **Valor inicial de um campo** no Inspetor, como a data de hoje, no `TPcMemTable` e no `TPcQuery`.
+    8. **`TPcMonitor`:** os comandos enviados e o tempo de cada um, a partir do `OnLog`.
+    - **Para o futuro:** `TPcStoredProc`, SQL Server e Oracle.
+16. **Componentes nativos do LMX.** Hoje há painel, rótulo, campo de texto e botão. A ordem depois da grade ainda pode mudar:
+    1. **Grade ligada a dados**, testada com o `TPcMemTable`. As colunas são escolhidas no designer: campo, título, largura e só leitura.
+    2. **Campo de texto completo:** o que faltar ao atual, como máscara, texto de ajuda e várias linhas, e a ligação com um campo da tabela.
+    3. **Caixa de número:** inteiro, decimal e dinheiro. Põe os pontos enquanto a pessoa digita, aceita limites e nunca arredonda nem corta sem avisar.
+    4. **Caixa de data, lista, caixa de combinação e caixa de marcar**, também ligadas à tabela.
+    5. **Painel de cadastro:** alinha sozinho os rótulos e os campos, em uma ou mais colunas, e fecha o espaço de um campo escondido.
+    6. **Estilos:** um arquivo com as cores e formas do programa inteiro, com tema claro e escuro.
+17. **IDE pela linha de comando.** Conferir um formulário e compilar, com a resposta em JSON, para scripts e para uma IA.
 
 ## Como vamos trabalhar
 - Cada etapa termina com testes automáticos e com você testando antes do commit.
@@ -62,6 +72,16 @@ Pacote em Pascal sobre a LCL, que funciona também no Lazarus. Entra depois da e
 - Estilos em arquivo, trocados no programa inteiro de uma vez, com editor visual na IDE.
 - Protótipo antes do pacote: um botão e um painel, para medir desenho e velocidade.
 - Consequência para a etapa 3: o Inspetor precisa editar propriedades dentro de propriedades.
+
+## Em avaliação: projetos VCL
+Abrir e criar projetos VCL do Delphi na IDE. O dono vai avaliar antes de virar etapa. O que pesa na decisão:
+- A VCL e o compilador são da Embarcadero e não podem ir junto com o PasCraft. Compilar um projeto VCL depende do Delphi instalado, com a licença da pessoa.
+- Antes de usar o Delphi instalado, conferir se o contrato dele permite isso em uma IDE concorrente.
+- Sem o Delphi, o caminho é converter o projeto para a LCL: `.dfm` para `.lfm` e as units do `uses`. Componentes de terceiros precisam de um equivalente.
+
+## Referência: lumiStudio
+https://github.com/civilian7/lumiStudio (MIT): IDE de Object Pascal para Windows, com componentes próprios desenhados em Direct2D.
+- Só as ideias, tiradas do README e da ajuda: os itens 6 e 7 da etapa 15 e as etapas 16 e 17. Nada de copiar código, e não abrir os fontes dela.
 
 ## Referência: CrawRAD
 https://github.com/ModernRustWorks/crawrad (GPL-3.0-only): IDE RAD em Rust para programas em Rust.
