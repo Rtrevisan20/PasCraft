@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use eframe::egui::{self, Key, TextEdit, Ui, vec2};
 
+use super::pascraft_database_view::{PasCraftDatabaseView, editor_name};
 use super::pascraft_font_view::{Answer, PasCraftFontView};
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::tab;
@@ -40,6 +41,7 @@ pub struct PasCraftInspectorView {
     color: Option<ColorEdit>,
     lines: Option<LinesEdit>,
     pub font: Option<PasCraftFontView>,
+    pub database: PasCraftDatabaseView,
     /// Grupos abertos, como Font.
     open: HashSet<String>,
     gestures: u64,
@@ -137,6 +139,11 @@ impl PasCraftInspectorView {
         let selected = design.find(&design.selected);
         let alone = selected.filter(|_| design.selection.len() == 1);
         let items = alone.map(new_items).unwrap_or_default();
+        if let Some(text) = alone.and_then(|c| editor_name(&c.class))
+            && ui.button(text).clicked()
+        {
+            self.database.open(controller);
+        }
         if !items.is_empty() {
             ui.horizontal(|ui| {
                 for (text, class, parent) in items {
@@ -325,7 +332,12 @@ impl PasCraftInspectorView {
                     one => format!("{one}s"),
                 };
                 let text = format!("{count} {}...", if count == 1 { one } else { &plural });
+                let class = controller.design.find(component).map(|c| c.class.as_str());
                 if ui.button(text).clicked() {
+                    if prop.name == "SQL" && class.is_some_and(|c| editor_name(c).is_some()) {
+                        self.database.open(controller);
+                        return;
+                    }
                     self.lines = Some(LinesEdit {
                         component: component.to_owned(),
                         prop: prop.name.clone(),
@@ -491,6 +503,23 @@ impl PasCraftInspectorView {
         if !matches!(answer, Answer::Waiting) {
             self.font = None;
         }
+    }
+
+    /// As janelas da conexão e do SQL. Fora de `show`: abrem também com o Inspetor escondido.
+    pub fn edit_database(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &PasCraftDesigner,
+        actions: &mut Vec<Action>,
+    ) {
+        let changes = self.database.show(ctx, controller);
+        if !changes.is_empty() {
+            self.gestures += 1;
+        }
+        let gesture = GESTURES + self.gestures;
+        actions.extend(
+            changes.into_iter().map(|(name, prop, value)| Action::SetProperty { name, prop, value, gesture }),
+        );
     }
 
     fn edit_lines(&mut self, ui: &Ui, actions: &mut Vec<Action>) {

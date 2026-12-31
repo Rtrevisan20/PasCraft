@@ -33,6 +33,7 @@ pub mod pascraft_search;
 pub mod pascraft_session;
 pub mod pascraft_settings;
 pub mod pascraft_shortcuts;
+pub mod pascraft_sql;
 pub mod pascraft_templates;
 pub mod pascraft_text;
 pub mod pascraft_unit_index;

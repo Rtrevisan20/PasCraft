@@ -5,6 +5,7 @@ use eframe::egui::{
     TextureOptions, Ui, Vec2, pos2, vec2,
 };
 
+use super::pascraft_database_view::editor_name;
 use super::pascraft_palette_view::on_screen;
 use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
@@ -72,6 +73,8 @@ pub struct PasCraftDesignerView {
     pub origin: Option<Pos2>,
     /// Um componente arrastado da paleta, e o ponto da tela em que foi solto.
     pub dropped: Option<(String, Pos2)>,
+    /// O componente que recebeu um duplo clique e tem uma janela própria.
+    pub edited: Option<String>,
 }
 
 /// Encaixa na grade. Com Alt, move livremente.
@@ -601,6 +604,11 @@ impl PasCraftDesignerView {
             let point = local(pos);
             let hit = design.component_at(point.x as i32, point.y as i32);
             (self.drag, self.band) = (None, None);
+            if let Some(component) = hit.filter(|c| editor_name(&c.class).is_some()) {
+                actions.push(Action::Select(component.name.clone()));
+                self.edited = Some(component.name.clone());
+                return response;
+            }
             actions.push(Action::LinkEvent {
                 name: hit.map_or(String::new(), |c| c.name.clone()),
                 prop: String::new(),

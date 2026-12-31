@@ -38,7 +38,10 @@ type
 
   TPcQuery = class(TSQLQuery)
   private
-    FCachedUpdates, FDetectConflicts, FSaved: Boolean;
+    FCachedUpdates, FDetectConflicts, FSaved, FWantActive: Boolean;
+    {$IF FPC_FULLVERSION < 30204}
+    FFailure: Exception;
+    {$ENDIF}
     FConnection: TPcConnection;
     // As chaves que o banco deu nesta gravação
     FGenerated: array of Variant;
@@ -56,7 +59,17 @@ type
     procedure SetConnection(AValue: TPcConnection);
   protected
     procedure ApplyRecUpdate(UpdateKind: TUpdateKind); override;
+    {$IF FPC_FULLVERSION >= 30204}
     function ApplyRecUpdateEx(UpdateKind: TUpdateKind): TApplyRecUpdateResult; override;
+    {$ELSE}
+    procedure KeepOldValues(Sender: TObject; DataSet: TCustomBufDataset; E: EUpdateError;
+      UpdateKind: TUpdateKind; var Response: TResolverResponse);
+    {$ENDIF}
+    procedure ChooseActive(AValue: Boolean);
+    function GetActive: Boolean;
+    function GetMasterSource: TDataSource;
+    procedure SaveRecord(UpdateKind: TUpdateKind);
+    procedure SetMasterSource(AValue: TDataSource);
     procedure DoAfterDelete; override;
     procedure DoAfterOpen; override;
     procedure DoAfterPost; override;
@@ -71,12 +84,20 @@ type
     // Grava tudo o que está pendente, ou nada
     procedure ApplyUpdates(MaxErrors: Integer); override;
   published
+    { No designer a escolha só fica guardada: a consulta abre com o programa. }
+    property Active: Boolean read GetActive write ChooseActive default False;
     // Ligado, as mudanças esperam por ApplyUpdates; desligado, cada Post e Delete já grava
     property CachedUpdates: Boolean read FCachedUpdates write FCachedUpdates default False;
     // Desligado, quem grava por último vence, sem aviso
     property DetectConflicts: Boolean read FDetectConflicts write FDetectConflicts default True;
     property OnConflict: TPcConflictEvent read FOnConflict write FOnConflict;
     property Connection: TPcConnection read FConnection write SetConnection;
+    { Só para uma consulta de detalhe: os parâmetros do SQL vêm do registro atual da principal.
+      Para mostrar esta consulta em uma grade, use DataSet do TDataSource. }
+    property MasterSource: TDataSource read GetMasterSource write SetMasterSource;
+    // O mesmo que MasterSource, com o nome que se confunde com a ligação da grade. O designer não
+    // mostra, e o formulário só guarda o outro.
+    property DataSource stored False;
   end;
 
   { TPcConnection }
@@ -231,6 +252,33 @@ begin
   FConnection.Open;
 end;
 
+function TPcQuery.GetMasterSource: TDataSource;
+begin
+  Result := DataSource;
+end;
+
+procedure TPcQuery.SetMasterSource(AValue: TDataSource);
+begin
+  DataSource := AValue;
+end;
+
+procedure TPcQuery.ChooseActive(AValue: Boolean);
+begin
+  // Fora de SetActive, que também é chamado ao trocar a conexão e perderia a escolha
+  if csDesigning in ComponentState then
+    FWantActive := AValue
+  else
+    SetActive(AValue);
+end;
+
+function TPcQuery.GetActive: Boolean;
+begin
+  if csDesigning in ComponentState then
+    Result := FWantActive
+  else
+    Result := inherited Active;
+end;
+
 procedure TPcQuery.SetActive(Value: Boolean);
 begin
   // Abrir o formulário no designer não pode sair consultando o banco
@@ -339,7 +387,19 @@ begin
   ManualMergeChangeLog := True;
   try
     try
+      {$IF FPC_FULLVERSION < 30204}
+      FFailure := nil;
+      OnUpdateError := @KeepOldValues;
+      try
+        inherited ApplyUpdates(0);
+      finally
+        OnUpdateError := nil;
+      end;
+      if FFailure <> nil then
+        raise FFailure;
+      {$ELSE}
       inherited ApplyUpdates(0);
+      {$ENDIF}
       FConnection.Commit;
     except
       on E: Exception do
@@ -362,8 +422,11 @@ begin
     ManualMergeChangeLog := False;
     FGenerated := nil;
   end;
+  // A chave que o banco deu e o valor que outra pessoa gravou mudaram sem a tela saber
+  DataEvent(deDataSetChange, 0);
 end;
 
+{$IF FPC_FULLVERSION >= 30204}
 function TPcQuery.ApplyRecUpdateEx(UpdateKind: TUpdateKind): TApplyRecUpdateResult;
 begin
   if FSaved then
@@ -377,6 +440,40 @@ begin
   if Result.Response = rrApply then
     Result.Response := rrSkip;
 end;
+
+procedure TPcQuery.ApplyRecUpdate(UpdateKind: TUpdateKind);
+begin
+  SaveRecord(UpdateKind);
+end;
+{$ELSE}
+type
+  // No FPC 3.2.2 só um erro deixa pular um registro sem apagar os valores antigos dele
+  EPcSaved = class(EDatabaseError);
+
+procedure TPcQuery.ApplyRecUpdate(UpdateKind: TUpdateKind);
+begin
+  if FSaved then
+    Exit;
+  SaveRecord(UpdateKind);
+  raise EPcSaved.Create('Registro gravado');
+end;
+
+procedure TPcQuery.KeepOldValues(Sender: TObject; DataSet: TCustomBufDataset; E: EUpdateError;
+  UpdateKind: TUpdateKind; var Response: TResolverResponse);
+begin
+  if E.OriginalException is EPcSaved then
+  begin
+    Response := rrSkip;
+    Exit;
+  end;
+  Response := rrAbort;
+  // O SQLdb libera E logo depois daqui
+  if E.OriginalException is EPcDatabaseError then
+    FFailure := EPcDatabaseError(E.OriginalException).Copy
+  else
+    FFailure := EDatabaseError.Create(E.OriginalException.Message);
+end;
+{$ENDIF}
 
 function TPcQuery.KeyField: TField;
 var
@@ -393,7 +490,7 @@ begin
     end;
 end;
 
-procedure TPcQuery.ApplyRecUpdate(UpdateKind: TUpdateKind);
+procedure TPcQuery.SaveRecord(UpdateKind: TUpdateKind);
 var
   Generated: Boolean;
   Key: TField;

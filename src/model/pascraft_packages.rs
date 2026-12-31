@@ -15,6 +15,18 @@ pub type PackageRef = (String, Option<PathBuf>);
 /// Pacotes que o designer já tem, ou que só servem à janela do Lazarus.
 const BUILT_IN: &[&str] = &["buildintf", "fcl", "freetypelaz", "ideintf", "lazutils", "lcl", "lclbase"];
 
+/// O pacote de banco de dados que vem com a IDE.
+pub const DATABASE: &str = "PasCraftDatabase";
+
+/// Os pacotes da própria IDE: na pasta `componentes` ao lado dela ou, ao desenvolvê-la, na do
+/// repositório.
+pub fn own_packages() -> Option<PathBuf> {
+    let beside = std::env::current_exe().ok()?.with_file_name("componentes");
+    let source =
+        cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes"));
+    [Some(beside), source].into_iter().flatten().find(|f| f.join("banco").is_dir())
+}
+
 /// Um pacote que pode ser instalado.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackageInfo {

@@ -40,6 +40,8 @@ type
     function KindOf(ACode: Integer; const AState: String): TPcErrorKind; virtual; abstract;
     // As DLLs que servem, da preferida para a outra
     function LibraryNames: TStringArray; virtual; abstract;
+    // De quem é a DLL, para a mensagem de erro
+    function ProductName: String; virtual; abstract;
     function LoadedLibrary: String; virtual; abstract;
     procedure LoadLibrary(const AFile: String); virtual; abstract;
   public
@@ -55,6 +57,7 @@ type
   protected
     function KindOf(ACode: Integer; const AState: String): TPcErrorKind; override;
     function LibraryNames: TStringArray; override;
+    function ProductName: String; override;
     function LoadedLibrary: String; override;
     procedure LoadLibrary(const AFile: String); override;
   public
@@ -70,6 +73,7 @@ type
   protected
     function KindOf(ACode: Integer; const AState: String): TPcErrorKind; override;
     function LibraryNames: TStringArray; override;
+    function ProductName: String; override;
     function LoadedLibrary: String; override;
     procedure LoadLibrary(const AFile: String); override;
   public
@@ -86,6 +90,7 @@ type
   protected
     function KindOf(ACode: Integer; const AState: String): TPcErrorKind; override;
     function LibraryNames: TStringArray; override;
+    function ProductName: String; override;
     function LoadedLibrary: String; override;
     procedure LoadLibrary(const AFile: String); override;
   public
@@ -100,8 +105,14 @@ implementation
 type
   // Os conectores do SQLdb dizem que um comando preparado acaba junto com a transação, e por isso
   // não deixam uma consulta continuar aberta. Nestes dois bancos ele continua valendo.
+  // O FPC 3.2.2 ainda não tem essas opções.
 
   TPcNativePostgreSQL = class(TPQConnection)
+  {$IF FPC_FULLVERSION < 30204}
+  protected
+    function RollBack(ATransaction: TSQLHandle): Boolean; override;
+    procedure UnPrepareStatement(ACursor: TSQLCursor); override;
+  {$ENDIF}
   public
     constructor Create(AOwner: TComponent); override;
     procedure Release(ACursor: TSQLCursor);
@@ -115,8 +126,57 @@ type
 constructor TPcNativePostgreSQL.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
+  {$IF FPC_FULLVERSION >= 30204}
   FConnOptions := FConnOptions - [sqCommitEndsPrepared, sqRollbackEndsPrepared];
+  {$ENDIF}
 end;
+
+{$IF FPC_FULLVERSION < 30204}
+// Com o servidor fora do ar, o conector do FPC 3.2.2 manda comandos para limpar a conexão, e o erro
+// deles deixa a limpeza pela metade. Nesse caso basta limpar deste lado.
+type
+  TCursorAccess = class(TPQCursor);
+  TTransactionAccess = class(TPQTrans);
+
+procedure TPcNativePostgreSQL.UnPrepareStatement(ACursor: TSQLCursor);
+var
+  C: TCursorAccess;
+begin
+  C := TCursorAccess(ACursor);
+  if (C.tr = nil) or (PQstatus(TTransactionAccess(C.tr).PGConn) <> CONNECTION_BAD) then
+  begin
+    inherited UnPrepareStatement(ACursor);
+    Exit;
+  end;
+  PQclear(C.res);
+  C.res := nil;
+  C.FPrepared := False;
+end;
+
+function TPcNativePostgreSQL.RollBack(ATransaction: TSQLHandle): Boolean;
+var
+  Cursors: TList;
+  I: Integer;
+  T: TTransactionAccess;
+begin
+  T := TTransactionAccess(ATransaction);
+  if PQstatus(T.PGConn) <> CONNECTION_BAD then
+    Exit(inherited RollBack(ATransaction));
+  Cursors := T.FList.LockList;
+  try
+    for I := 0 to Cursors.Count - 1 do
+    begin
+      UnPrepareStatement(TSQLCursor(Cursors[I]));
+      TCursorAccess(Cursors[I]).tr := nil;
+    end;
+    Cursors.Clear;
+  finally
+    T.FList.UnlockList;
+  end;
+  ReleaseConnection(T.PGConn, False);
+  Result := True;
+end;
+{$ENDIF}
 
 procedure TPcNativePostgreSQL.Release(ACursor: TSQLCursor);
 begin
@@ -126,7 +186,9 @@ end;
 constructor TPcNativeFirebird.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
+  {$IF FPC_FULLVERSION >= 30204}
   FConnOptions := FConnOptions - [sqCommitEndsPrepared, sqRollbackEndsPrepared];
+  {$ENDIF}
 end;
 
 { TPcServerOptions }
@@ -219,8 +281,10 @@ begin
       if Works(Name) then
         Exit;
   end;
-  raise EPcDatabaseError.Create(ekLibrary, 'Não achei a DLL do banco, de '
-    + {$IFDEF CPU64}'64'{$ELSE}'32'{$ENDIF} + ' bits. Procurei em:' + Tried);
+  raise EPcDatabaseError.Create(ekLibrary, 'Não consegui abrir a ' + LibraryNames[0] + ' de '
+    + {$IFDEF CPU64}'64'{$ELSE}'32'{$ENDIF} + ' bits, que vem com o ' + ProductName + '.' + LineEnding
+    + 'Escolha o arquivo em Server.LibraryFile (na IDE, o campo DLL da conexão), ou deixe-o ao lado '
+    + 'do programa com as DLLs que ele usa. Procurei em:' + Tried);
 end;
 
 function TPcServerDriver.LockClause: String;
@@ -268,6 +332,11 @@ end;
 function TPcPostgreSQLDriver.LibraryNames: TStringArray;
 begin
   Result := TStringArray.Create({$IFDEF WINDOWS}'libpq.dll'{$ELSE}'libpq.so.5'{$ENDIF});
+end;
+
+function TPcPostgreSQLDriver.ProductName: String;
+begin
+  Result := 'PostgreSQL';
 end;
 
 function TPcPostgreSQLDriver.LoadedLibrary: String;
@@ -341,6 +410,11 @@ end;
 function TPcFirebirdDriver.LibraryNames: TStringArray;
 begin
   Result := TStringArray.Create({$IFDEF WINDOWS}'fbclient.dll'{$ELSE}'libfbclient.so.2'{$ENDIF});
+end;
+
+function TPcFirebirdDriver.ProductName: String;
+begin
+  Result := 'Firebird';
 end;
 
 function TPcFirebirdDriver.LoadedLibrary: String;
@@ -422,6 +496,11 @@ function TPcMySQLDriver.LibraryNames: TStringArray;
 begin
   Result := {$IFDEF WINDOWS}TStringArray.Create('libmariadb.dll', 'libmysql.dll')
     {$ELSE}TStringArray.Create('libmariadb.so.3', 'libmysqlclient.so.21'){$ENDIF};
+end;
+
+function TPcMySQLDriver.ProductName: String;
+begin
+  Result := 'MariaDB';
 end;
 
 function TPcMySQLDriver.LoadedLibrary: String;

@@ -278,7 +278,7 @@ fn starts_with_the_common_packages() {
     assert_eq!(window.designer().load_error, None);
     let names: Vec<_> =
         window.view.workspace.packages.installed().iter().map(|p| p.name.clone()).collect();
-    assert_eq!(names.len(), 12, "{names:?}");
+    assert_eq!(names.len(), 13, "{names:?}");
     for class in [
         "TButton", "TSynEdit", "TSQLQuery", "TSQLite3Connection", "TDbf", "TSdfDataSet",
         "TMemDataset", "TChart", "TLazVirtualStringTree", "TIpHtmlPanel", "TTICheckBox",

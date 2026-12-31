@@ -131,7 +131,7 @@ impl Window {
 
     /// Sem os pacotes que já vêm instalados: só o teste deles precisa esperar por eles.
     pub fn with_config(config: &std::path::Path) -> Self {
-        Self::with_list(config, Some(r#"{"packages": []}"#))
+        Self::with_list(config, Some(r#"{"packages": [], "database": true}"#))
     }
 
     /// `packages`: a lista de instalados, se ainda não houver uma.

@@ -3,6 +3,7 @@
 //! O processo mostra um formulário por vez. Os outros ficam guardados aqui como texto.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -313,6 +314,17 @@ impl PasCraftDesigner {
         }
         self.pending.push(Pending { id: self.next_id, sent: Instant::now(), form, request });
         self.host.send(command.to_string());
+    }
+
+    /// Um componente do formulário na tela, no texto do .lfm.
+    pub fn component_text(&self, name: &str) -> Option<String> {
+        let form = self.current.and_then(|id| self.forms.get(&id))?;
+        Some(pascraft_lfm::copy(&form.lfm, &[name.to_owned()])).filter(|text| !text.is_empty())
+    }
+
+    /// O arquivo de um pacote instalado.
+    pub fn package_file(&self, name: &str) -> Option<&Path> {
+        self.packages.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))?.1.as_deref()
     }
 
     /// Os componentes selecionados, no texto do .lfm.

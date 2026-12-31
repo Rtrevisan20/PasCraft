@@ -512,8 +512,10 @@ procedure TSQLiteTest.DesignerDoesNotConnect;
 var
   D: TDesignedConnection;
   E: TDesignedQuery;
+  M: TMemoryStream;
 begin
   D := TDesignedConnection.Create(nil);
+  M := TMemoryStream.Create;
   E := TDesignedQuery.Create(nil);
   try
     D.SetDesigning(True);
@@ -524,11 +526,24 @@ begin
     AssertTrue('fica anotado', D.Connected);
     AssertFalse('mas não abre', D.Ping);
     E.Connection := D;
-    E.SQL.Text := 'select * from cidade';
+    E.SQL.Text := 'select 7 as sete';
     E.Active := True;
-    AssertFalse(E.Active);
+    AssertTrue('a consulta também fica anotada', E.Active);
+    AssertEquals('mas não abre', 0, E.FieldCount);
     AssertFalse(D.Ping);
+    // O programa lê o formulário salvo e abre a consulta
+    E.Connection := nil;
+    AssertTrue('trocar a conexão não muda a escolha', E.Active);
+    M.WriteComponent(E);
+    M.Position := 0;
+    Q.SQL.Clear;
+    M.ReadComponent(Q);
+    AssertTrue('abre no programa', Q.Active);
+    AssertEquals(7, Q.Fields[0].AsInteger);
+    E.Active := False;
+    AssertFalse(E.Active);
   finally
+    M.Free;
     E.Free;
     D.Free;
   end;
@@ -865,7 +880,7 @@ begin
     Q.Open;
     Source.DataSet := Q;
     Detail.Connection := C;
-    Detail.DataSource := Source;
+    Detail.MasterSource := Source;
     Detail.SQL.Text := 'select * from pessoa where cidade = :id order by id';
     Detail.Open;
     AssertEquals(1, Detail.RecordCount);

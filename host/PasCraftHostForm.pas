@@ -1022,6 +1022,25 @@ begin
   end;
 end;
 
+{ A propriedade de AOwner que aponta para ATarget, ou vazio }
+function LinkTo(AOwner, ATarget: TObject): String;
+var
+  I, Count: Integer;
+  List: PPropList;
+begin
+  Result := '';
+  Count := GetPropList(AOwner, List);
+  try
+    for I := 0 to Count - 1 do
+      if (List^[I]^.PropType^.Kind = tkClass) and IsStoredProp(AOwner, List^[I])
+        and (GetObjectProp(AOwner, List^[I]) = ATarget) then
+        Exit(List^[I]^.Name);
+  finally
+    if Count > 0 then
+      FreeMem(List);
+  end;
+end;
+
 procedure TPasCraftFormModel.SetObject(AInstance: TPersistent; AInfo: PPropInfo;
   const AValue: String);
 var
@@ -1036,7 +1055,19 @@ begin
     if (Value <> nil) and
        not Value.InheritsFrom(GetTypeData(AInfo^.PropType)^.ClassType) then
       raise EPasCraftHost.CreateFmt('%s não pode ser usado em %s.', [AValue, AInfo^.Name]);
-    SetObjectProp(AInstance, AInfo, Value);
+    try
+      SetObjectProp(AInstance, AInfo, Value);
+    except
+      // Um TDataSource e uma consulta que apontam um para o outro: o erro da FCL não diz onde
+      on E: Exception do
+      begin
+        if (Value = nil) or (Pos('Circular datasource', E.Message) = 0)
+          or (LinkTo(Value, AInstance) = '') then
+          raise;
+        raise EPasCraftHost.CreateFmt('%s já usa %s em %s. Escolha (nenhum) nela primeiro.',
+          [AValue, TComponent(AInstance).Name, LinkTo(Value, AInstance)]);
+      end;
+    end;
     Exit;
   end;
   Value := GetObjectProp(AInstance, AInfo);
@@ -1487,6 +1518,10 @@ begin
     begin
       Info := List^[I];
       if (Info^.GetProc = nil) or ((APath <> '') and (Info^.PropType^.Kind = tkMethod)) then
+        Continue;
+      // No TPcQuery, Connection e MasterSource fazem o papel destas
+      if (AInstance is TComponent) and IsPublishedProp(AInstance, 'MasterSource') and
+         ((Info^.Name = 'DataSource') or (Info^.Name = 'Database') or (Info^.Name = 'Transaction')) then
         Continue;
       Path := APath + Info^.Name;
       try

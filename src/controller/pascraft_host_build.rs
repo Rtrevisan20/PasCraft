@@ -4,6 +4,7 @@
 //! `%LOCALAPPDATA%\PasCraft\host`, em uma pasta por versão do código e do compilador.
 
 use std::collections::hash_map::DefaultHasher;
+use std::ffi::OsStr;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::os::windows::process::CommandExt;
@@ -132,47 +133,57 @@ pub fn build_host(lazarus: &Path, packages: &[PackageRef]) -> Result<PathBuf, St
         }
     }
 
-    let root = data_dir().join("host");
-    let target = root.join(format!("{:016x}", hasher.finish()));
-    let exe = target.join(EXE);
+    let exe = data_dir().join("host").join(format!("{:016x}", hasher.finish())).join(EXE);
     if exe.is_file() {
         return Ok(exe);
     }
 
-    // Compila em uma pasta provisória: duas IDEs abertas juntas não se atrapalham
+    compile_apart(&exe, |work| compile(&bin, lazarus, &lcl, work, &packages, &unit))
+}
+
+/// Compila em uma pasta provisória: duas IDEs abertas juntas não se atrapalham.
+/// `exe`: onde ele fica, em uma pasta só dele, ao lado das de outras versões.
+pub fn compile_apart(
+    exe: &Path,
+    compile: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let target = exe.parent().unwrap_or(Path::new(""));
+    let root = target.parent().unwrap_or(Path::new(""));
+    let name = exe.file_name().unwrap_or_default();
     let work = root.join(format!("tmp-{}-{id}", std::process::id()));
-    let result = compile(&bin, lazarus, &lcl, &work, &packages, &unit).and_then(|()| {
-        keep_only_exe(&work);
-        match fs::rename(&work, &target) {
-            _ if exe.is_file() => Ok(exe),
-            Err(error) => Err(format!("Não foi possível guardar o designer: {error}")),
-            Ok(()) => Err("O FPC não gerou o executável do designer.".into()),
+    let result = compile(&work).and_then(|()| {
+        keep_only(&work, name);
+        let shown = name.to_string_lossy();
+        match fs::rename(&work, target) {
+            _ if exe.is_file() => Ok(exe.to_owned()),
+            Err(error) => Err(format!("Não foi possível guardar {shown}: {error}")),
+            Ok(()) => Err(format!("O FPC não gerou {shown}.")),
         }
     });
     let _ = fs::remove_dir_all(&work);
-    drop_old_hosts(&root);
+    drop_old(root, name);
     result
 }
 
 /// As units compiladas só servem para gerar o executável.
-fn keep_only_exe(folder: &Path) {
+fn keep_only(folder: &Path, name: &OsStr) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        if entry.file_name() != EXE {
+        if entry.file_name() != name {
             let _ = fs::remove_file(entry.path());
         }
     }
 }
 
 /// Cada combinação de pacotes gera um executável. Guarda os mais novos.
-fn drop_old_hosts(root: &Path) {
+fn drop_old(root: &Path, name: &OsStr) {
     let mut hosts: Vec<_> = fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| {
-            let exe = entry.path().join(EXE);
+            let exe = entry.path().join(name);
             let provisional = entry.file_name().to_string_lossy().starts_with("tmp-");
             let time = fs::metadata(&exe).and_then(|m| m.modified()).ok()?;
             (!provisional).then_some((time, exe))

@@ -1745,6 +1745,20 @@ impl PasCraftMainView {
             self.inspector.confirm(&self.workspace.designer, &mut actions);
             commands.extend(actions.into_iter().map(Command::Design));
         }
+        if form {
+            if let Some(project) = &self.workspace.project {
+                // Antes da primeira compilação a pasta do programa pode não existir
+                let program = project.executable.parent().filter(|f| f.is_dir());
+                let folder = program.unwrap_or(project.folder());
+                self.inspector.database.folder = folder.to_owned();
+            }
+            if let Some(name) = self.designer.edited.take() {
+                self.inspector.database.wanted = Some(name);
+            }
+            let mut actions = Vec::new();
+            self.inspector.edit_database(ui.ctx(), &self.workspace.designer, &mut actions);
+            commands.extend(actions.into_iter().map(Command::Design));
+        }
         if closed.contains(&Panel::Search) {
             // Os resultados acabam aqui; a próxima busca abre o painel de novo
             layout.open(Panel::Search);

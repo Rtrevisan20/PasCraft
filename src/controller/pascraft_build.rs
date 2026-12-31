@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use super::pascraft_client_libraries as client_libraries;
 use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc, fpc_command};
 use super::pascraft_lazarus::can_build;
 use crate::model::pascraft_build_modes::Platform;
@@ -189,7 +190,13 @@ fn compile(
     }
     let child = shared.lock().map_err(|e| e.to_string())?.take();
     let Some(mut child) = child else { return Ok(false) }; // cancelada
-    Ok(child.wait().map_err(|e| e.to_string())?.success())
+    let success = child.wait().map_err(|e| e.to_string())?.success();
+    if success {
+        for message in client_libraries::copy_beside(project, &client_libraries::folder()) {
+            send(BuildEvent::Message(message));
+        }
+    }
+    Ok(success)
 }
 
 /// Apaga o executável e o que o FPC gerou, na plataforma e no modo do projeto. Uma unit

@@ -540,7 +540,7 @@ begin
     Q.Open;
     Source.DataSet := Q;
     Detail.Connection := C;
-    Detail.DataSource := Source;
+    Detail.MasterSource := Source;
     Detail.SQL.Text := 'select * from pc_pessoa where cidade = :id order by id';
     Detail.Open;
     AssertEquals(1, Detail.RecordCount);

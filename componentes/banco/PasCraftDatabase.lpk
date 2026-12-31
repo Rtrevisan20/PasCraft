@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="5">
+    <Name Value="PasCraftDatabase"/>
+    <Type Value="RunAndDesignTime"/>
+    <Author Value="PasCraft"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <SearchPaths>
+        <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
+      </SearchPaths>
+    </CompilerOptions>
+    <Description Value="Conexão e consulta para SQLite, PostgreSQL, Firebird e MySQL/MariaDB."/>
+    <License Value="MIT"/>
+    <Version Minor="1"/>
+    <Files>
+      <Item>
+        <Filename Value="PasCraftDBDriver.pas"/>
+        <UnitName Value="PasCraftDBDriver"/>
+      </Item>
+      <Item>
+        <Filename Value="PasCraftDBSQLite.pas"/>
+        <UnitName Value="PasCraftDBSQLite"/>
+      </Item>
+      <Item>
+        <Filename Value="PasCraftDBServers.pas"/>
+        <UnitName Value="PasCraftDBServers"/>
+      </Item>
+      <Item>
+        <Filename Value="PasCraftDB.pas"/>
+        <UnitName Value="PasCraftDB"/>
+      </Item>
+      <Item>
+        <Filename Value="PasCraftDBReg.pas"/>
+        <HasRegisterProc Value="True"/>
+        <UnitName Value="PasCraftDBReg"/>
+      </Item>
+    </Files>
+    <RequiredPkgs>
+      <Item>
+        <PackageName Value="FCL"/>
+      </Item>
+    </RequiredPkgs>
+  </Package>
+</CONFIG>

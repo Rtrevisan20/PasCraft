@@ -14,7 +14,9 @@ use super::pascraft_designer::Wake;
 use super::pascraft_host::probe;
 use super::pascraft_host_build::build_host;
 use super::pascraft_lazarus::lazarus_dir;
-use crate::model::pascraft_packages::{PackageFinder, PackageInfo, PackageRef, package_info};
+use crate::model::pascraft_packages::{
+    DATABASE, PackageFinder, PackageInfo, PackageRef, own_packages, package_info,
+};
 
 /// Vêm com o Lazarus e aparecem em muitos projetos: já começam instalados.
 const DEFAULTS: &[&str] = &[
@@ -32,12 +34,19 @@ const DEFAULTS: &[&str] = &[
     "TurboPowerIPro",
 ];
 const LAZARUS: &str = "$(LazarusDir)";
+/// A pasta `componentes` da IDE, que muda de lugar com ela.
+const OWN: &str = "$(PasCraftComponentes)";
 
 /// O que fica no arquivo. Até a versão 0.1 era só a lista, sem os pacotes que já vêm instalados.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Saved {
-    Now { packages: Vec<String> },
+    Now {
+        packages: Vec<String>,
+        /// A lista já é de uma versão que traz o pacote de banco. Sem ele nela, foi removido.
+        #[serde(default)]
+        database: bool,
+    },
     Old(Vec<String>),
 }
 
@@ -149,12 +158,17 @@ impl PasCraftPackageManager {
 
     fn save(&self) -> Result<(), String> {
         let lazarus = lazarus_dir();
-        let path = |p: &PackageInfo| match p.file.strip_prefix(&lazarus) {
-            Ok(inside) => format!("{LAZARUS}/{}", inside.display()),
-            Err(_) => p.file.display().to_string(),
+        let own = own_packages();
+        let folders = [(LAZARUS, Some(&lazarus)), (OWN, own.as_ref())];
+        let path = |p: &PackageInfo| {
+            let inside = |(name, folder): &(&str, Option<&PathBuf>)| {
+                let inside = p.file.strip_prefix(folder.as_ref()?).ok()?;
+                Some(format!("{name}/{}", inside.display()))
+            };
+            folders.iter().find_map(inside).unwrap_or_else(|| p.file.display().to_string())
         };
         let paths: Vec<String> = self.installed.iter().map(path).collect();
-        let text = serde_json::to_string_pretty(&serde_json::json!({ "packages": paths }))
+        let text = serde_json::to_string_pretty(&serde_json::json!({ "packages": paths, "database": true }))
             .map_err(|e| e.to_string())?;
         let folder = self.file.parent().unwrap_or(Path::new(""));
         std::fs::create_dir_all(folder)
@@ -166,18 +180,28 @@ impl PasCraftPackageManager {
 /// Os pacotes da lista guardada ou, sem ela, os que já começam instalados.
 fn installed_in(file: &Path, lazarus: &Path) -> Vec<PackageInfo> {
     let saved = std::fs::read(file).ok().and_then(|text| serde_json::from_slice(&text).ok());
-    let (paths, defaults) = match saved {
-        Some(Saved::Now { packages }) => (packages, false),
-        Some(Saved::Old(packages)) => (packages, true),
-        None => (Vec::new(), true),
+    let (paths, defaults, database) = match saved {
+        Some(Saved::Now { packages, database }) => (packages, false, !database),
+        Some(Saved::Old(packages)) => (packages, true, true),
+        None => (Vec::new(), true, true),
     };
-    let real = |path: &String| PathBuf::from(path.replace(LAZARUS, &lazarus.to_string_lossy()));
+    let own = own_packages();
+    let real = |path: &String| {
+        let path = path.replace(LAZARUS, &lazarus.to_string_lossy());
+        PathBuf::from(match &own {
+            Some(own) => path.replace(OWN, &own.to_string_lossy()),
+            None => path,
+        })
+    };
     let mut files: Vec<PathBuf> = Vec::new();
     if defaults {
         let finder = PackageFinder::new(lazarus, None);
         files.extend(DEFAULTS.iter().filter_map(|name| finder.compiled(name)));
     }
     files.extend(paths.iter().map(real));
+    if database {
+        files.extend(own.map(|own| own.join("banco").join(format!("{DATABASE}.lpk"))));
+    }
     let mut installed: Vec<PackageInfo> = Vec::new();
     // Um pacote apagado do disco deixa de estar instalado
     for package in files.iter().filter_map(|p| package_info(p).ok()) {
