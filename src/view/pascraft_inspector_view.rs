@@ -102,6 +102,12 @@ fn toggle_item(prop: &Property, item: &str) -> String {
 }
 
 /// O que fazer com o texto digitado em uma propriedade.
+/// Se o valor é uma senha, que aparece como bolinhas. Vale para os componentes de qualquer pacote.
+fn is_password(prop: &str) -> bool {
+    let name = prop.to_lowercase();
+    name.ends_with("password") || name.ends_with("senha")
+}
+
 fn typed(component: &str, prop: &Property, text: String) -> Action {
     let (name, prop_name) = (component.to_owned(), prop.name.clone());
     // Sem nome, o evento só é desligado; o método fica no código
@@ -429,6 +435,7 @@ impl PasCraftInspectorView {
         let response = ui.add(
             TextEdit::singleline(&mut text)
                 .id_salt((component, &prop.name))
+                .password(is_password(&prop.name))
                 .desired_width(width),
         );
         if response.lost_focus() {
@@ -607,5 +614,7 @@ mod tests {
         assert_eq!(toggle_item(&prop, "akRight"), "[akTop,akLeft,akRight]");
         assert_eq!(toggle_item(&prop, "akTop"), "[akLeft]");
         assert!(set_items("[]").is_empty());
+        assert!(is_password("Password") && is_password("Proxy.UserPassword") && is_password("Senha"));
+        assert!(!is_password("PasswordChar") && !is_password("UserName"));
     }
 }

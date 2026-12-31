@@ -318,3 +318,25 @@ fn units_left_by_deleted_components_can_go() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A senha funciona no Inspetor, mas não aparece.
+#[test]
+fn the_inspector_hides_the_password() {
+    let (mut window, dir) = project("senha");
+    window.add("TPcConnection", 40.0, 40.0);
+    press(&mut window, "Filtrar");
+    window.type_text("password");
+    window.set("SavePassword", "True");
+    window.set("Password", "segredo");
+    assert!(shows(&mut window, "•••••••") && !shows(&mut window, "segredo"));
+    // Digitar por cima também não mostra, e o valor certo vai para o formulário
+    press(&mut window, "•••••••");
+    window.key_with(egui::Key::A, egui::Modifiers::COMMAND);
+    window.type_text("outra");
+    assert!(shows(&mut window, "•••••") && !shows(&mut window, "outra"));
+    window.key(egui::Key::Enter);
+    window.settle();
+    assert!(window.lfm().contains("Password = 'outra'"), "{}", window.lfm());
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
