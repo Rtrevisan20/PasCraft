@@ -146,3 +146,61 @@ fn an_lcl_project_has_no_lmx() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// O banco em um projeto do LMX: a consulta abre com o programa, que continua sem a LCL.
+#[test]
+fn queries_a_database_without_the_lcl() {
+    let dir = temp_dir("lmx banco");
+    let project = dir.join("projeto");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut window = Window::with_list(&dir.join("config"), Some(r#"{"packages": []}"#));
+    window.run(Command::NewProject(project, ProjectKind::Lmx));
+    window.settle();
+    assert_eq!(window.designer().load_error, None);
+    let mut shown = pages(&window);
+    shown.sort_unstable();
+    assert_eq!(shown, ["LMX", "PasCraft Banco"]);
+
+    window.add("TLmxEdit", 40.0, 100.0);
+    window.add("TPcConnection", 40.0, 40.0);
+    window.set("DatabaseName", "ação.db");
+    window.add("TPcQuery", 120.0, 40.0);
+    window.set("Connection", "PcConnection1");
+    window.set("SQL", "select 'água ' || count(*) as nome from cliente");
+    window.set("Active", "True");
+    assert_eq!(window.designer().message, "");
+    compile(&mut window);
+
+    // O programa mostra a consulta no campo, grava o que ele mostra e fecha
+    let project = window.view.workspace.project.as_ref().unwrap();
+    let (lpi, exe) = (project.file.clone(), project.executable.clone());
+    let text = std::fs::read_to_string(&lpi).unwrap();
+    assert!(text.contains("PasCraftDatabase") && !text.contains("\"LCL\""), "{text}");
+    let lpr = lpi.with_extension("lpr");
+    let source = std::fs::read_to_string(&lpr).unwrap();
+    let begin = source.rfind("begin").unwrap();
+    let source = source[..begin].replacen("LmxForms,", "Classes, SysUtils, LmxForms,", 1)
+        + "var\n  Answer: TStringList;\nbegin\n  Answer := TStringList.Create;\n  try\n    \
+           Application.Initialize;\n    Application.CreateForm(TForm1, Form1);\n    \
+           Form1.LmxEdit1.Text := Form1.PcQuery1.FieldByName('nome').AsString;\n    \
+           Answer.Text := Form1.LmxEdit1.Text;\n  except\n    on E: Exception do\n      \
+           Answer.Text := E.ClassName + ': ' + E.Message;\n  end;\n  \
+           Answer.SaveToFile('resposta.txt');\nend.\n";
+    std::fs::write(&lpr, source).unwrap();
+    compile(&mut window);
+    // O arquivo do banco fica ao lado do programa, em uma pasta com acento
+    let folder = exe.parent().unwrap();
+    let database = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dados/cliente.db");
+    std::fs::copy(database, folder.join("ação.db")).unwrap();
+    let mut program = Process::new(&exe).current_dir(folder).spawn().unwrap();
+    let start = std::time::Instant::now();
+    while program.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = program.kill();
+    let _ = program.wait();
+    let answer = std::fs::read_to_string(folder.join("resposta.txt")).expect("o programa não respondeu");
+    assert_eq!(answer.trim(), "água 1");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

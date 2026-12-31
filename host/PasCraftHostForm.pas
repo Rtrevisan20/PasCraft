@@ -439,7 +439,9 @@ begin
   Component := TComponentClass(ComponentClass).Create(FForm);
   try
     Component.Name := UniqueName(AClass);
-    if (FBase <> nil) and not Designed(Component, Foreign) then
+    // Os de banco não usam nenhuma das duas bibliotecas de janelas
+    if (FBase <> nil) and not Designed(Component, Foreign)
+      and not SameText(Component.UnitName, 'PasCraftDB') then
       raise EPasCraftHost.CreateFmt('%s é da LCL, e este projeto é só do LMX.', [AClass])
     else if AddItem(Component, Parent) then
       // já está no lugar
