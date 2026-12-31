@@ -6,6 +6,7 @@ pub mod pascraft_changes;
 pub mod pascraft_component_rename;
 pub mod pascraft_design;
 pub mod pascraft_extension;
+pub mod pascraft_fields;
 pub mod pascraft_files;
 pub mod pascraft_fonts;
 pub mod pascraft_format;

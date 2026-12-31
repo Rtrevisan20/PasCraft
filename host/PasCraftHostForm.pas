@@ -13,8 +13,8 @@ unit PasCraftHostForm;
 interface
 
 uses
-  Classes, SysUtils, Types, TypInfo, Controls, StdCtrls, ComCtrls, Menus, ActnList, Forms,
-  Graphics, LResources, LCLProc, LCLVersion, fpjson, PasCraftHostForeign;
+  Classes, SysUtils, StrUtils, Types, TypInfo, Controls, StdCtrls, ComCtrls, Menus, ActnList, Forms,
+  Graphics, LResources, LCLProc, LCLVersion, fpjson, DB, PasCraftHostForeign;
 
 type
   EPasCraftHost = class(Exception);
@@ -53,6 +53,10 @@ type
     procedure Resolve(const AName, AProp: String; out AInstance: TPersistent;
       out AInfo: PPropInfo);
     procedure SetOne(const AName, AProp, AValue: String);
+    procedure SetValue(const AProp, AValue: String; AInstance: TPersistent; AInfo: PPropInfo);
+    function FieldsToJSON(ATable: TDataSet): TJSONArray;
+    procedure OpenTable(ATable: TDataSet);
+    procedure RenameFields(ATable: TDataSet; const AOld: String);
     procedure SetObject(AInstance: TPersistent; AInfo: PPropInfo; const AValue: String);
     function ObjectKind(AInstance: TPersistent; AInfo: PPropInfo; out AValue: String;
       out AOptions: TJSONArray): String;
@@ -73,6 +77,7 @@ type
     procedure Delete(const AName: String);
     procedure Move(const AName: String; ALeft, ATop, AWidth, AHeight: Integer);
     procedure Reorder(const AName, AStep: String);
+    function AddFields(const AName: String; AItems: TJSONArray): String;
     procedure EditItem(const AName, AProp, AStep: String; AIndex: Integer);
     function TakeWarning: String;
     procedure ShowPage(const AName: String; X, Y: Integer);
@@ -441,7 +446,8 @@ begin
     Component.Name := UniqueName(AClass);
     // Os de banco não usam nenhuma das duas bibliotecas de janelas
     if (FBase <> nil) and not Designed(Component, Foreign)
-      and not SameText(Component.UnitName, 'PasCraftDB') then
+      and not SameText(Component.UnitName, 'PasCraftDB')
+      and not SameText(Component.UnitName, 'PasCraftMemTable') then
       raise EPasCraftHost.CreateFmt('%s é da LCL, e este projeto é só do LMX.', [AClass])
     else if AddItem(Component, Parent) then
       // já está no lugar
@@ -480,11 +486,30 @@ begin
 end;
 
 { AName: um ou vários, separados por vírgulas }
+{ Uma tabela aberta não deixa mudar os campos. Devolve True se ela estava aberta: depois da
+  mudança, OpenTable a abre de novo. No designer, Active pode ser só o que a pessoa pediu }
+function CloseTable(ATable: TDataSet): Boolean;
+begin
+  if (ATable <> nil) and IsPublishedProp(ATable, 'Active') then
+  begin
+    Result := GetOrdProp(ATable, 'Active') <> 0;
+    if Result then
+      SetOrdProp(ATable, 'Active', 0);
+  end
+  else
+  begin
+    Result := (ATable <> nil) and ATable.Active;
+    if Result then
+      ATable.Close;
+  end;
+end;
+
 procedure TPasCraftFormModel.Delete(const AName: String);
 var
   Component: TComponent;
-  Name: String;
+  Name, Closed: String;
 begin
+  Closed := '';
   if Find(AName.Split([','])[0]) = FForm then
     raise EPasCraftHost.Create('O formulário não pode ser apagado.');
   for Name in AName.Split([',']) do
@@ -498,9 +523,14 @@ begin
   begin
     // Pode ter saído junto com o pai
     Component := FForm.FindComponent(Name);
+    if (Component is TField) and CloseTable(TField(Component).DataSet) then
+      Closed := Closed + TField(Component).DataSet.Name + ',';
     if Component <> nil then
       DeleteComponent(Component);
   end;
+  for Name in Closed.Split([',']) do
+    if (Name <> '') and (FForm.FindComponent(Name) is TDataSet) then
+      OpenTable(TDataSet(FForm.FindComponent(Name)));
 end;
 
 function TPasCraftFormModel.TakeWarning: String;
@@ -511,10 +541,116 @@ end;
 
 { Muda a ordem entre irmãos: "first", "last", "up" ou "down". Entre controles, o último
   fica na frente }
+procedure TPasCraftFormModel.OpenTable(ATable: TDataSet);
+begin
+  try
+    if IsPublishedProp(ATable, 'Active') then
+      SetOrdProp(ATable, 'Active', 1)
+    else
+      ATable.Open;
+  except
+    // A mudança já foi feita: ela fica, e a tabela fica fechada
+    on E: Exception do
+      FWarning := E.Message;
+  end;
+end;
+
+{ Cria campos em uma tabela ou consulta. Todos, ou nenhum }
+function TPasCraftFormModel.AddFields(const AName: String; AItems: TJSONArray): String;
+var
+  Table: TDataSet;
+  Added: TFPList;
+  Item: TJSONObject;
+  Field: TField;
+  Kind: Integer;
+  FieldName, Name: String;
+  I: Integer;
+  WasOpen: Boolean;
+begin
+  if not (Find(AName) is TDataSet) then
+    raise EPasCraftHost.CreateFmt('%s não tem campos.', [AName]);
+  Table := TDataSet(Find(AName));
+  Result := '';
+  WasOpen := CloseTable(Table);
+  Added := TFPList.Create;
+  try
+    try
+      for I := 0 to AItems.Count - 1 do
+      begin
+        Item := AItems.Objects[I];
+        FieldName := Trim(Item.Get('field', ''));
+        Name := Trim(Item.Get('component', ''));
+        if FieldName = '' then
+          raise EPasCraftHost.Create('Diga o nome do campo.');
+        if Table.FindField(FieldName) <> nil then
+          raise EPasCraftHost.CreateFmt('%s já tem um campo com o nome %s.', [AName, FieldName]);
+        if not IsValidIdent(Name) then
+          raise EPasCraftHost.CreateFmt('Nome de componente inválido: %s', [Name]);
+        if (FForm.FindComponent(Name) <> nil) or SameText(Name, FForm.Name) then
+          raise EPasCraftHost.CreateFmt('Já existe um componente com o nome %s.', [Name]);
+        Kind := GetEnumValue(TypeInfo(TFieldType), Item.Get('type', ''));
+        if (Kind < 0) or (DefaultFieldClasses[TFieldType(Kind)] = nil) then
+          raise EPasCraftHost.CreateFmt('Escolha o tipo do campo %s.', [FieldName]);
+        Field := DefaultFieldClasses[TFieldType(Kind)].Create(FForm);
+        Added.Add(Field);
+        Field.Name := Name;
+        Field.FieldName := FieldName;
+        if Item.Get('size', 0) > 0 then
+          Field.Size := Item.Get('size', 0);
+        Kind := GetEnumValue(TypeInfo(TFieldKind), Item.Get('kind', 'fkData'));
+        if Kind >= 0 then
+          Field.FieldKind := TFieldKind(Kind);
+        if Field.FieldKind = fkLookup then
+        begin
+          if FForm.FindComponent(Item.Get('source', '')) is TDataSet then
+            Field.LookupDataSet := TDataSet(FForm.FindComponent(Item.Get('source', '')));
+          Field.KeyFields := Item.Get('keys', '');
+          Field.LookupKeyFields := Item.Get('sourceKeys', '');
+          Field.LookupResultField := Item.Get('result', '');
+        end;
+        Field.DataSet := Table;
+        if Result <> '' then
+          Result := Result + ',';
+        Result := Result + Name;
+      end;
+    except
+      for I := Added.Count - 1 downto 0 do
+        TField(Added[I]).Free;
+      raise;
+    end;
+  finally
+    Added.Free;
+    if WasOpen then
+      OpenTable(Table);
+  end;
+end;
+
+{ O nome da tabela vem antes do nome de cada campo, e muda junto com o dela }
+procedure TPasCraftFormModel.RenameFields(ATable: TDataSet; const AOld: String);
+var
+  I: Integer;
+  Field: TField;
+  New: String;
+begin
+  for I := 0 to ATable.Fields.Count - 1 do
+  begin
+    Field := ATable.Fields[I];
+    if (Field.Owner <> FForm) or (csAncestor in Field.ComponentState)
+      or (Length(Field.Name) <= Length(AOld))
+      or not SameText(Copy(Field.Name, 1, Length(AOld)), AOld) then
+      Continue;
+    New := ATable.Name + Copy(Field.Name, Length(AOld) + 1, MaxInt);
+    if FForm.FindComponent(New) = nil then
+      Field.Name := New;
+  end;
+end;
+
 procedure TPasCraftFormModel.Reorder(const AName, AStep: String);
 var
   Component: TComponent;
   Control: TControl;
+  Table: TDataSet;
+  WasOpen: Boolean;
 
   function Target(AIndex, ACount: Integer): Integer;
   begin
@@ -533,7 +669,15 @@ var
 
 begin
   Component := Find(AName);
-  if (Component is TMenuItem) and (TMenuItem(Component).Parent <> nil) then
+  if (Component is TField) and (TField(Component).DataSet <> nil) then
+  begin
+    Table := TField(Component).DataSet;
+    WasOpen := CloseTable(Table);
+    TField(Component).Index := Target(TField(Component).Index, Table.Fields.Count);
+    if WasOpen then
+      OpenTable(Table);
+  end
+  else if (Component is TMenuItem) and (TMenuItem(Component).Parent <> nil) then
     TMenuItem(Component).MenuIndex :=
       Target(TMenuItem(Component).MenuIndex, TMenuItem(Component).Parent.Count)
   else if (Component is TContainedAction) and (TContainedAction(Component).ActionList <> nil) then
@@ -755,7 +899,7 @@ begin
     Name := NextString;
     TypeName := NextString;
     // Self e o tamanho dos arrays abertos não aparecem no código
-    if Flags * [pfHidden, pfHigh, pfSelf, pfVmt, pfResult] <> [] then
+    if Flags * [TypInfo.pfHidden, pfHigh, pfSelf, pfVmt, pfResult] <> [] then
       Continue;
     Part := Name + ': ';
     if pfArray in Flags then
@@ -1167,6 +1311,38 @@ begin
 end;
 
 procedure TPasCraftFormModel.SetOne(const AName, AProp, AValue: String);
+const
+  // O que não muda a coluna, e uma tabela aberta aceita
+  Loose: array of String = ('Name', 'Alignment', 'DisplayLabel', 'DisplayWidth', 'Visible',
+    'DisplayFormat', 'EditFormat', 'Tag');
+var
+  Instance: TPersistent;
+  Info: PPropInfo;
+  Old: String;
+  Table: TDataSet;
+  WasOpen: Boolean;
+begin
+  Resolve(AName, AProp, Instance, Info);
+  Table := nil;
+  if (Instance is TField) and (Info^.PropType^.Kind <> tkMethod)
+    and (IndexText(AProp, Loose) < 0) then
+    Table := TField(Instance).DataSet;
+  Old := '';
+  if Instance is TDataSet then
+    Old := TDataSet(Instance).Name;
+  WasOpen := CloseTable(Table);
+  try
+    SetValue(AProp, AValue, Instance, Info);
+  finally
+    if WasOpen then
+      OpenTable(Table);
+  end;
+  if (Old <> '') and (TDataSet(Instance).Name <> Old) then
+    RenameFields(TDataSet(Instance), Old);
+end;
+
+procedure TPasCraftFormModel.SetValue(const AProp, AValue: String; AInstance: TPersistent;
+  AInfo: PPropInfo);
 var
   Instance: TPersistent;
   Info: PPropInfo;
@@ -1174,7 +1350,8 @@ var
   ToInt: TIdentToInt;
   Number: LongInt;
 begin
-  Resolve(AName, AProp, Instance, Info);
+  Instance := AInstance;
+  Info := AInfo;
   // A classe no .pas teria que mudar junto
   if (Instance = FForm) and SameText(AProp, 'Name') then
     raise EPasCraftHost.Create('O nome do formulário muda com "Renomear formulário".');
@@ -1243,6 +1420,36 @@ begin
   Result := True;
 end;
 
+{ Os campos que são componentes do formulário e, com 'component' vazio, os que só têm a definição }
+function TPasCraftFormModel.FieldsToJSON(ATable: TDataSet): TJSONArray;
+var
+  I: Integer;
+  Field: TField;
+  Def: TFieldDef;
+
+  procedure AddOne(const AField, AComponent: String; AType: TFieldType; ASize: Integer);
+  begin
+    Result.Add(TJSONObject.Create(['field', AField, 'component', AComponent,
+      'type', GetEnumName(TypeInfo(TFieldType), Ord(AType)), 'size', ASize]));
+  end;
+
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to ATable.Fields.Count - 1 do
+  begin
+    Field := ATable.Fields[I];
+    if Field.Owner = FForm then
+      AddOne(Field.FieldName, Field.Name, Field.DataType, Field.Size);
+  end;
+  for I := 0 to ATable.FieldDefs.Count - 1 do
+  begin
+    Def := ATable.FieldDefs[I];
+    Field := ATable.FindField(Def.Name);
+    if (Field = nil) or (Field.Owner <> FForm) then
+      AddOne(Def.Name, '', Def.DataType, Def.Size);
+  end;
+end;
+
 function TPasCraftFormModel.ComponentsToJSON: TJSONArray;
 const
   IconSize = 28;
@@ -1296,6 +1503,11 @@ begin
           Item.Add('index', TMenuItem(Component).MenuIndex);
           if TMenuItem(Component).ShortCut <> 0 then
             Item.Add('shortcut', ShortCutToText(TMenuItem(Component).ShortCut));
+        end
+        else if Component is TField then
+        begin
+          Item.Add('caption', TField(Component).FieldName);
+          Item.Add('index', TField(Component).Index);
         end;
       end
       else if not Component.HasParent then
@@ -1310,6 +1522,8 @@ begin
         Item.Add('y', SmallInt(Icon.Hi));
         Item.Add('width', IconSize);
         Item.Add('height', IconSize);
+        if Component is TDataSet then
+          Item.Add('fields', FieldsToJSON(TDataSet(Component)));
       end;
       Continue;
     end;
@@ -1582,6 +1796,10 @@ begin
       // No TPcQuery, Connection e MasterSource fazem o papel destas
       if (AInstance is TComponent) and IsPublishedProp(AInstance, 'MasterSource') and
          ((Info^.Name = 'DataSource') or (Info^.Name = 'Database') or (Info^.Name = 'Transaction')) then
+        Continue;
+      // No TPcMemTable, os índices são criados sozinhos a partir de IndexFieldNames
+      if AInstance.ClassNameIs('TPcMemTable') and ((Info^.Name = 'IndexDefs') or (Info^.Name = 'IndexName')
+         or (Info^.Name = 'MaxIndexesCount') or (Info^.Name = 'PacketRecords')) then
         Continue;
       if (AInstance = FForm) and (FBase <> nil)
         and (GetPropInfo(FBase, Info^.Name) = nil) then

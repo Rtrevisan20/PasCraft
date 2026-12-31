@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::pascraft_host::{Host, HostEvent, Method, Reply};
 use super::pascraft_lazarus::lazarus_dir;
 use crate::model::pascraft_design::{Component, Design, PaletteItem, Placement};
+use crate::model::pascraft_fields::NewField;
 use crate::model::pascraft_lfm;
 use crate::model::pascraft_packages::PackageRef;
 use crate::model::pascraft_project::{DATABASE_PAGE, LMX, LMX_FORM};
@@ -39,8 +40,12 @@ pub enum Action {
     Reorder { name: String, step: &'static str },
     /// Um item de uma coleção: "add", "delete", "up" ou "down".
     EditItem { name: String, prop: String, step: &'static str, index: usize },
+    /// Campos novos em uma tabela.
+    AddFields { table: String, items: Vec<NewField> },
     /// Componentes no texto do .lfm.
     Paste(String),
+    /// O mesmo, dentro de um componente escolhido.
+    PasteInto { parent: String, text: String },
     /// Liga um método a um evento e vai para o código. Vazio: o evento ou o nome usual.
     LinkEvent { name: String, prop: String, method: String },
     Undo,
@@ -352,15 +357,21 @@ impl PasCraftDesigner {
         Some(pascraft_lfm::copy(&form.lfm, &self.design.selection)).filter(|text| !text.is_empty())
     }
 
+    /// O texto destes componentes no .lfm.
+    pub fn fields_text(&self, names: &[String]) -> String {
+        let form = self.current.and_then(|id| self.forms.get(&id));
+        form.map(|form| pascraft_lfm::copy(&form.lfm, names)).unwrap_or_default()
+    }
+
     /// O formulário com os componentes colados, e os nomes deles.
-    fn paste(&self, text: &str) -> Result<(String, Vec<String>), String> {
+    fn paste(&self, text: &str, into: Option<String>) -> Result<(String, Vec<String>), String> {
         let form = self.current.and_then(|id| self.forms.get(&id)).ok_or("Sem formulário.")?;
         let blocks = pascraft_lfm::blocks(text)
             .ok_or("A área de transferência não tem componentes.")?;
         let is_icon = |class: &str| self.palette.iter().any(|p| p.class == class && !p.visual);
         let names: Vec<&str> = blocks.iter().map(|(_, name)| *name).collect();
         let class = blocks.iter().map(|(class, _)| *class).find(|class| !is_icon(class));
-        let parent = self.design.paste_parent(class.unwrap_or_default(), &names);
+        let parent = into.or_else(|| self.design.paste_parent(class.unwrap_or_default(), &names));
         let parent = parent.ok_or("Selecione antes onde colar, como um menu ou um item dele.")?;
         let inside = if parent.is_empty() { &self.design.form } else { &parent };
         let siblings = self.design.components.iter().filter(|c| c.icon || c.parent == *inside);
@@ -414,12 +425,20 @@ impl PasCraftDesigner {
                 json!({"cmd": "item", "name": name, "prop": prop, "step": step, "index": index,
                        "selected": selected})
             }
-            Action::Paste(text) => {
+            Action::AddFields { table, items } => {
+                json!({"cmd": "fields", "name": table, "items": items, "selected": selected})
+            }
+            Action::Paste(_) | Action::PasteInto { .. } => {
+                let (text, into) = match action {
+                    Action::PasteInto { parent, text } => (text, Some(parent)),
+                    Action::Paste(text) => (text, None),
+                    _ => return,
+                };
                 // O texto do formulário precisa estar em dia
                 if self.busy() {
                     return;
                 }
-                match self.paste(&text) {
+                match self.paste(&text, into) {
                     Ok((lfm, names)) => {
                         json!({"cmd": "load", "lfm": lfm, "selected": names.join(",")})
                     }

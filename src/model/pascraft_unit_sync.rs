@@ -444,14 +444,28 @@ pub fn rename_unit(source: &str, old: &str, new: &str, files: &[&str]) -> String
     apply(source, changes)
 }
 
-/// O nome de antes e o de agora, se a única mudança foi a troca do nome de um componente.
-pub fn renamed<'a>(old: &'a [Component], new: &'a [Component]) -> Option<(&'a str, &'a str)> {
-    let gone = |list: &'a [Component], other: &[Component]| {
-        let mut left = list.iter().filter(|c| !other.iter().any(|o| o.name.eq_ignore_ascii_case(&c.name)));
-        left.next().filter(|_| left.next().is_none())
+/// O nome de antes e o de agora, se a única mudança foi a troca do nome de um componente. Os campos
+/// de uma tabela trocam junto com ela. Vazio se houve outra mudança.
+pub fn renamed<'a>(old: &'a [Component], new: &'a [Component]) -> Vec<(&'a str, &'a str)> {
+    let gone = |list: &'a [Component], other: &[Component]| -> Vec<&'a Component> {
+        list.iter().filter(|c| !other.iter().any(|o| o.name.eq_ignore_ascii_case(&c.name))).collect()
     };
-    let (before, after) = gone(old, new).zip(gone(new, old))?;
-    (before.class == after.class).then_some((before.name.as_str(), after.name.as_str()))
+    let (before, after) = (gone(old, new), gone(new, old));
+    if before.len() != after.len() || before.iter().zip(&after).any(|(b, a)| b.class != a.class) {
+        return Vec::new();
+    }
+    let pairs = || before.iter().zip(&after);
+    // Com vários, todos menos um são campos dele, e só o começo do nome mudou
+    let follows = |table: (&Component, &Component), (b, a): (&Component, &Component)| {
+        b.parent.eq_ignore_ascii_case(&table.0.name)
+            && b.name.get(table.0.name.len()..).is_some_and(|rest| a.name == format!("{}{rest}", table.1.name))
+    };
+    let table = pairs().find(|(b, _)| b.fields.is_some());
+    let together = table.is_some_and(|t| pairs().all(|p| p.0.name == t.0.name || follows((t.0, t.1), (p.0, p.1))));
+    if before.len() > 1 && !together {
+        return Vec::new();
+    }
+    pairs().map(|(b, a)| (b.name.as_str(), a.name.as_str())).collect()
 }
 
 /// Leva para o código a diferença entre os componentes de antes e de agora.
@@ -480,13 +494,12 @@ pub fn sync_fields(
     let mut changes = Vec::new();
 
     // Trocar o nome mantém a declaração no lugar
-    if let ([before], [after]) = (removed.as_slice(), added.as_slice())
-        && before.class == after.class
-        && let Some((field, index)) = find(&before.name)
-    {
-        changes.push((field.names[index].clone(), after.name.clone()));
-        added.clear();
-        removed.clear();
+    for (before, after) in renamed(old, new) {
+        if let Some((field, index)) = find(before) {
+            changes.push((field.names[index].clone(), after.to_owned()));
+            added.retain(|c| c.name != after);
+            removed.retain(|c| c.name != before);
+        }
     }
 
     let gone = |range: &Range<usize>| {

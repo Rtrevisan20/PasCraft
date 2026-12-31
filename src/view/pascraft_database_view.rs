@@ -7,6 +7,7 @@ use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::{self, FontId, Key, Modifiers, RichText, ScrollArea, TextEdit, Ui, vec2};
 use serde_json::{Map, Value, json};
 
+use super::pascraft_fields_view::{PasCraftFieldsView, cancelled};
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::primary_button;
 use crate::controller::pascraft_database_tool::{Question, Reply, Table};
@@ -17,6 +18,7 @@ use crate::model::pascraft_sql::tokens;
 
 const CONNECTION: &str = "TPcConnection";
 const QUERY: &str = "TPcQuery";
+const TABLE: &str = "TPcMemTable";
 const SQLITE: &str = "dkSQLite";
 const FIREBIRD: &str = "dkFirebird";
 /// O valor de Database, o nome e a porta usual.
@@ -77,6 +79,7 @@ pub struct PasCraftDatabaseView {
     pub wanted: Option<String>,
     /// Senhas digitadas nesta sessão. Só vão para o disco se a pessoa pedir.
     passwords: HashMap<String, String>,
+    pub fields: PasCraftFieldsView,
     connection: Option<ConnectionEdit>,
     sql: Option<SqlEdit>,
     /// A janela do SQL acabou de abrir.
@@ -103,6 +106,7 @@ pub fn editor_name(class: &str) -> Option<&'static str> {
     match class {
         CONNECTION => Some("Conexão..."),
         QUERY => Some("Editar SQL..."),
+        TABLE => Some("Campos..."),
         _ => None,
     }
 }
@@ -111,7 +115,7 @@ fn value(design: &Design, name: &str) -> String {
     design.props.iter().find(|p| p.name == name).map(|p| p.value.clone()).unwrap_or_default()
 }
 
-fn error_label(ui: &mut Ui, text: &str) {
+pub(super) fn error_label(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(theme::error())).wrap().selectable(true));
 }
 
@@ -125,7 +129,9 @@ impl PasCraftDatabaseView {
         let design = &controller.design;
         let Some(component) = design.find(&design.selected) else { return };
         let key = |name: &str| format!("{}.{name}", design.form);
-        if component.class == CONNECTION {
+        if component.class == TABLE {
+            self.fields.open(&design.form, &component.name);
+        } else if component.class == CONNECTION {
             let key = key(&component.name);
             let before: HashMap<_, _> = FIELDS.iter().map(|f| (*f, value(design, f))).collect();
             let mut values = before.clone();
@@ -373,7 +379,7 @@ impl ConnectionEdit {
                 });
             });
         });
-        if modal.should_close() && matches!(answer, Answer::Waiting) {
+        if cancelled(asker.ctx, &modal) && matches!(answer, Answer::Waiting) {
             answer = Answer::Cancelled;
         }
         answer
@@ -617,7 +623,7 @@ impl SqlEdit {
                 }
             });
         });
-        if modal.should_close() && matches!(answer, Answer::Waiting) {
+        if cancelled(asker.ctx, &modal) && matches!(answer, Answer::Waiting) {
             answer = Answer::Cancelled;
         }
         answer

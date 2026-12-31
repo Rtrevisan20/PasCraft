@@ -25,7 +25,7 @@ const QUIET: &str = "fmtbcd";
 
 /// A unit dos componentes de banco. Ela traz os conectores do SQLdb, que se registram ao iniciar, mas
 /// só um programa que usa o SQLdb por conta própria sentiria falta deles.
-const DATABASE: &str = "pascraftdb";
+const DATABASE: [&str; 2] = ["pascraftdb", "pascraftmemtable"];
 
 pub struct Around<'a> {
     pub index: &'a UnitIndex,
@@ -132,7 +132,7 @@ fn reached(first: impl Iterator<Item = String>, own: &str, index: &UnitIndex) ->
 
 /// Sem esta unit, outra que age sozinha também sairia do programa.
 fn brings(unit: &str, others: &HashSet<String>, around: &Around) -> bool {
-    if unit.eq_ignore_ascii_case(DATABASE) && !others.contains("sqldb") {
+    if DATABASE.contains(&unit.to_lowercase().as_str()) && !others.contains("sqldb") {
         return false;
     }
     let mut left = vec![unit.to_lowercase()];

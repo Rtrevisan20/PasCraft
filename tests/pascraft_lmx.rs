@@ -168,6 +168,18 @@ fn queries_a_database_without_the_lcl() {
     window.set("Connection", "PcConnection1");
     window.set("SQL", "select 'água ' || count(*) as nome from cliente");
     window.set("Active", "True");
+    window.add("TPcMemTable", 200.0, 40.0);
+    let field = pascraft::model::pascraft_fields::NewField {
+        field: "nome".into(),
+        component: "PcMemTable1nome".into(),
+        data_type: "ftString".into(),
+        size: 40,
+        kind: "fkData".into(),
+        ..Default::default()
+    };
+    use pascraft::controller::pascraft_designer::Action;
+    window.run(Command::Design(Action::AddFields { table: "PcMemTable1".into(), items: vec![field] }));
+    window.settle();
     assert_eq!(window.designer().message, "");
     compile(&mut window);
 
@@ -182,7 +194,8 @@ fn queries_a_database_without_the_lcl() {
     let source = source[..begin].replacen("LmxForms,", "Classes, SysUtils, LmxForms,", 1)
         + "var\n  Answer: TStringList;\nbegin\n  Answer := TStringList.Create;\n  try\n    \
            Application.Initialize;\n    Application.CreateForm(TForm1, Form1);\n    \
-           Form1.LmxEdit1.Text := Form1.PcQuery1.FieldByName('nome').AsString;\n    \
+           Form1.PcMemTable1.CopyFrom(Form1.PcQuery1);\n    Form1.PcQuery1.Close;\n    \
+           Form1.LmxEdit1.Text := Form1.PcMemTable1nome.AsString;\n    \
            Answer.Text := Form1.LmxEdit1.Text;\n  except\n    on E: Exception do\n      \
            Answer.Text := E.ClassName + ': ' + E.Message;\n  end;\n  \
            Answer.SaveToFile('resposta.txt');\nend.\n";

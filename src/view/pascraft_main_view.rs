@@ -1669,6 +1669,7 @@ impl PasCraftMainView {
         let shortcuts = &mut self.workspace.options.options.shortcuts;
         self.options.shortcuts.capture(ui.ctx(), shortcuts);
         self.escape(ui.ctx());
+        self.inspector.database.fields.take_keys(ui.ctx());
         let shortcuts = &self.workspace.options.options.shortcuts;
         self.keys = pressed(ui.ctx(), shortcuts);
         self.keys.append(&mut self.menu_keys);

@@ -949,7 +949,7 @@ impl PasCraftWorkspace {
                 self.plugins.restart(&file, project);
             }
             Command::PluginMenu { plugin, id } => self.plugin_menu(plugin, &id),
-            Command::Design(Action::Paste(text)) => {
+            Command::Design(action @ (Action::Paste(_) | Action::PasteInto { .. })) => {
                 // Um evento copiado de outro formulário chamaria um método que não existe
                 let code = self.document().map(|d| d.buffer.text().to_lowercase());
                 let class = self.designer.design.form_class.to_lowercase();
@@ -960,7 +960,13 @@ impl PasCraftWorkspace {
                         code.match_indices(&name).any(|(at, _)| ends(&code[at + name.len()..]))
                     })
                 };
-                self.designer.run(Action::Paste(keep_links(&text, exists)));
+                self.designer.run(match action {
+                    Action::PasteInto { parent, text } => {
+                        Action::PasteInto { parent, text: keep_links(&text, exists) }
+                    }
+                    Action::Paste(text) => Action::Paste(keep_links(&text, exists)),
+                    other => other,
+                });
             }
             Command::Design(Action::SetProperty { name, prop, value, .. })
                 if prop == "Name" && !name.is_empty() =>
@@ -968,8 +974,14 @@ impl PasCraftWorkspace {
                 let code = self.document().map(|d| d.buffer.text()).unwrap_or_default();
                 let form = self.document().and_then(|d| self.designer.form(d.id));
                 let class = &self.designer.design.form_class;
-                let methods = form.map(|f| method_renames(&code, &f.lfm, class, &name, &value));
-                self.designer.run(Action::Rename { name, value, methods: methods.unwrap_or_default() });
+                let mut methods = Vec::new();
+                if let Some(form) = form {
+                    let names = self.designer.design.renamed_fields(&name, &value);
+                    for (old, new) in std::iter::once((name.clone(), value.clone())).chain(names) {
+                        methods.extend(method_renames(&code, &form.lfm, class, &old, &new));
+                    }
+                }
+                self.designer.run(Action::Rename { name, value, methods });
             }
             Command::Design(action) => self.designer.run(action),
         }
@@ -3723,10 +3735,14 @@ impl PasCraftWorkspace {
             let source = document.buffer.text();
             match sync_fields(&source, &change.class, &change.old, &change.new) {
                 Some(mut text) => {
-                    if let Some((old, new)) = renamed(&change.old, &change.new) {
+                    let pairs = renamed(&change.old, &change.new);
+                    if !pairs.is_empty() {
                         let (before, after) = &change.lfm;
-                        let mut names = renamed_links(before, after, old, new);
-                        names.push((old.to_owned(), new.to_owned()));
+                        let mut names = Vec::new();
+                        for (old, new) in pairs {
+                            names.extend(renamed_links(before, after, old, new));
+                            names.push((old.to_owned(), new.to_owned()));
+                        }
                         let form = form_name(after).map_or("", |(name, _)| name);
                         text = rename_members(&text, form, &change.class, &names);
                     }

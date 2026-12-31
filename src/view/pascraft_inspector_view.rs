@@ -10,6 +10,7 @@ use super::pascraft_theme as theme;
 use super::pascraft_widgets::tab;
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
 use crate::model::pascraft_design::{Component, Design, Property};
+use crate::model::pascraft_fields::is_field;
 use crate::model::pascraft_missing_password::missing_passwords;
 
 /// Números de gesto daqui, longe dos que o formulário usa.
@@ -52,7 +53,7 @@ pub struct PasCraftInspectorView {
 
 /// A ordem entre os irmãos aparece no programa.
 pub(super) fn is_ordered(class: &str) -> bool {
-    matches!(class, "TMenuItem" | "TTabSheet" | "TAction")
+    matches!(class, "TMenuItem" | "TTabSheet" | "TAction") || is_field(class)
 }
 
 /// Botões que criam itens dentro ou ao lado do selecionado: texto, classe e pai.
@@ -526,6 +527,7 @@ impl PasCraftInspectorView {
         controller: &PasCraftDesigner,
         actions: &mut Vec<Action>,
     ) {
+        self.database.fields.show(ctx, controller, actions);
         let changes = self.database.show(ctx, controller);
         if !changes.is_empty() {
             self.gestures += 1;

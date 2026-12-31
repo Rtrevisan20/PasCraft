@@ -624,7 +624,7 @@ fn program_source(name: &str, kind: ProjectKind) -> String {
 /// O pacote do LMX e a classe de que os formulários dele herdam.
 pub const LMX: &str = "LMX";
 pub const LMX_FORM: &str = "TLmxForm";
-/// A página da paleta com `TPcConnection` e `TPcQuery`.
+/// A página da paleta com `TPcConnection`, `TPcQuery` e `TPcMemTable`.
 pub const DATABASE_PAGE: &str = "PasCraft Banco";
 
 const LCL_PACKAGE: &str = r#"    <RequiredPackages>

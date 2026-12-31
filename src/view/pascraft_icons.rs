@@ -250,7 +250,7 @@ pub const COMPONENTS: &[&str] = &[
     "TValueListEditor", "TButtonPanel", "TLazComponentQueue", "THTMLHelpDatabase",
     "THTMLBrowserHelpViewer", "TPopupNotifier", "TAsyncProcess", "TShellTreeView",
     "TShellListView", "TXMLPropStorage", "TIniPropStorage", "TJSONPropStorage", "TDataSource",
-    "TMenuItem", "TTabSheet", "TToolButton", "TAction", "TPcConnection", "TPcQuery",
+    "TMenuItem", "TTabSheet", "TToolButton", "TAction", "TPcConnection", "TPcQuery", "TPcMemTable",
 ];
 
 /// O ícone de um componente, pelo nome da classe. Falso se ele não tem um desenho próprio.
@@ -681,6 +681,17 @@ fn draw(p: &Pen, name: &str) -> bool {
             p.circle(10.0, 7.5, 3.2, BLUE);
             p.line(&[(12.3, 9.8), (15.0, 13.5)], BLUE);
         }
+        // Uma tabela dentro de um chip de memória
+        "PcMemTable" => {
+            for y in [5.0, 8.0, 11.0] {
+                p.line(&[(0.8, y), (3.0, y)], p.ink);
+                p.line(&[(13.0, y), (15.2, y)], p.ink);
+            }
+            p.fill(3.0, 2.5, 10.0, 3.2, BLUE);
+            p.frame(3.0, 2.5, 10.0, 11.0, p.ink);
+            p.line(&[(3.0, 9.6), (13.0, 9.6)], p.ink);
+            p.line(&[(8.0, 5.7), (8.0, 13.5)], p.ink);
+        }
         _ => return false,
     }
     true
@@ -839,6 +850,7 @@ mod tests {
             assert!(component(&painter, rect, "TButton"));
             assert!(component(&painter, rect, "TDBGrid"));
             assert!(component(&painter, rect, "TPcConnection") && component(&painter, rect, "TPcQuery"));
+            assert!(component(&painter, rect, "TPcMemTable"));
             assert!(!component(&painter, rect, "TOutroPacote"));
         });
         output.textures_delta.clear();

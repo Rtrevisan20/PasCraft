@@ -6,7 +6,8 @@ program TesteGrade;
 
 uses
   Interfaces, Classes, SysUtils, Forms, Controls, StdCtrls, Grids, DB, DBGrids, DBCtrls, LCLType,
-  fpcunit, testregistry, consoletestrunner, PasCraftDBDriver, PasCraftDB;
+  fpcunit, testregistry, consoletestrunner, PasCraftDBDriver, PasCraftDB,
+  PasCraftMemTable;
 
 type
   TGridAccess = class(TDBGrid);
@@ -34,6 +35,7 @@ type
     procedure ACachedEditWaits;
     procedure AConflictKeepsTheGridUsable;
     procedure ClosingEmptiesTheGrid;
+    procedure AMemTableWorksInTheGrid;
   end;
 
 procedure TGridTest.SetUp;
@@ -171,6 +173,42 @@ begin
   AssertEquals('Deles', Edit.Text);
   Q.Next;
   AssertEquals('João 2', Edit.Text);
+end;
+
+procedure TGridTest.AMemTableWorksInTheGrid;
+var
+  T: TPcMemTable;
+begin
+  T := TPcMemTable.Create(Form);
+  T.CopyFrom(Q);
+  Source.DataSet := T;
+  Application.ProcessMessages;
+  AssertEquals('João 1', Edit.Text);
+  T.IndexFieldNames := 'saldo desc';
+  T.First;
+  Application.ProcessMessages;
+  AssertEquals('João 50', Edit.Text);
+  // Apagar, com o registro marcado na grade, incluir e filtrar
+  Grid.Options := Grid.Options + [dgMultiselect];
+  Grid.SelectedRows.CurrentRowSelected := True;
+  T.Delete;
+  Application.ProcessMessages;
+  AssertEquals('João 49', Edit.Text);
+  T.Append;
+  T.FieldByName('nome').AsString := 'Zé';
+  T.FieldByName('saldo').AsFloat := 1000;
+  T.Post;
+  T.First;
+  Application.ProcessMessages;
+  AssertEquals('Zé', Edit.Text);
+  T.Filter := 'saldo < 3';
+  T.Filtered := True;
+  Application.ProcessMessages;
+  AssertEquals('João 2', Edit.Text);
+  T.Refresh;
+  T.EmptyTable;
+  Application.ProcessMessages;
+  AssertEquals('', Edit.Text);
 end;
 
 procedure TGridTest.ClosingEmptiesTheGrid;

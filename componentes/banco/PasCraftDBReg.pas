@@ -11,11 +11,11 @@ procedure Register;
 implementation
 
 uses
-  Classes, PasCraftDB;
+  Classes, PasCraftDB, PasCraftMemTable;
 
 procedure Register;
 begin
-  RegisterComponents('PasCraft Banco', [TPcConnection, TPcQuery]);
+  RegisterComponents('PasCraft Banco', [TPcConnection, TPcQuery, TPcMemTable]);
 end;
 
 end.

@@ -36,7 +36,7 @@
     - **Hints dos componentes:** os sete hints de parâmetro não usado não aparecem mais, no FPC 3.2.2 e no 3.2.4.
     - **Pacote que faltava:** apagar o componente antes de salvar deixava a unit no `uses` sem o pacote no projeto, e ele não compilava.
 15. **Mais componentes de banco.** Nesta ordem, todos para projetos da LCL e do LMX:
-    1. **`TPcMemTable`:** tabela na memória sobre o `TBufDataset`, com campos criados no Inspetor, `CopyFrom` de uma consulta, filtro e ordem por texto, gravar e abrir em arquivo.
+    1. **`TPcMemTable`. Feito.** Tabela na memória sobre o `TBufDataset`, com uma janela de campos como a do Delphi, que abre com um duplo clique, `CopyFrom` de uma consulta, filtro e ordem por texto, gravar e abrir em arquivo.
     2. **Grade do LMX ligada a dados**, testada com o `TPcMemTable`.
     3. **Parâmetros no `Execute`** do `TPcConnection`.
     4. **`TPcScript`:** vários comandos de um arquivo `.sql`.

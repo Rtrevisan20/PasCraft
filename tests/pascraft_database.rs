@@ -7,13 +7,14 @@ use std::process;
 use std::time::{Duration, Instant};
 
 use common::{Window, temp_dir};
-use eframe::egui;
+use eframe::egui::{self, Event, Key, Modifiers};
 use pascraft::controller::pascraft_client_libraries::copy_beside;
 use pascraft::model::pascraft_layout::{Desk, Panel};
 use pascraft::controller::pascraft_designer::Action;
 use pascraft::controller::pascraft_host_build::{find_fpc, fpc_command};
 use pascraft::controller::pascraft_lazarus::lazarus_dir;
 use pascraft::controller::pascraft_workspace::Command;
+use pascraft::model::pascraft_fields::{DATA, LOOKUP, NewField, TYPES};
 use pascraft::model::pascraft_messages::Severity;
 
 /// Compila um dos programas de teste, roda e devolve a saída, que não pode ter falhas.
@@ -80,7 +81,282 @@ fn the_database_components_work_on_real_servers() {
 #[test]
 fn the_query_works_in_a_grid() {
     let (text, total) = run("TesteGrade", "grade");
-    assert!(total >= 6, "{text}");
+    assert!(total >= 7, "{text}");
+}
+
+#[test]
+fn the_memory_table_passes_its_own_tests() {
+    let (text, total) = run("TesteMemoria", "memória");
+    assert!(total >= 19, "{text}");
+}
+
+/// Os campos são criados no Inspetor, e a grade já mostra as colunas no designer.
+#[test]
+fn builds_a_memory_table_in_the_ide() {
+    let (mut window, dir) = project("tabela na memória");
+    window.add("TPcMemTable", 40.0, 40.0);
+    window.set("Active", "True");
+    assert!(window.designer().message.contains("não tem campos"), "{}", window.designer().message);
+    let field = |window: &mut Window, index: usize| {
+        window.run(Command::Design(Action::EditItem {
+            name: "PcMemTable1".into(),
+            prop: "FieldDefs".into(),
+            step: "add",
+            index,
+        }));
+        assert_eq!(window.designer().message, "");
+    };
+    // Um campo novo já nasce pronto, como texto
+    field(&mut window, 0);
+    assert!(window.lfm().contains("Name = 'Campo1'"), "{}", window.lfm());
+    window.set("FieldDefs.0.Name", "Produto");
+    window.set("Active", "True");
+    assert_eq!(window.designer().message, "");
+    // Com a tabela aberta, os campos continuam podendo mudar
+    field(&mut window, 1);
+    window.set("FieldDefs.1.Name", "Valor");
+    window.set("FieldDefs.1.DataType", "ftCurrency");
+    assert_eq!(window.designer().message, "");
+    window.set("IndexFieldNames", "Valor desc");
+    let lfm = window.lfm();
+    for text in ["Name = 'Produto'", "DataType = ftCurrency", "Active = True", "IndexFieldNames = 'Valor DESC'"] {
+        assert!(lfm.contains(text), "{text}: {lfm}");
+    }
+    // O tamanho de texto saiu junto com o tipo, e nada interno foi para o formulário
+    assert_eq!(lfm.matches("Size = 50").count(), 1, "{lfm}");
+    assert!(!lfm.contains("CUSTOM_ORDER") && !lfm.contains("TStringField"), "{lfm}");
+
+    window.add("TDataSource", 90.0, 40.0);
+    window.set("DataSet", "PcMemTable1");
+    window.add("TDBGrid", 40.0, 100.0);
+    window.set("DataSource", "DataSource1");
+    assert_eq!(window.designer().message, "");
+    let lfm = window.lfm();
+    assert!(lfm.contains("DBGrid1: TDBGrid") && lfm.contains("DataSource = DataSource1"), "{lfm}");
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().all(|m| m.severity == Severity::Info), "{messages:#?}");
+    assert!(window.code().contains("PasCraftMemTable"));
+
+    opens_and_stays(&window);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// O programa abre sem mensagem de erro.
+fn opens_and_stays(window: &Window) {
+    let exe = window.view.workspace.project.as_ref().unwrap().executable.clone();
+    let mut program = process::Command::new(&exe).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let ended = program.try_wait().unwrap();
+    let _ = program.kill();
+    let _ = program.wait();
+    assert!(ended.is_none(), "{ended:?}");
+}
+
+/// Um campo de cada tipo e um que vem de outra tabela, no designer e no programa.
+#[test]
+fn creates_every_type_of_field() {
+    let (mut window, dir) = project("tipos de campo");
+    window.add("TPcMemTable", 40.0, 40.0);
+    window.add("TPcMemTable", 140.0, 40.0);
+    let field = |table: &str, name: &str, data_type: &str, size: i32| NewField {
+        field: name.into(),
+        component: format!("{table}{name}"),
+        data_type: data_type.into(),
+        size,
+        kind: DATA.into(),
+        ..Default::default()
+    };
+    let add = |window: &mut Window, table: &str, items: Vec<NewField>| {
+        window.run(Command::Design(Action::AddFields { table: table.into(), items }));
+        window.settle();
+    };
+    let items: Vec<_> = TYPES.iter().map(|(t, _, size)| field("PcMemTable1", &t[2..], t, *size)).collect();
+    let count = items.len();
+    add(&mut window, "PcMemTable1", items);
+    assert_eq!(window.designer().message, "");
+    add(&mut window, "PcMemTable2", vec![field("PcMemTable2", "Codigo", "ftInteger", 0), field("PcMemTable2", "Nome", "ftString", 30)]);
+    // Um erro no segundo não deixa o primeiro pela metade
+    add(&mut window, "PcMemTable2", vec![field("PcMemTable2", "Novo", "ftInteger", 0), field("PcMemTable2", "nome", "ftString", 30)]);
+    assert!(window.designer().message.contains("já tem um campo"), "{}", window.designer().message);
+    assert!(!window.lfm().contains("PcMemTable2Novo"));
+    let lookup = NewField {
+        kind: LOOKUP.into(),
+        keys: "Integer".into(),
+        source: "PcMemTable2".into(),
+        source_keys: "Codigo".into(),
+        result: "Nome".into(),
+        ..field("PcMemTable1", "Cidade", "ftString", 30)
+    };
+    add(&mut window, "PcMemTable1", vec![lookup]);
+    for table in ["PcMemTable2", "PcMemTable1"] {
+        window.run(Command::Design(Action::Select(table.into())));
+        window.settle();
+        window.set("Active", "True");
+        assert_eq!(window.designer().message, "");
+    }
+    let lfm = window.lfm();
+    assert!(lfm.contains("LookupDataSet = PcMemTable2") && lfm.contains("FieldKind = fkLookup"), "{lfm}");
+    let table = window.designer().design.find("PcMemTable1").unwrap();
+    assert_eq!(table.fields.as_ref().unwrap().len(), count + 1);
+
+    // Desfazer a troca do nome da tabela devolve os dos campos, no formulário e no código
+    let before = (window.lfm(), window.code());
+    window.set("Name", "Itens");
+    assert!(window.code().contains("ItensCidade: TStringField"), "{}", window.code());
+    window.run(Command::Design(Action::Undo));
+    window.settle();
+    assert_eq!((window.lfm(), window.code()), before);
+
+    // Apagar vários de uma vez, com a tabela aberta
+    window.run(Command::Design(Action::Delete("PcMemTable1Blob,PcMemTable1Memo".into())));
+    window.settle();
+    assert_eq!(window.designer().message, "");
+    assert!(!window.code().contains("PcMemTable1Memo") && window.lfm().contains("Active = True"), "{}", window.lfm());
+
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().all(|m| m.severity == Severity::Info), "{messages:#?}\n{}", window.code());
+    opens_and_stays(&window);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A janela dos campos, com o teclado e o mouse: cada campo é um componente do formulário.
+#[test]
+fn edits_the_fields_in_their_window() {
+    let (mut window, dir) = project("campos");
+    window.add("TPcMemTable", 40.0, 40.0);
+    let icon = window.at(50.0, 50.0);
+    let click = |window: &mut Window, text: &str| {
+        let at = window.find_text(text).unwrap_or_else(|| panic!("{text} não está na tela"));
+        window.click(at);
+        window.settle();
+    };
+    window.double_click(icon);
+    window.settle();
+    assert!(window.find_text("Form1.PcMemTable1").is_some());
+
+    // O nome do componente acompanha o do campo, com o da tabela na frente
+    click(&mut window, "Novo campo");
+    window.type_text("Preço");
+    assert!(window.find_text("PcMemTable1Preco").is_some());
+    // Um clique fora não fecha nem perde o que foi digitado
+    window.click(egui::pos2(5.0, 700.0));
+    window.settle();
+    assert!(window.find_text("PcMemTable1Preco").is_some());
+    click(&mut window, "OK");
+    assert!(window.find_text("Escolha o tipo do campo.").is_some());
+    let at = window.find_text("Tipo:").unwrap();
+    window.click(at + egui::vec2(180.0, 0.0));
+    click(&mut window, "Dinheiro (Currency)");
+    click(&mut window, "OK");
+    assert_eq!(window.designer().message, "");
+    assert!(window.find_text("Novo campo de").is_none());
+    let lfm = window.lfm();
+    assert!(lfm.contains("    object PcMemTable1Preco: TCurrencyField"), "{lfm}");
+    assert!(window.code().contains("    PcMemTable1Preco: TCurrencyField;"), "{}", window.code());
+    assert_eq!(window.designer().design.selected, "PcMemTable1Preco");
+
+    // Cancelar e Esc fecham sem criar nada
+    for escape in [false, true] {
+        click(&mut window, "Novo campo");
+        assert!(window.find_text("Novo campo de PcMemTable1").is_some());
+        if escape {
+            window.key(Key::Escape);
+            window.settle();
+        } else {
+            click(&mut window, "Cancelar");
+        }
+        assert!(window.find_text("Novo campo de PcMemTable1").is_none());
+        assert!(window.find_text("Form1.PcMemTable1").is_some());
+    }
+    assert_eq!(window.lfm(), lfm);
+
+    // Ctrl+N na lista é um campo novo, e não uma unit nova
+    window.key_with(Key::N, Modifiers::COMMAND);
+    window.settle();
+    window.type_text("Nome");
+    let at = window.find_text("Tipo:").unwrap();
+    window.click(at + egui::vec2(180.0, 0.0));
+    click(&mut window, "Texto (String)");
+    window.key(Key::Enter);
+    window.settle();
+    assert!(window.lfm().contains("object PcMemTable1Nome: TStringField"), "{}", window.lfm());
+
+    // Com a tabela aberta, os campos continuam mudando
+    window.run(Command::Design(Action::Select("PcMemTable1".into())));
+    window.settle();
+    window.set("Active", "True");
+    assert_eq!(window.designer().message, "");
+    window.run(Command::Design(Action::Select("PcMemTable1Nome".into())));
+    window.settle();
+    window.set("Size", "30");
+    window.set("FieldName", "Produto");
+    assert_eq!(window.designer().message, "");
+    click(&mut window, "↑");
+    let lfm = window.lfm();
+    assert!(lfm.find("PcMemTable1Nome") < lfm.find("PcMemTable1Preco"), "{lfm}");
+    assert!(lfm.contains("Active = True") && lfm.contains("Size = 30"), "{lfm}");
+    // Nada em dobro: o que está nos campos não vai também como definição
+    assert!(!lfm.contains("FieldDefs = <    \r\n"), "{lfm}");
+
+    // O nome da tabela vai para os campos, no formulário e no código
+    window.run(Command::Design(Action::LinkEvent {
+        name: "PcMemTable1Preco".into(),
+        prop: "OnChange".into(),
+        method: String::new(),
+    }));
+    window.settle();
+    window.run(Command::ShowForm(true));
+    window.run(Command::Design(Action::Select("PcMemTable1".into())));
+    window.settle();
+    window.set("Name", "Itens");
+    let (lfm, code) = (window.lfm(), window.code());
+    for text in ["Itens: TPcMemTable", "ItensPreco: TCurrencyField", "ItensNome: TStringField"] {
+        assert!(lfm.contains(text) && code.contains(text), "{text}: {lfm}\n{code}");
+    }
+    assert!(!lfm.contains("PcMemTable1") && !code.contains("PcMemTable1"), "{lfm}\n{code}");
+    assert!(code.contains("TForm1.ItensPrecoChange"), "{code}");
+    assert!(window.find_text("Form1.Itens").is_some());
+
+    // Copiar e colar na mesma tabela cria outro, e apagar tira do código
+    let text = window.designer().fields_text(&["ItensNome".to_owned()]);
+    click(&mut window, "Produto");
+    window.frame(vec![Event::Paste(text)]);
+    window.settle();
+    assert!(window.code().contains("ItensProduto2: TStringField;"), "{}", window.code());
+    window.key(Key::Delete);
+    window.settle();
+    assert_eq!(window.designer().message, "");
+    assert!(!window.code().contains("ItensProduto2") && window.code().contains("ItensNome"), "{}", window.code());
+    assert!(window.lfm().contains("Active = True"), "{}", window.lfm());
+
+    // O que foi criado no Inspetor também vira campo
+    window.run(Command::Design(Action::EditItem {
+        name: "Itens".into(),
+        prop: "FieldDefs".into(),
+        step: "add",
+        index: 0,
+    }));
+    window.settle();
+    click(&mut window, "Adicionar todos");
+    assert_eq!(window.designer().message, "");
+    assert!(window.code().contains("ItensCampo"), "{}", window.code());
+
+    window.add("TPcQuery", 200.0, 40.0);
+    window.run(Command::Design(Action::Undo));
+    window.settle();
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().all(|m| m.severity == Severity::Info), "{messages:#?}\n{}", window.code());
+    opens_and_stays(&window);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Se algum texto na tela contém este.
@@ -124,7 +400,7 @@ fn project(name: &str) -> (Window, PathBuf) {
     window.run(Command::Open(dir.join("demo.lpi")));
     window.run(Command::ShowForm(true));
     assert_eq!(window.designer().load_error, None);
-    for class in ["TPcConnection", "TPcQuery"] {
+    for class in ["TPcConnection", "TPcQuery", "TPcMemTable"] {
         let item = window.designer().palette.iter().find(|i| i.class == class);
         assert!(item.is_some_and(|i| !i.visual && i.page == "PasCraft Banco"), "{class}");
     }
@@ -138,6 +414,9 @@ fn edits_the_connection_and_the_query_in_the_ide() {
     press(&mut window, "Conexão...");
     press(&mut window, "dados.db, ao lado do programa");
     window.type_text("ação.db");
+    // Um clique fora não perde o que foi digitado, aqui e no SQL
+    window.click(egui::pos2(5.0, 700.0));
+    assert!(shows(&mut window, "Conexão de PcConnection1"));
     press(&mut window, "Testar");
     answered(&mut window);
     assert!(shows(&mut window, "O arquivo do banco não existe"));
@@ -158,13 +437,15 @@ fn edits_the_connection_and_the_query_in_the_ide() {
     // Sem conexão, o SQL ainda pode ser escrito
     press(&mut window, "Editar SQL...");
     assert!(shows(&mut window, "Escolha a conexão em Connection"));
-    press(&mut window, "Cancelar");
+    window.key(Key::Escape);
+    assert!(!shows(&mut window, "Escolha a conexão em Connection"));
     window.set("Connection", "PcConnection1");
     press(&mut window, "Editar SQL...");
     window.frame(vec![]);
     let id = egui::Id::unique("sql editor");
     window.ctx.memory_mut(|m| m.request_focus(id));
     window.type_text("select :a as um, 'água' as dois, null as tres");
+    window.click(egui::pos2(5.0, 700.0));
     press(&mut window, "Executar SQL");
     answered(&mut window);
     assert!(shows(&mut window, "Preencha os parâmetros"));
@@ -295,8 +576,9 @@ fn units_left_by_deleted_components_can_go() {
     let (mut window, dir) = project("sem uso");
     window.add("TPcConnection", 40.0, 40.0);
     window.add("TPcQuery", 120.0, 40.0);
+    window.add("TPcMemTable", 160.0, 40.0);
     window.add("TDataSource", 200.0, 40.0);
-    for name in ["DataSource1", "PcQuery1", "PcConnection1"] {
+    for name in ["DataSource1", "PcMemTable1", "PcQuery1", "PcConnection1"] {
         window.run(Command::Design(Action::Delete(name.into())));
     }
     window.run(Command::ShowForm(false));
@@ -307,12 +589,12 @@ fn units_left_by_deleted_components_can_go() {
     assert!(hints.iter().all(|m| m.text.contains("not used in Unit1")), "{hints:#?}");
     window.view.workspace.refresh_units(true);
     let start = Instant::now();
-    while window.document().unused.len() < 2 {
+    while window.document().unused.len() < 3 {
         assert!(start.elapsed() < Duration::from_secs(50), "{:?}", window.document().unused);
         std::thread::sleep(Duration::from_millis(20));
         window.frame(vec![]);
     }
-    assert_eq!(window.document().unused, ["PasCraftDB", "DB"]);
+    assert_eq!(window.document().unused, ["PasCraftDB", "PasCraftMemTable", "DB"]);
     window.run(Command::RemoveUnused(None));
     assert!(window.code().contains("Graphics, Dialogs;"), "{}", window.code());
     drop(window);

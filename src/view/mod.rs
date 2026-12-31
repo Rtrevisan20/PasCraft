@@ -5,6 +5,7 @@ pub mod pascraft_designer_view;
 pub mod pascraft_dock_view;
 pub mod pascraft_edit_menu;
 pub mod pascraft_editor_view;
+pub mod pascraft_fields_view;
 pub mod pascraft_find_view;
 pub mod pascraft_font_view;
 pub mod pascraft_format_view;

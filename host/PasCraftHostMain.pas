@@ -130,6 +130,7 @@ begin
     end;
     'add': AReply.Add('added', FModel.Add(ACommand.Get('class', ''), ACommand.Get('parent', ''),
              ACommand.Get('left', 0), ACommand.Get('top', 0)));
+    'fields': AReply.Add('added', FModel.AddFields(Name, ACommand.Arrays['items']));
     'delete': FModel.Delete(Name);
     'move': FModel.Move(Name, ACommand.Get('left', 0), ACommand.Get('top', 0),
               ACommand.Get('width', -1), ACommand.Get('height', -1));

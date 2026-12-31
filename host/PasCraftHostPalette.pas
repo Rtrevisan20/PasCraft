@@ -83,6 +83,8 @@ begin
 end;
 
 procedure RegisterInstalledComponents;
+var
+  Kind: TFieldType;
 begin
   RegisterComponentsProc := @AddComponents;
   RegisterNoIconProc := @AddHidden;
@@ -91,6 +93,10 @@ begin
   RegisterLCL.Register;
   // No Lazarus, quem registra este é o pacote da FCL
   RegisterComponents('Data Access', [TDataSource]);
+  // Os campos de uma tabela também são componentes do formulário
+  for Kind := Low(TFieldType) to High(TFieldType) do
+    if DefaultFieldClasses[Kind] <> nil then
+      Classes.RegisterClass(DefaultFieldClasses[Kind]);
   RegisterPackages(@CallPackage);
 end;
 

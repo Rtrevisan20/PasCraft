@@ -10,7 +10,7 @@
         <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
       </SearchPaths>
     </CompilerOptions>
-    <Description Value="Conexão e consulta para SQLite, PostgreSQL, Firebird e MySQL/MariaDB."/>
+    <Description Value="Conexão e consulta para SQLite, PostgreSQL, Firebird e MySQL/MariaDB, e tabela na memória."/>
     <License Value="MIT"/>
     <Version Minor="1"/>
     <Files>
@@ -29,6 +29,10 @@
       <Item>
         <Filename Value="PasCraftDB.pas"/>
         <UnitName Value="PasCraftDB"/>
+      </Item>
+      <Item>
+        <Filename Value="PasCraftMemTable.pas"/>
+        <UnitName Value="PasCraftMemTable"/>
       </Item>
       <Item>
         <Filename Value="PasCraftDBReg.pas"/>

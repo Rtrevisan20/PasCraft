@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+use super::pascraft_fields::{FieldInfo, is_field};
+
 /// Um componente instalado, como a unit dele o registrou.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -37,9 +39,11 @@ pub struct Component {
     pub inherited: bool,
     /// A ordem entre os irmãos. Entre controles, o último fica na frente.
     pub index: i32,
-    /// Só em itens de menu.
+    /// Só em itens de menu e, com o nome da coluna, em campos de uma tabela.
     pub caption: String,
     pub shortcut: String,
+    /// Só em tabelas e consultas, na ordem delas.
+    pub fields: Option<Vec<FieldInfo>>,
     /// Falso se está em uma aba fechada ou não tem lugar no formulário.
     pub shown: bool,
 }
@@ -181,6 +185,7 @@ impl Design {
             "TTabSheet" => c.class == "TPageControl",
             "TToolButton" => c.class == "TToolBar",
             "TAction" => c.class == "TActionList",
+            _ if is_field(class) => c.fields.is_some(),
             _ => c.container,
         };
         let mut next = self.find(&self.selected);
@@ -195,8 +200,19 @@ impl Design {
                 None => break,
             }
         }
-        let loose = !matches!(class, "TMenuItem" | "TTabSheet" | "TToolButton" | "TAction");
+        let loose = !matches!(class, "TMenuItem" | "TTabSheet" | "TToolButton" | "TAction") && !is_field(class);
         loose.then(String::new)
+    }
+
+    /// Os campos que trocam de nome junto com a tabela deles: o de antes e o novo.
+    pub fn renamed_fields(&self, table: &str, new: &str) -> Vec<(String, String)> {
+        let fields = self.components.iter().filter(|c| c.parent == table && is_field(&c.class) && !c.inherited);
+        let names = fields.filter_map(|c| {
+            let start = c.name.get(..table.len()).filter(|s| s.eq_ignore_ascii_case(table))?;
+            let rest = c.name[start.len()..].to_owned();
+            (!rest.is_empty()).then(|| (c.name.clone(), format!("{new}{rest}")))
+        });
+        names.filter(|(_, new)| !self.components.iter().any(|c| c.name.eq_ignore_ascii_case(new))).collect()
     }
 
     pub fn arrange(&self, how: Arrange) -> Vec<Placement> {
