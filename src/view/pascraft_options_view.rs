@@ -219,6 +219,7 @@ impl PasCraftOptionsView {
                 self.lazarus = Some(ours);
             }
         });
+        ui.checkbox(&mut options.close_compile, "Fechar sozinha a janela da compilação, no fim");
         ui.checkbox(&mut options.reopen, "Ao iniciar, abrir o que estava aberto");
         ui.add_space(8.0);
         self.theme_buttons(ui, options);

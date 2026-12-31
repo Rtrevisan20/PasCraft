@@ -65,8 +65,9 @@
       5. **Projeto com um componente que não está instalado. Feito.** Ao abrir, uma janela mostra quais são e onde
          estão, e oferece instalar, abrindo a tela de pacotes, remover do projeto ou cancelar. Remover tira também o que
          está dentro deles, a unit do `uses` e o pacote do projeto. A versão de antes fica no Histórico.
-      6. **Janela da compilação:** o projeto, a etapa, a unit atual, as linhas, o tempo, os erros, os avisos e as
-         dicas, com um botão de cancelar. O título diz se está compilando ou compilando tudo.
+      6. **Janela da compilação. Feito.** Mostra o projeto, a etapa, a unit atual, as linhas, o tempo, os erros, os
+         avisos e as dicas, com um botão de cancelar. O título diz se está compilando ou compilando tudo. Fecha sozinha
+         no fim, e uma caixa desliga isso.
       7. **Informação ao parar o mouse em um nome:** a declaração colorida, o comentário ou `<summary>` escrito acima
          dela, a unit e a linha.
 16. **Componentes nativos do LMX.** Hoje há painel, rótulo, campo de texto e botão. A ordem depois da grade ainda pode mudar:

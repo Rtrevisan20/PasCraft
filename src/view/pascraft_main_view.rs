@@ -19,6 +19,7 @@ use super::pascraft_history_view::PasCraftHistoryView;
 use super::pascraft_icons::Tool;
 use super::pascraft_inspector_view::PasCraftInspectorView;
 use super::pascraft_new_project_view::PasCraftNewProjectView;
+use super::pascraft_compile_view;
 use super::pascraft_missing_view::{Choice as MissingChoice, PasCraftMissingView};
 use super::pascraft_new_unit_view::{Kind as NewKind, PasCraftNewUnitView};
 use super::pascraft_options_view::{PasCraftOptionsView, Page as OptionsPage};
@@ -332,6 +333,11 @@ impl PasCraftMainView {
             self.workspace.reveal_cursor = true;
         } else if self.rename.draft.is_some() {
             self.rename.draft = None;
+        } else if self.workspace.progress.is_some() {
+            match self.workspace.is_building() {
+                true => self.workspace.run(Command::Stop),
+                false => self.workspace.progress = None,
+            }
         } else if self.missing.open {
             self.missing.open = false;
         } else if self.new_unit.draft.is_some() {
@@ -1816,6 +1822,7 @@ impl PasCraftMainView {
         self.format.show(ui.ctx(), &mut self.workspace.options.options.format.ask, &mut commands);
         self.workspace.reveal_cursor |= asking && self.format.draft.is_none();
         self.new_unit.show(ui.ctx(), &self.workspace, &mut commands);
+        pascraft_compile_view::show(ui.ctx(), &mut self.workspace, &mut commands);
         self.missing.open |= std::mem::take(&mut self.workspace.ask_missing) || std::mem::take(&mut self.designer.wants_missing);
         if self.missing.show(ui.ctx(), &self.workspace, &mut commands) == Some(MissingChoice::Install) {
             (self.packages.open, self.packages.plugins) = (true, false);

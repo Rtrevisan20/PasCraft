@@ -262,6 +262,8 @@ pub struct Options {
     pub one_line_bar: bool,
     /// O nome embaixo dos componentes que só aparecem no designer.
     pub icon_names: bool,
+    /// A janela da compilação fecha sozinha no fim.
+    pub close_compile: bool,
     /// Ao iniciar, abre o que estava aberto.
     pub reopen: bool,
     pub editor: EditorOptions,
@@ -304,6 +306,7 @@ impl Default for Options {
             zoom: 1.0,
             one_line_bar: false,
             icon_names: true,
+            close_compile: true,
             reopen: true,
             editor: EditorOptions::default(),
             shortcuts: Shortcuts::default(),

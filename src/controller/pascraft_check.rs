@@ -167,6 +167,7 @@ impl PasCraftCheck {
         while let Ok(event) = running.build.events.try_recv() {
             let mut message = match event {
                 BuildEvent::Message(message) => message,
+                BuildEvent::Step(_) => continue,
                 BuildEvent::Finished { .. } => {
                     let Running { document, revision, messages, .. } = self.running.take()?;
                     return Some(Checked { document, revision, messages });

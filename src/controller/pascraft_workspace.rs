@@ -20,6 +20,7 @@ use super::pascraft_project_search::PasCraftProjectSearch;
 use super::pascraft_session_manager::PasCraftSessionManager;
 use super::pascraft_unit_finder::PasCraftUnitFinder;
 use super::pascraft_versions::{PasCraftVersions, Version};
+use crate::model::pascraft_compile_progress::CompileProgress;
 use crate::model::pascraft_design::Component;
 use crate::model::pascraft_blocks::Blocks;
 use crate::model::pascraft_build_modes::{Platform, change_all};
@@ -413,6 +414,8 @@ pub struct PasCraftWorkspace {
     /// O programa parou, e a janela precisa vir para a frente.
     pub wants_attention: bool,
     building: Option<Project>,
+    /// A compilação que a janela mostra, também depois de acabar.
+    pub progress: Option<CompileProgress>,
     program: Option<Program>,
     /// Comandos que esperam o designer terminar.
     queue: VecDeque<Command>,
@@ -534,6 +537,7 @@ impl PasCraftWorkspace {
             execution: None,
             wants_attention: false,
             building: None,
+            progress: None,
             program: None,
             queue: VecDeque::new(),
             next_id: 0,
@@ -859,6 +863,7 @@ impl PasCraftWorkspace {
                     self.status = "Programa encerrado.".into();
                 }
                 if self.build.take().is_some() {
+                    self.progress = None;
                     self.status = "Compilação cancelada.".into();
                 }
             }
@@ -3878,7 +3883,10 @@ impl PasCraftWorkspace {
         self.messages.push(Message::new(Severity::Info, text));
         let foreign = self.own_problems(&project, None);
         let blocked = foreign.iter().any(|m| m.severity == Severity::Error);
+        let mut progress = CompileProgress::new(project.name(), project.file.clone(), self.rebuild);
+        foreign.iter().for_each(|m| progress.count(m));
         self.messages.extend(foreign);
+        self.progress = (!blocked).then_some(progress);
         if blocked {
             self.show_problems();
             self.messages.push(Message::new(Severity::Error, "A compilação falhou."));
@@ -3931,6 +3939,9 @@ impl PasCraftWorkspace {
     fn finish_build(&mut self, success: bool) {
         let Some((_, started)) = self.build.take() else { return };
         let seconds = started.elapsed().as_secs_f32();
+        if let Some(progress) = &mut self.progress {
+            progress.finish(success);
+        }
         let project = self.building.take();
         self.show_problems();
         // De um projeto do grupo que não é o aberto, os formulários não estão na tela
@@ -4098,7 +4109,17 @@ impl PasCraftWorkspace {
 
         while let Some(event) = self.build.as_ref().and_then(|(b, _)| b.events.try_recv().ok()) {
             match event {
-                BuildEvent::Message(message) => self.messages.push(message),
+                BuildEvent::Message(message) => {
+                    if let Some(progress) = &mut self.progress {
+                        progress.count(&message);
+                    }
+                    self.messages.push(message);
+                }
+                BuildEvent::Step(step) => {
+                    if let Some(progress) = &mut self.progress {
+                        progress.step(step);
+                    }
+                }
                 BuildEvent::Finished { success } => self.finish_build(success),
             }
         }

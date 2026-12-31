@@ -18,6 +18,7 @@ pub mod pascraft_lexer;
 pub mod pascraft_lfm;
 pub mod pascraft_library;
 pub mod pascraft_lpi;
+pub mod pascraft_compile_progress;
 pub mod pascraft_messages;
 pub mod pascraft_missing;
 pub mod pascraft_missing_password;

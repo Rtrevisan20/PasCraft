@@ -14,6 +14,7 @@ use super::pascraft_client_libraries as client_libraries;
 use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc, fpc_command};
 use super::pascraft_lazarus::can_build;
 use crate::model::pascraft_build_modes::Platform;
+use crate::model::pascraft_compile_progress::Step;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_missing_password::missing_passwords;
 use crate::model::pascraft_packages::{PackageFinder, copy_libraries};
@@ -28,6 +29,7 @@ pub const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 pub enum BuildEvent {
     Message(Message),
+    Step(Step),
     Finished { success: bool },
 }
 
@@ -89,6 +91,22 @@ fn read_message(line: &[u8], folder: &Path) -> Option<Message> {
     let read = |page| Message::parse(&decode(line, page), folder);
     let found = |m: &Message| m.file.as_ref().is_some_and(|f| f.is_file());
     read(CONSOLE).filter(found).or_else(|| read(ANSI))
+}
+
+/// O que o FPC começou a fazer. Um arquivo vem sem a pasta quando está na do projeto.
+fn read_step(line: &[u8], folders: &[&Path]) -> Option<Step> {
+    let find = |page| match Step::parse(&decode(line, page))? {
+        Step::File { file, .. } => {
+            let path = folders.iter().map(|f| f.join(&file)).find(|p| p.is_file());
+            let lines = path.as_ref().and_then(|p| std::fs::read(p).ok());
+            let lines = lines.map_or(0, |text| text.split(|b| *b == b'\n').count());
+            Some(Step::File { file: path.unwrap_or_else(|| file.into()), lines })
+        }
+        Step::Line(line) => Some(Step::Line(line)),
+        Step::Link => Some(Step::Link),
+    };
+    let found = |step: &Step| !matches!(step, Step::File { lines: 0, .. });
+    find(CONSOLE).filter(found).or_else(|| find(ANSI))
 }
 
 /// A saída do FPC usa a página de código `page` quando não é UTF-8.
@@ -165,7 +183,8 @@ fn compile(
             Platform::Win32 => &["-Pi386", "-Twin32"][..],
             Platform::Win64 => &[],
         })
-        .arg("-vewnhb")
+        // O i e o l dizem o arquivo e a linha em que ele está
+        .arg("-vewnhbil")
         // "marked as inline is not inlined": só interessa a quem faz o compilador, e um Variant
         // no código gera uma a cada valor
         .arg("-vm6058")
@@ -201,11 +220,17 @@ fn compile(
     let output = child.stdout.take().ok_or("O FPC abriu sem saída.")?;
     *shared.lock().map_err(|e| e.to_string())? = Some(child);
 
+    let sources: Vec<&Path> = [project.folder()]
+        .into_iter()
+        .chain(project.unit_paths.iter().chain(&packages.unit_paths).map(|p| &**p))
+        .collect();
     let mut output = BufReader::new(output);
     let mut line = Vec::new();
     while output.read_until(b'\n', &mut line).map_err(|e| e.to_string())? > 0 {
         if let Some(message) = read_message(&line, project.folder()) {
             send(BuildEvent::Message(message));
+        } else if let Some(step) = read_step(&line, &sources) {
+            send(BuildEvent::Step(step));
         }
         line.clear();
     }
