@@ -18,7 +18,7 @@ unit CraftDAC.DB;
 interface
 
 uses
-  Classes, SysUtils, Variants, DB, BufDataset, sqldb, CraftDAC.Driver, CraftDAC.SQLite,
+  Classes, SysUtils, Variants, DB, BufDataset, sqldb, CraftDAC.Driver, CraftDAC.Changes, CraftDAC.SQLite,
   CraftDAC.Servers;
 
 type
@@ -36,7 +36,7 @@ type
 
   { TCDQuery }
 
-  TCDQuery = class(TSQLQuery)
+  TCDQuery = class(TSQLQuery, ICDChangeTarget)
   private
     FCachedUpdates, FDetectConflicts, FSaved, FWantActive: Boolean;
     FMarkedKey: TStringArray; // os campos do formulário que MarkKey pôs como chave
@@ -56,8 +56,11 @@ type
     function IsInternal: Boolean;
     procedure TakeTheirs(ACurrent: TDataSet);
     procedure Bind;
+    procedure AskConflict(const ADifferences: TCDFieldConflicts; ADeleted: Boolean; AKind: TUpdateKind;
+      out AAction: TCDConflictAction);
     procedure CheckFormFields;
     procedure MarkKey;
+    procedure SaveChanges(AChanges: TCDChanges);
     procedure Ready;
     procedure SetValues(const AValues: array of Variant);
     procedure SetConnection(AValue: TCDConnection);
@@ -82,6 +85,8 @@ type
     procedure DoAfterOpen; override;
     procedure DoAfterPost; override;
     procedure InternalOpen; override;
+    procedure DoAfterRefresh; override;
+    procedure InternalRefresh; override;
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     procedure OpenCursor(InfoQuery: Boolean); override;
     procedure SetActive(Value: Boolean); override;
@@ -375,6 +380,34 @@ begin
       raise ECDDatabaseError.Create(ekOption, Format('O campo %s de %s é %s, e no banco ele é %s. '
         + 'Apague o campo na janela Campos e adicione de novo', [Field.FieldName, Name,
         Field.ClassName, Def.FieldClass.ClassName]), 0, '', SQL.Text);
+  end;
+end;
+
+// Ler de novo não passa por DoAfterOpen, e a transação da leitura ficaria aberta. Os registros só
+// chegam depois de InternalRefresh
+procedure TCDQuery.DoAfterRefresh;
+begin
+  if not IsInternal then
+  begin
+    if (PacketRecords = -1) and (Cursor <> nil) then
+      FConnection.FDriver.Release(FConnection.FNative, Cursor);
+    FConnection.EndCommand(True);
+  end;
+  inherited DoAfterRefresh;
+end;
+
+procedure TCDQuery.InternalRefresh;
+begin
+  if IsInternal then
+  begin
+    inherited InternalRefresh;
+    Exit;
+  end;
+  try
+    inherited InternalRefresh;
+  except
+    on E: Exception do
+      FConnection.Fail(E, SQL.Text);
   end;
 end;
 
@@ -792,10 +825,253 @@ begin
   Result := VarToStr(AField.Value) = VarToStr(AOriginal);
 end;
 
+// Quem trata OnConflict decide. Sem resposta, é um erro
+procedure TCDQuery.AskConflict(const ADifferences: TCDFieldConflicts; ADeleted: Boolean;
+  AKind: TUpdateKind; out AAction: TCDConflictAction);
+var
+  Conflict: ECDConflictError;
+begin
+  Conflict := ECDConflictError.Create(TableName, ADifferences, ADeleted);
+  AAction := caStop;
+  try
+    if Assigned(FOnConflict) then
+      FOnConflict(Self, Conflict, AAction);
+    // Um registro que não existe mais não tem como ser mudado
+    if (AAction = caStop) or (ADeleted and (AKind = ukModify)) then
+      raise Conflict;
+  except
+    if ExceptObject <> Conflict then
+      Conflict.Free;
+    raise;
+  end;
+  Conflict.Free;
+end;
+
+{ As mudanças de um TCDMemTable, uma a uma pela chave primária, na tabela do SQL desta consulta. Os
+  registros dela não mudam }
+procedure TCDQuery.SaveChanges(AChanges: TCDChanges);
+var
+  Change: TCDChange;
+  Columns: array of Integer; // o lugar em AChanges de cada campo de Row
+  KeyCount: Integer;
+  Row: TCDQuery;
+  Table: String;
+
+  procedure Prepare;
+  var
+    I: Integer;
+    List, Where: String;
+    Schema: TCDQuery;
+
+    procedure Add(AField: TField);
+    begin
+      if List <> '' then
+        List := List + ', ';
+      List := List + FConnection.QuoteName(AField.FieldName);
+      SetLength(Columns, Length(Columns) + 1);
+      Columns[High(Columns)] := AChanges.IndexOf(AField.FieldName);
+    end;
+
+  begin
+    List := '';
+    Where := '';
+    Schema := TCDQuery.Create(nil);
+    try
+      Schema.Connection := FConnection;
+      Schema.Open('select * from ' + Table + ' where 1 = 0');
+      // As chaves primeiro
+      for I := 0 to Schema.Fields.Count - 1 do
+        if pfInKey in Schema.Fields[I].ProviderFlags then
+        begin
+          Add(Schema.Fields[I]);
+          if Columns[High(Columns)] < 0 then
+            raise ECDDatabaseError.Create(ekOption, 'Falta o campo ' + Schema.Fields[I].FieldName
+              + ', que é a chave primária de ' + Table + '. Ponha-o no SQL e na tabela');
+          if Where <> '' then
+            Where := Where + ' and ';
+          Where := Where + FConnection.QuoteName(Schema.Fields[I].FieldName) + ' = :K' + IntToStr(KeyCount);
+          Inc(KeyCount);
+        end;
+      if KeyCount = 0 then
+        raise ECDDatabaseError.Create(ekOption, 'A tabela ' + Table + ' não tem chave primária, e sem '
+          + 'ela não dá para saber qual registro mudar');
+      for I := 0 to Schema.Fields.Count - 1 do
+        if not (pfInKey in Schema.Fields[I].ProviderFlags)
+          and (AChanges.IndexOf(Schema.Fields[I].FieldName) >= 0) then
+          Add(Schema.Fields[I]);
+      Row.SQL.Text := 'select ' + List + ' from ' + Table + ' where ' + Where;
+      for I := 0 to KeyCount - 1 do
+        if Schema.FieldByName(AChanges.Names[Columns[I]]).DataType = ftAutoInc then
+          Row.Params[I].DataType := ftInteger
+        else
+          Row.Params[I].DataType := Schema.FieldByName(AChanges.Names[Columns[I]]).DataType;
+    finally
+      Schema.Free;
+    end;
+  end;
+
+  // O registro do banco com esta chave. Sem valores, nenhum
+  procedure Find(const AValues: TCDValues);
+  var
+    I: Integer;
+    Kind: TFieldType;
+  begin
+    Row.Close;
+    for I := 0 to KeyCount - 1 do
+    begin
+      Kind := Row.Params[I].DataType;
+      Row.Params[I].Clear;
+      Row.Params[I].DataType := Kind;
+      if (AValues <> nil) and not AValues[Columns[I]].IsNull then
+        Row.Params[I].Value := CDShownValue(AValues[Columns[I]]);
+    end;
+    Row.Open;
+  end;
+
+  // Como o registro ficou, para a tabela na memória mostrar o mesmo
+  procedure Read;
+  var
+    I: Integer;
+  begin
+    for I := 0 to High(Columns) do
+      Change.After[Columns[I]] := CDReadValue(Row.Fields[I]);
+  end;
+
+  // Falso se não há o que gravar
+  function Agreed(out AAll: Boolean): Boolean;
+  var
+    Action: TCDConflictAction;
+    Differences: TCDFieldConflicts;
+    I: Integer;
+    Theirs: TCDValue;
+  begin
+    AAll := False;
+    Differences := nil;
+    if not Row.IsEmpty then
+    begin
+      if FDetectConflicts then
+        for I := 0 to High(Columns) do
+        begin
+          Theirs := CDReadValue(Row.Fields[I]);
+          if CDSameValue(Theirs, Change.Before[Columns[I]]) then
+            Continue;
+          SetLength(Differences, Length(Differences) + 1);
+          with Differences[High(Differences)] do
+          begin
+            FieldName := Row.Fields[I].FieldName;
+            Original := CDShownValue(Change.Before[Columns[I]]);
+            Mine := Null;
+            if Change.Kind = ukModify then
+              Mine := CDShownValue(Change.After[Columns[I]]);
+          end;
+          Differences[High(Differences)].Theirs := CDShownValue(Theirs);
+        end;
+      if Differences = nil then
+        Exit(True);
+    end;
+    AskConflict(Differences, Row.IsEmpty, Change.Kind, Action);
+    AAll := True;
+    Result := (Action = caKeepMine) and not Row.IsEmpty;
+    if not Result and (Change.Kind = ukModify) then
+      Read;
+  end;
+
+  procedure Save;
+  var
+    All: Boolean;
+    I: Integer;
+    Key: TCDValues;
+    Value: TCDValue;
+  begin
+    if Change.Kind = ukInsert then
+    begin
+      Find(nil);
+      Row.Append;
+      for I := 0 to High(Columns) do
+      begin
+        Value := Change.After[Columns[I]];
+        // Um número que a tabela deu fica para o banco dar
+        if Value.IsNull or (I < KeyCount) and (Change.GivenID > 0) and VarIsOrdinal(Value.Data)
+          and (Value.Data = Change.GivenID) then
+          Continue;
+        CDWriteValue(Row.Fields[I], Value);
+      end;
+      Row.Post;
+    end
+    else
+    begin
+      Find(Change.Before);
+      if not Agreed(All) then
+        Exit;
+      if Change.Kind = ukDelete then
+      begin
+        Row.Delete;
+        Exit;
+      end;
+      Row.Edit;
+      for I := 0 to High(Columns) do
+        if All or not CDSameValue(Change.Before[Columns[I]], Change.After[Columns[I]]) then
+          CDWriteValue(Row.Fields[I], Change.After[Columns[I]]);
+      if not Row.Modified then
+      begin
+        Row.Cancel;
+        Exit;
+      end;
+      Row.Post;
+    end;
+    Key := nil;
+    SetLength(Key, Length(AChanges.Names));
+    for I := 0 to KeyCount - 1 do
+      Key[Columns[I]] := CDReadValue(Row.Fields[I]);
+    Find(Key);
+    if not Row.IsEmpty then
+      Read;
+  end;
+
+begin
+  if FConnection = nil then
+    raise ECDDatabaseError.Create(ekOption, 'Informe a conexão em Connection');
+  FConnection.StartTransaction;
+  Row := TCDQuery.Create(nil);
+  try
+    try
+      Columns := nil;
+      KeyCount := 0;
+      // Só ao preparar o SQLdb diz de que tabela é o SQL
+      if TableName = '' then
+      begin
+        Ready;
+        inherited Prepare;
+      end;
+      Table := TableName;
+      if Table = '' then
+        raise ECDDatabaseError.Create(ekOption, 'O SQL de ' + Name + ' não é de uma tabela só. Para '
+          + 'gravar, use um TCDQuery com um SELECT só da tabela que muda', 0, '', SQL.Text);
+      Row.Connection := FConnection;
+      Prepare;
+      for Change in AChanges.Items do
+      begin
+        AChanges.Failed := Change;
+        Save;
+      end;
+      AChanges.Failed := nil;
+      Row.Close;
+      FConnection.Commit;
+    except
+      Row.Free;
+      Row := nil;
+      if FConnection.InTransaction then
+        FConnection.Rollback;
+      raise;
+    end;
+  finally
+    Row.Free;
+  end;
+end;
+
 function TCDQuery.CheckConflict(AKind: TUpdateKind): Boolean;
 var
   Action: TCDConflictAction;
-  Conflict: ECDConflictError;
   Current: TCDQuery;
   F, Theirs: TField;
   Differences: TCDFieldConflicts;
@@ -860,23 +1136,10 @@ begin
         Exit;
     end;
 
-    Conflict := ECDConflictError.Create(TableName, Differences, Current.RecordCount = 0);
-    Action := caStop;
-    try
-      if Assigned(FOnConflict) then
-        FOnConflict(Self, Conflict, Action);
-      // Um registro que não existe mais não tem como ser mudado
-      if (Action = caStop) or (Conflict.RecordDeleted and (AKind = ukModify)) then
-        raise Conflict;
-    except
-      if ExceptObject <> Conflict then
-        Conflict.Free;
-      raise;
-    end;
-    Result := (Action = caKeepMine) and not Conflict.RecordDeleted;
+    AskConflict(Differences, Current.RecordCount = 0, AKind, Action);
+    Result := (Action = caKeepMine) and (Current.RecordCount > 0);
     if (Action = caKeepTheirs) and (AKind = ukModify) then
       TakeTheirs(Current);
-    Conflict.Free;
   finally
     Current.Free;
   end;

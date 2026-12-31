@@ -12,7 +12,7 @@ program TesteServidores;
 
 uses
   Classes, SysUtils, Variants, DB, fpcunit, testregistry, consoletestrunner, CraftDAC.Driver,
-  CraftDAC.DB, CraftDAC.Script, CraftDAC.Table;
+  CraftDAC.DB, CraftDAC.MemTable, CraftDAC.Script, CraftDAC.Table;
 
 type
 
@@ -72,6 +72,7 @@ type
     procedure MasterAndDetailTables;
     procedure ValuesInTheCall;
     procedure FieldsOfTheForm;
+    procedure SavesTheChangesOfAMemoryTable;
   end;
 
   { TPostgreSQLTest }
@@ -151,6 +152,7 @@ begin
   Q.Connection := C;
   Drop('pc_pessoa');
   Drop('pc_misto');
+  Drop('pc_numero');
   Drop('pc_cidade');
   C.Execute('create table pc_cidade (id ' + KeyType + ' primary key, nome varchar(60) not null unique)');
   C.Execute('create table pc_pessoa (id integer not null primary key, idade integer check (idade >= 0), '
@@ -387,6 +389,116 @@ begin
   AssertEquals(3.0, Q.FieldByName('n').AsFloat);
   AssertEquals(2, Q.ExecSQL('update pc_misto set f = :f', [1.25]));
   AssertEquals(1, Q.ExecSQL('delete from pc_misto where id = :id', [2]));
+end;
+
+procedure TServerTest.SavesTheChangesOfAMemoryTable;
+var
+  I: Integer;
+  T: TCDMemTable;
+begin
+  C.Execute('create table pc_misto (id integer not null primary key, ' + MixedColumns + ')');
+  C.Execute('insert into pc_misto (id, g, n, d, v) values (:i, :g, :n, :d, :v)',
+    [1, 9007199254740993, 12.5, EncodeDate(2026, 12, 31), 'água']);
+  C.Execute('insert into pc_misto (id, v) values (2, ''b'')');
+  C.Execute('insert into pc_misto (id, v) values (3, ''c'')');
+  T := TCDMemTable.Create(nil);
+  try
+    Q.Open('select * from pc_misto order by id');
+    T.CopyFrom(Q);
+    T.Edit;
+    T.FieldByName('v').AsString := 'fogo';
+    T.Post;
+    T.Next;
+    // Todos os tipos de vazio para um valor
+    T.Edit;
+    T.FieldByName('g').AsLargeInt := 9007199254740995;
+    T.FieldByName('f').AsFloat := 0.1;
+    T.FieldByName('n').AsFloat := 99.25;
+    T.FieldByName('d').AsDateTime := EncodeDate(2027, 1, 2);
+    T.FieldByName('dt').AsDateTime := EncodeDate(2027, 1, 2) + EncodeTime(8, 30, 0, 0);
+    T.FieldByName('t').AsString := 'texto';
+    T.Post;
+    T.Next;
+    T.Delete;
+    T.Append;
+    T.FieldByName('id').AsInteger := 4;
+    T.FieldByName('v').AsString := 'novo';
+    T.Post;
+    T.ApplyUpdates(Q);
+    AssertFalse(C.InTransaction);
+    Q.Refresh;
+    AssertEquals(3, Q.RecordCount);
+    AssertEquals('fogo', Q.FieldByName('v').AsString);
+    AssertEquals('o resto não mudou', 9007199254740993, Q.FieldByName('g').AsLargeInt);
+    Q.Next;
+    AssertEquals(9007199254740995, Q.FieldByName('g').AsLargeInt);
+    AssertEquals(99.25, Q.FieldByName('n').AsFloat);
+    AssertEquals('texto', Q.FieldByName('t').AsString);
+    AssertEquals(EncodeDate(2027, 1, 2) + EncodeTime(8, 30, 0, 0), Q.FieldByName('dt').AsDateTime, 1 / 86400);
+    // Mudar de novo não vê um conflito em nenhum tipo
+    T.First;
+    for I := 1 to 3 do
+    begin
+      T.Edit;
+      T.FieldByName('v').AsString := 'v' + IntToStr(I);
+      T.Post;
+      T.Next;
+    end;
+    T.ApplyUpdates(Q);
+    // Tudo ou nada, com o erro no fim
+    T.First;
+    T.Delete;
+    T.Append;
+    T.FieldByName('id').AsInteger := 2;
+    T.Post;
+    try
+      T.ApplyUpdates(Q);
+      Fail('Gravou uma chave repetida');
+    except
+      on E: ECDDatabaseError do
+        AssertEquals(E.Message, Ord(ekUniqueKey), Ord(E.Kind));
+    end;
+    Q.Refresh;
+    AssertEquals(3, Q.RecordCount);
+    AssertEquals('v1', Q.FieldByName('v').AsString);
+    T.CancelUpdates;
+    AssertEquals(3, T.RecordCount);
+    // E outra pessoa muda o registro
+    T.Locate('id', 4, []);
+    T.Edit;
+    T.FieldByName('v').AsString := 'meu';
+    T.Post;
+    C.Execute('update pc_misto set v = ''deles'' where id = 4');
+    try
+      T.ApplyUpdates(Q);
+      Fail('Não viu o conflito');
+    except
+      on E: ECDConflictError do
+        AssertFalse(E.RecordDeleted);
+    end;
+    // O número que o banco dá volta para a tabela
+    C.Execute('create table pc_numero (id ' + KeyType + ' primary key, nome varchar(20))');
+    Q.Open('select * from pc_numero');
+    T.CopyFrom(Q);
+    for I := 1 to 3 do
+    begin
+      T.Append;
+      T.FieldByName('nome').AsString := 'n' + IntToStr(I);
+      T.Post;
+    end;
+    T.ApplyUpdates(Q);
+    Q.Refresh;
+    AssertEquals(3, Q.RecordCount);
+    T.First;
+    while not T.EOF do
+    begin
+      AssertTrue(Q.Locate('id', T.FieldByName('id').Value, []));
+      AssertEquals(T.FieldByName('nome').AsString, Q.FieldByName('nome').AsString);
+      T.Next;
+    end;
+  finally
+    T.Free;
+  end;
 end;
 
 // Os campos criados pela janela Campos, com os tipos que o banco disse

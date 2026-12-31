@@ -5,7 +5,7 @@ program TesteMemoria;
 { Os testes da tabela na memória. Sai com código 1 se algum falhar. }
 
 uses
-  Classes, SysUtils, DB, fpcunit, testregistry, consoletestrunner,
+  Classes, SysUtils, Variants, DB, fpcunit, testregistry, consoletestrunner,
   CraftDAC.Driver, CraftDAC.DB, CraftDAC.MemTable;
 
 type
@@ -54,6 +54,45 @@ type
     procedure CalculatesAndLooksUp;
     procedure FormFieldsStreamAndFollow;
     procedure ManyRecords;
+  end;
+
+  { TSaveTest }
+
+  // As mudanças que vão para o banco de uma vez
+  TSaveTest = class(TTestCase)
+  private
+    C: TCDConnection;
+    FAction: TCDConflictAction;
+    FConflicts, FEvents: Integer;
+    Q: TCDQuery;
+    T: TCDMemTable;
+    procedure Answer(Sender: TObject; AConflict: ECDConflictError; var AAction: TCDConflictAction);
+    procedure Count(DataSet: TDataSet);
+    procedure FieldChanged(Sender: TField);
+    procedure Fails(const AText: String; ATarget: TDataSet = nil);
+    procedure Edit(AId: Integer; const AName: String);
+    // Os registros do banco: id=nome;
+    function Saved: String;
+    function Shown: String;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure SavesOnlyWhatChanged;
+    procedure AllOrNothing;
+    procedure CancelsEverything;
+    procedure ChangesThatUndoEachOther;
+    procedure NoticesAConflict;
+    procedure ARecordDeletedByOthers;
+    procedure ShowsWhatTheDatabaseSaved;
+    procedure KeepsEveryType;
+    procedure AFilterDoesNotHideAChange;
+    procedure CopiedRecordsCanBeNew;
+    procedure InsideATransaction;
+    procedure ClosedQueryWithValues;
+    procedure SaysWhatIsMissing;
+    procedure TwoColumnKey;
+    procedure ManyChanges;
   end;
 
 procedure TMemTest.SetUp;
@@ -752,6 +791,448 @@ begin
   AssertEquals('ção', T.FieldByName('nome').AsString);
 end;
 
+{ TSaveTest }
+
+procedure TSaveTest.SetUp;
+begin
+  C := TCDConnection.Create(nil);
+  C.DatabaseName := ':memory:';
+  C.Execute('create table item (id integer primary key autoincrement, nome varchar(20) not null unique, '
+    + 'preco numeric(10,2) default 7.5, foto blob, d datetime)');
+  C.Execute('insert into item (id, nome, preco) values (1, ''a'', 1), (2, ''b'', 2), (3, ''c'', 3)');
+  Q := TCDQuery.Create(nil);
+  Q.Name := 'Consulta';
+  Q.Connection := C;
+  Q.SQL.Text := 'select * from item order by id';
+  Q.Open;
+  T := TCDMemTable.Create(nil);
+  T.Name := 'Itens';
+  T.CopyFrom(Q);
+  FAction := caStop;
+  FConflicts := 0;
+  FEvents := 0;
+end;
+
+procedure TSaveTest.TearDown;
+begin
+  FreeAndNil(T);
+  FreeAndNil(Q);
+  FreeAndNil(C);
+end;
+
+procedure TSaveTest.Answer(Sender: TObject; AConflict: ECDConflictError; var AAction: TCDConflictAction);
+begin
+  Inc(FConflicts);
+  AAction := FAction;
+end;
+
+procedure TSaveTest.Count(DataSet: TDataSet);
+begin
+  Inc(FEvents);
+end;
+
+procedure TSaveTest.FieldChanged(Sender: TField);
+begin
+  Inc(FEvents);
+end;
+
+procedure TSaveTest.Fails(const AText: String; ATarget: TDataSet);
+begin
+  if ATarget = nil then
+    ATarget := Q;
+  try
+    T.ApplyUpdates(ATarget);
+  except
+    on E: ECDDatabaseError do
+    begin
+      AssertTrue(E.Message, (AText = '') or (Pos(AText, E.Message) > 0));
+      AssertFalse('sobrou uma transação', C.InTransaction);
+      Exit;
+    end;
+  end;
+  Fail('Gravou sem o erro: ' + AText);
+end;
+
+procedure TSaveTest.Edit(AId: Integer; const AName: String);
+begin
+  AssertTrue(T.Locate('id', AId, []));
+  T.Edit;
+  T.FieldByName('nome').AsString := AName;
+  T.Post;
+end;
+
+function TSaveTest.Saved: String;
+var
+  R: TCDQuery;
+begin
+  Result := '';
+  R := TCDQuery.Create(nil);
+  try
+    R.Connection := C;
+    R.Open('select id, nome from item order by id');
+    while not R.EOF do
+    begin
+      Result := Result + R.Fields[0].AsString + '=' + R.Fields[1].AsString + ';';
+      R.Next;
+    end;
+  finally
+    R.Free;
+  end;
+end;
+
+function TSaveTest.Shown: String;
+begin
+  Result := '';
+  T.First;
+  while not T.EOF do
+  begin
+    Result := Result + T.FieldByName('id').AsString + '=' + T.FieldByName('nome').AsString + ';';
+    T.Next;
+  end;
+end;
+
+procedure TSaveTest.SavesOnlyWhatChanged;
+begin
+  AssertEquals(0, T.ChangeCount);
+  AssertEquals(Ord(usUnmodified), Ord(T.UpdateStatus));
+  C.Execute('create table visto (id integer)');
+  C.Execute('create trigger ver after update on item begin insert into visto values (new.id); end');
+  Edit(2, 'maçã');
+  AssertEquals(Ord(usModified), Ord(T.UpdateStatus));
+  T.Locate('id', 1, []);
+  T.Delete;
+  // Outra pessoa já usou o número 4, que é o que a tabela daria
+  C.Execute('insert into item (id, nome) values (4, ''z'')');
+  T.Append;
+  AssertEquals(4, T.FieldByName('id').AsInteger);
+  T.FieldByName('nome').AsString := 'novo';
+  T.Post;
+  AssertEquals(Ord(usInserted), Ord(T.UpdateStatus));
+  AssertEquals(3, T.ChangeCount);
+  AssertEquals('ainda não foi para o banco', '1=a;2=b;3=c;4=z;', Saved);
+  T.AfterPost := @Count;
+  T.BeforeEdit := @Count;
+  T.AfterScroll := @Count;
+  T.FieldByName('nome').OnChange := @FieldChanged;
+  T.ApplyUpdates(Q);
+  AssertEquals('os eventos são de quem digita', 0, FEvents);
+  AssertEquals('2=maçã;3=c;4=z;5=novo;', Saved);
+  AssertEquals('continua no registro', 5, T.FieldByName('id').AsInteger);
+  AssertEquals('2=maçã;3=c;5=novo;', Shown);
+  AssertEquals(0, T.ChangeCount);
+  AssertEquals(1, Integer(C.Execute('delete from visto')));
+  // De novo, a partir do que ficou
+  T.ApplyUpdates(Q);
+  Edit(5, 'outro');
+  T.ApplyUpdates(Q);
+  AssertEquals('2=maçã;3=c;4=z;5=outro;', Saved);
+end;
+
+procedure TSaveTest.AllOrNothing;
+begin
+  T.Locate('id', 1, []);
+  T.Delete;
+  T.AppendRecord([Null, 'x']);
+  T.AppendRecord([Null, 'c']);
+  T.AppendRecord([Null, 'y']);
+  T.First;
+  Fails('');
+  AssertEquals('1=a;2=b;3=c;', Saved);
+  AssertEquals(4, T.ChangeCount);
+  AssertEquals('para no registro do erro', 'c', T.FieldByName('nome').AsString);
+  AssertEquals(Ord(usInserted), Ord(T.UpdateStatus));
+  // Corrige e tenta de novo
+  T.Edit;
+  T.FieldByName('nome').AsString := 'certo';
+  T.Post;
+  T.ApplyUpdates(Q);
+  AssertEquals('2=b;3=c;4=x;5=certo;6=y;', Saved);
+  AssertEquals(Saved, Shown);
+end;
+
+procedure TSaveTest.CancelsEverything;
+begin
+  T.IndexFieldNames := 'id';
+  Edit(2, 'mudou');
+  Edit(2, 'de novo');
+  Edit(1, 'some');
+  T.Delete;
+  T.AppendRecord([Null, 'novo']);
+  T.Edit;
+  T.CancelUpdates;
+  AssertEquals(0, T.ChangeCount);
+  AssertEquals('1=a;2=b;3=c;', Shown);
+  T.ApplyUpdates(Q);
+  AssertEquals('1=a;2=b;3=c;', Saved);
+  T.CancelUpdates;
+  AssertEquals('1=a;2=b;3=c;', Shown);
+end;
+
+procedure TSaveTest.ChangesThatUndoEachOther;
+begin
+  T.AppendRecord([Null, 'novo']);
+  T.Delete;
+  AssertEquals(0, T.ChangeCount);
+  Edit(2, 'x');
+  Edit(2, 'b');
+  // O nome de um apagado pode ir para um novo
+  T.Locate('id', 1, []);
+  T.Delete;
+  T.AppendRecord([Null, 'a']);
+  T.ApplyUpdates(Q);
+  AssertEquals('2=b;3=c;4=a;', Saved);
+  // Esvaziar não é apagar no banco
+  T.EmptyTable;
+  AssertEquals(0, T.ChangeCount);
+  T.ApplyUpdates(Q);
+  AssertEquals('2=b;3=c;4=a;', Saved);
+end;
+
+procedure TSaveTest.NoticesAConflict;
+begin
+  Edit(2, 'meu');
+  Edit(3, 'livre');
+  C.Execute('update item set nome = ''deles'', preco = 9 where id = 2');
+  Fails('Outra pessoa mudou');
+  AssertEquals('1=a;2=deles;3=c;', Saved);
+  AssertEquals(2, T.ChangeCount);
+  AssertEquals(2, T.FieldByName('id').AsInteger);
+  Q.OnConflict := @Answer;
+  FAction := caKeepTheirs;
+  T.ApplyUpdates(Q);
+  AssertEquals(1, FConflicts);
+  AssertEquals('1=a;2=deles;3=livre;', Saved);
+  AssertEquals('1=a;2=deles;3=livre;', Shown);
+  T.Locate('id', 2, []);
+  AssertEquals(9.0, T.FieldByName('preco').AsFloat);
+  Edit(2, 'meu');
+  C.Execute('update item set nome = ''de novo'' where id = 2');
+  FAction := caKeepMine;
+  T.ApplyUpdates(Q);
+  AssertEquals('1=a;2=meu;3=livre;', Saved);
+  // Sem conferir, vale só o que esta pessoa mudou
+  Q.DetectConflicts := False;
+  Edit(2, 'por cima');
+  C.Execute('update item set nome = ''x'', preco = 55 where id = 2');
+  T.ApplyUpdates(Q);
+  AssertEquals('1=a;2=por cima;3=livre;', Saved);
+  T.Locate('id', 2, []);
+  AssertEquals(55.0, T.FieldByName('preco').AsFloat);
+end;
+
+procedure TSaveTest.ARecordDeletedByOthers;
+begin
+  T.Locate('id', 1, []);
+  T.Delete;
+  C.Execute('delete from item where id = 1');
+  Fails('');
+  Q.OnConflict := @Answer;
+  FAction := caKeepMine;
+  // Já não existe, como a pessoa queria
+  T.ApplyUpdates(Q);
+  AssertEquals('2=b;3=c;', Saved);
+  Edit(2, 'x');
+  C.Execute('delete from item where id = 2');
+  Fails('');
+  AssertEquals(1, T.ChangeCount);
+end;
+
+procedure TSaveTest.ShowsWhatTheDatabaseSaved;
+begin
+  T.FieldByName('id').ReadOnly := True;
+  T.Append;
+  T.FieldByName('nome').AsString := 'novo';
+  T.Post;
+  AssertTrue(T.FieldByName('preco').IsNull);
+  T.ApplyUpdates(Q);
+  AssertEquals('o valor padrão do banco', 7.5, T.FieldByName('preco').AsFloat);
+  AssertTrue(T.FieldByName('id').ReadOnly);
+  // E ele não vira um conflito depois
+  T.Edit;
+  T.FieldByName('preco').AsFloat := 8.25;
+  T.Post;
+  T.ApplyUpdates(Q);
+  Q.Refresh;
+  AssertTrue(Q.Locate('nome', 'novo', []));
+  AssertEquals(8.25, Q.FieldByName('preco').AsFloat);
+end;
+
+procedure TSaveTest.KeepsEveryType;
+var
+  Bytes: TBytes;
+  I: Integer;
+  Moment: TDateTime;
+begin
+  SetLength(Bytes, 600);
+  for I := 0 to High(Bytes) do
+    Bytes[I] := I mod 256;
+  Moment := EncodeDate(2026, 12, 31) + EncodeTime(14, 30, 15, 0);
+  Edit(1, 'ção "aspas" ''x''');
+  T.Edit;
+  T.FieldByName('foto').AsBytes := Bytes;
+  T.FieldByName('d').AsDateTime := Moment;
+  T.FieldByName('preco').AsFloat := 1234.56;
+  T.Post;
+  T.ApplyUpdates(Q);
+  Q.Refresh;
+  Q.Locate('id', 1, []);
+  AssertEquals('ção "aspas" ''x''', Q.FieldByName('nome').AsString);
+  AssertEquals(1234.56, Q.FieldByName('preco').AsFloat, 0.0001);
+  AssertEquals(Moment, Q.FieldByName('d').AsDateTime, 1 / 86400 / 10);
+  AssertEquals(600, Length(Q.FieldByName('foto').AsBytes));
+  AssertTrue(CompareMem(@Bytes[0], @Q.FieldByName('foto').AsBytes[0], 600));
+  // Voltar atrás também devolve a imagem
+  T.Locate('id', 1, []);
+  T.Edit;
+  T.FieldByName('foto').Clear;
+  T.Post;
+  T.CancelUpdates;
+  AssertEquals(600, Length(T.FieldByName('foto').AsBytes));
+  // E um valor pode ficar vazio
+  T.Edit;
+  T.FieldByName('foto').Clear;
+  T.FieldByName('d').Clear;
+  T.Post;
+  T.ApplyUpdates(Q);
+  Q.Refresh;
+  Q.Locate('id', 1, []);
+  AssertTrue(Q.FieldByName('foto').IsNull and Q.FieldByName('d').IsNull);
+end;
+
+procedure TSaveTest.AFilterDoesNotHideAChange;
+begin
+  T.Filter := 'nome = ''b''';
+  T.Filtered := True;
+  T.Edit;
+  // Ao gravar, o registro já não passa no filtro
+  T.FieldByName('nome').AsString := 'fora';
+  T.Post;
+  AssertTrue(T.IsEmpty);
+  AssertEquals(1, T.ChangeCount);
+  T.ApplyUpdates(Q);
+  AssertTrue(T.Filtered);
+  AssertEquals('1=a;2=fora;3=c;', Saved);
+end;
+
+procedure TSaveTest.CopiedRecordsCanBeNew;
+var
+  Other: TCDMemTable;
+begin
+  Other := TCDMemTable.Create(nil);
+  try
+    Other.CopyFrom(T);
+    Other.Delete;
+    Other.First;
+    Other.Edit;
+    Other.FieldByName('id').AsInteger := 40;
+    Other.FieldByName('nome').AsString := 'importado';
+    Other.Post;
+    Other.Next;
+    Other.Delete;
+    T.CopyFrom(Other, True);
+  finally
+    Other.Free;
+  end;
+  AssertEquals(1, T.ChangeCount);
+  T.ApplyUpdates(Q);
+  // O número copiado é o que a pessoa quer
+  AssertEquals('1=a;2=b;3=c;40=importado;', Saved);
+end;
+
+procedure TSaveTest.InsideATransaction;
+begin
+  C.StartTransaction;
+  Edit(1, 'x');
+  T.ApplyUpdates(Q);
+  AssertTrue(C.InTransaction);
+  T.AppendRecord([Null, 'b']);
+  try
+    T.ApplyUpdates(Q);
+    Fail('Gravou um nome repetido');
+  except
+    on ECDDatabaseError do;
+  end;
+  AssertTrue('a de fora continua', C.InTransaction);
+  C.Commit;
+  AssertEquals('1=x;2=b;3=c;', Saved);
+end;
+
+procedure TSaveTest.ClosedQueryWithValues;
+var
+  Never: TCDQuery;
+begin
+  Q.Open('select id, nome from item where id <= :id order by id', [2]);
+  T.CopyFrom(Q);
+  Q.Close;
+  Edit(2, 'fechada');
+  T.ApplyUpdates(Q);
+  AssertFalse(Q.Active);
+  AssertEquals('1=a;2=fechada;3=c;', Saved);
+  Never := TCDQuery.Create(nil);
+  try
+    Never.Connection := C;
+    Never.SQL.Text := 'select * from item where id = :id';
+    Edit(2, 'nunca aberta');
+    T.ApplyUpdates(Never);
+  finally
+    Never.Free;
+  end;
+  AssertEquals('1=a;2=nunca aberta;3=c;', Saved);
+end;
+
+procedure TSaveTest.SaysWhatIsMissing;
+begin
+  Edit(1, 'x');
+  Fails('TCDQuery', T);
+  Q.Open('select a.id, a.nome from item a join item b on a.id = b.id');
+  Fails('não é de uma tabela só');
+  C.Execute('create table solta (id integer, nome varchar(9))');
+  Q.Open('select * from solta');
+  Fails('não tem chave primária');
+  Q.Open('select nome from item');
+  T.CopyFrom(Q);
+  T.Edit;
+  T.FieldByName('nome').AsString := 'y';
+  T.Post;
+  Fails('Falta o campo id');
+  AssertEquals('1=a;2=b;3=c;', Saved);
+end;
+
+procedure TSaveTest.TwoColumnKey;
+begin
+  C.Execute('create table par (id integer, outro integer, valor varchar(9), primary key (id, outro))');
+  C.Execute('insert into par values (1, 1, ''a''), (1, 2, ''b'')');
+  Q.Open('select * from par order by outro');
+  T.CopyFrom(Q);
+  T.Last;
+  T.Edit;
+  T.FieldByName('valor').AsString := 'c';
+  // A chave também pode mudar
+  T.FieldByName('outro').AsInteger := 3;
+  T.Post;
+  T.AppendRecord([2, 1, 'd']);
+  T.ApplyUpdates(Q);
+  Q.Refresh;
+  AssertEquals(3, Q.RecordCount);
+  AssertTrue(Q.Locate('id;outro', VarArrayOf([1, 3]), []));
+  AssertEquals('c', Q.FieldByName('valor').AsString);
+  AssertTrue(Q.Locate('id;outro', VarArrayOf([2, 1]), []));
+end;
+
+procedure TSaveTest.ManyChanges;
+var
+  I: Integer;
+  Start: QWord;
+begin
+  for I := 1 to 1000 do
+    T.AppendRecord([Null, 'n' + IntToStr(I)]);
+  Start := GetTickCount64;
+  T.ApplyUpdates(Q);
+  WriteLn('gravar mil registros: ', GetTickCount64 - Start, ' ms');
+  Q.Refresh;
+  AssertEquals(1003, Q.RecordCount);
+end;
+
 var
   Runner: TTestRunner;
 begin
@@ -760,6 +1241,7 @@ begin
   SetMultiByteRTLFileSystemCodePage(CP_UTF8);
   RegisterClass(TCDMemTable);
   RegisterTest(TMemTest);
+  RegisterTest(TSaveTest);
   Runner := TTestRunner.Create(nil);
   Runner.Initialize;
   Runner.Run;

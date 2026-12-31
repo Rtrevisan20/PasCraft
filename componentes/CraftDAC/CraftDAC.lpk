@@ -31,6 +31,10 @@
         <UnitName Value="CraftDAC.DB"/>
       </Item>
       <Item>
+        <Filename Value="CraftDAC.Changes.pas"/>
+        <UnitName Value="CraftDAC.Changes"/>
+      </Item>
+      <Item>
         <Filename Value="CraftDAC.MemTable.pas"/>
         <UnitName Value="CraftDAC.MemTable"/>
       </Item>

@@ -69,6 +69,7 @@ type
     procedure SaysHowManyValues;
     procedure FieldsOfTheForm;
     procedure FieldsThatDoNotMatch;
+    procedure RefreshEndsItsReading;
   end;
 
 procedure TSQLiteTest.SetUp;
@@ -1012,6 +1013,18 @@ begin
   Q.Last;
   AssertEquals('Chá', Q.FieldByName('nome').AsString);
   AssertEquals(2.5, Double.AsFloat);
+end;
+
+procedure TSQLiteTest.RefreshEndsItsReading;
+begin
+  Q.Open('select * from cidade');
+  Q.Refresh;
+  C.StartTransaction;
+  C.Execute('update cidade set nome = :n', ['x']);
+  C.Commit;
+  Q.Refresh;
+  AssertEquals('x', Q.FieldByName('nome').AsString);
+  C.Execute('drop table cidade');
 end;
 
 procedure TSQLiteTest.CalcDouble(ADataSet: TDataSet);

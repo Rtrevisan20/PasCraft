@@ -5,12 +5,16 @@ unit CraftDAC.MemTable;
 { TCDMemTable: uma tabela na memória, sem banco.
 
   Os campos são os de FieldDefs, ou os de quem foi copiado com CopyFrom. Fechar a tabela esvazia, a
-  menos que FileName diga onde guardar os registros. }
+  menos que FileName diga onde guardar os registros.
+
+  Ela anota o que muda: ApplyUpdates grava no banco só isso, e CancelUpdates desfaz. Fechar esquece
+  as mudanças, e o arquivo de FileName não as guarda. }
 
 interface
 
 uses
-  Classes, SysUtils, DB, BufDataset, bufdataset_parser, dbf_prsdef, CraftDAC.Driver;
+  Classes, SysUtils, DB, BufDataset, bufdataset_parser, dbf_prsdef, contnrs, CraftDAC.Driver,
+  CraftDAC.Changes;
 
 type
   { TCDFieldDef }
@@ -62,7 +66,21 @@ type
     FPending: TBufDataset;  // o que veio do arquivo e ainda não está na tabela
     FSettingFields: Boolean;
     FWantActive: Boolean;
-    procedure Append(ASource: TDataSet);
+    FBefore: TCDValues;         // o registro antes da edição que começou
+    FChangeCount: Integer;
+    FChangeOf: TFPHashList;     // a mudança de cada registro, pelo endereço dele
+    FChanges: TFPObjectList;
+    FColumns: array of TField;  // os campos que uma mudança guarda
+    FGivenID: Integer;
+    FSettled: Boolean;          // o que muda agora não é para gravar no banco
+    procedure Append(ASource: TDataSet; ASettled: Boolean);
+    function ChangeOf(const APlace: TBookmark): TCDChange;
+    procedure ForgetChanges;
+    function Note(AKind: TUpdateKind; const APlace: TBookmark): TCDChange;
+    function PlaceOf: TBookmark;
+    function ReadValues: TCDValues;
+    procedure Rewrite(AChanges: TCDChanges);
+    procedure WriteValues(const AValues: TCDValues);
     procedure CheckFields;
     procedure CheckOrder(const AOrder: String);
     procedure ChooseActive(AValue: Boolean);
@@ -78,18 +96,25 @@ type
   protected
     procedure CreateFields; override;
     class function FieldDefsClass: TFieldDefsClass; override;
+    procedure DoAfterDelete; override;
+    procedure DoAfterEdit; override;
     procedure DoAfterInsert; override;
     procedure DoAfterOpen; override;
     procedure DoAfterPost; override;
     procedure DoAfterScroll; override;
     procedure DoBeforeClose; override;
+    procedure DoBeforeDelete; override;
+    procedure DoBeforeEdit; override;
     procedure DoBeforeInsert; override;
     procedure DoBeforePost; override;
     procedure DoBeforeScroll; override;
     procedure DoFilterRecord(out Acceptable: Boolean); override;
     procedure DoOnNewRecord; override;
     procedure InternalClose; override;
+    function GetChangeCount: Integer; override;
     procedure InternalDelete; override;
+    procedure InternalEdit; override;
+    procedure InternalPost; override;
     procedure InternalRefresh; override;
     procedure LoadBlobIntoBuffer(FieldDef: TFieldDef; ABlobBuf: PBufBlobField); override;
     procedure Loaded; override;
@@ -99,9 +124,19 @@ type
     destructor Destroy; override;
     { Troca os registros pelos de outra tabela ou consulta aberta, do jeito que ela está filtrada e
       ordenada. Sem campos próprios, copia também os campos; com eles, preenche os de mesmo nome.
-      AAppend: junta aos registros que já existem. }
+      AAppend: junta aos registros que já existem.
+      Os registros copiados são os que já estão no banco; com AAppend, são novos para ApplyUpdates. }
     procedure CopyFrom(ASource: TDataSet; AAppend: Boolean = False);
-    // Apaga todos os registros, sem chamar os eventos de cada um
+    { Grava no banco só o que foi incluído, alterado e apagado, na tabela de um TCDQuery ou TCDTable.
+      É tudo ou nada: com um erro, as mudanças continuam aqui, com o registro do erro selecionado.
+      Quem mudou o mesmo registro no banco é avisado como no TCDQuery, com OnConflict. Depois,
+      cada registro fica como o banco o gravou, com o número que ele deu. }
+    procedure ApplyUpdates(ATarget: TDataSet); reintroduce;
+    // Volta ao que era no último CopyFrom ou ApplyUpdates. Um registro apagado volta no fim
+    procedure CancelUpdates; override;
+    // O que ApplyUpdates faria com o registro atual: usInserted, usModified ou usUnmodified
+    function UpdateStatus: TUpdateStatus; override;
+    // Apaga todos os registros, sem chamar os eventos de cada um, e esquece as mudanças
     procedure EmptyTable;
     procedure LoadFromFile(const AFileName: String);
     procedure SaveToFile(const AFileName: String);
@@ -492,6 +527,8 @@ end;
 constructor TCDMemTable.Create(AOwner: TComponent);
 begin
   FDeleted := TFPList.Create;
+  FChanges := TFPObjectList.Create(True);
+  FChangeOf := TFPHashList.Create;
   FFormFields := TStringList.Create;
   inherited Create(AOwner);
 end;
@@ -510,6 +547,8 @@ begin
   FreeAndNil(FPending);
   FreeAndNil(FFilter);
   FreeAndNil(FDeleted);
+  FreeAndNil(FChanges);
+  FreeAndNil(FChangeOf);
   FreeAndNil(FFormFields);
   inherited Destroy;
 end;
@@ -594,6 +633,8 @@ var
 begin
   // Ele guarda os campos, que podem ser outros ao abrir de novo
   FreeAndNil(FFilter);
+  ForgetChanges;
+  FColumns := nil;
   inherited InternalClose;
   for I := 0 to FDeleted.Count - 1 do
     FreeMem(FDeleted[I]);
@@ -620,10 +661,11 @@ var
 begin
   if FPending <> nil then
   begin
+    // O que veio do arquivo não é uma mudança
     Source := FPending;
     FPending := nil;
     try
-      Append(Source);
+      Append(Source, True);
       First;
     finally
       Source.Free;
@@ -703,13 +745,371 @@ end;
   porque um marcador de uma grade ainda pode apontar para lá. }
 procedure TCDMemTable.InternalDelete;
 var
+  Before: TCDValues;
+  Change: TCDChange;
   Place: TBookmark;
 begin
   Place := Bookmark;
+  Before := nil;
+  if not FSettled and (ChangeOf(Place) = nil) then
+    Before := ReadValues;
   inherited InternalDelete;
+  if not FSettled then
+  begin
+    Change := Note(ukDelete, Place);
+    if Before <> nil then
+      Change.Before := Before;
+  end;
   if Length(Place) >= SizeOf(TBufBookmark) then
     FDeleted.Add(PBufBookmark(@Place[0])^.BookmarkData);
   MergeChangeLog;
+end;
+
+procedure TCDMemTable.InternalEdit;
+begin
+  if not FSettled then
+    FBefore := ReadValues;
+  inherited InternalEdit;
+end;
+
+procedure TCDMemTable.InternalPost;
+var
+  Change: TCDChange;
+  Inserting: Boolean;
+  Place: TBookmark;
+begin
+  Inserting := State = dsInsert;
+  inherited InternalPost;
+  if FSettled then
+    Exit;
+  // Depois daqui, um filtro pode já ter escondido o registro
+  Place := PlaceOf;
+  if Inserting then
+  begin
+    Change := Note(ukInsert, Place);
+    if not FCopying then
+      Change.GivenID := FGivenID;
+  end
+  else if ChangeOf(Place) = nil then
+    Note(ukModify, Place).Before := FBefore;
+  FBefore := nil;
+end;
+
+procedure TCDMemTable.DoBeforeEdit;
+begin
+  if not FCopying then
+    inherited DoBeforeEdit;
+end;
+
+procedure TCDMemTable.DoAfterEdit;
+begin
+  if not FCopying then
+    inherited DoAfterEdit;
+end;
+
+procedure TCDMemTable.DoBeforeDelete;
+begin
+  if not FCopying then
+    inherited DoBeforeDelete;
+end;
+
+procedure TCDMemTable.DoAfterDelete;
+begin
+  if not FCopying then
+    inherited DoAfterDelete;
+end;
+
+{ As mudanças }
+
+// Um apagado só devolve a memória ao fechar: o endereço dele não vira o de outro registro
+function RecordKey(const APlace: TBookmark): ShortString;
+begin
+  Result := '';
+  SetLength(Result, SizeOf(Pointer));
+  Move(PBufBookmark(@APlace[0])^.BookmarkData, Result[1], SizeOf(Pointer));
+end;
+
+function TCDMemTable.PlaceOf: TBookmark;
+begin
+  Result := nil;
+  SetLength(Result, BookmarkSize);
+  GetBookmarkData(ActiveBuffer, @Result[0]);
+end;
+
+function TCDMemTable.ChangeOf(const APlace: TBookmark): TCDChange;
+begin
+  Result := nil;
+  if Length(APlace) >= SizeOf(TBufBookmark) then
+    Result := TCDChange(FChangeOf.Find(RecordKey(APlace)));
+end;
+
+function TCDMemTable.Note(AKind: TUpdateKind; const APlace: TBookmark): TCDChange;
+begin
+  Result := ChangeOf(APlace);
+  if Result = nil then
+  begin
+    Result := TCDChange.Create;
+    Result.Kind := AKind;
+    Result.Place := APlace;
+    FChanges.Add(Result);
+    FChangeOf.Add(RecordKey(APlace), Result);
+    Inc(FChangeCount);
+  end
+  else if AKind = ukDelete then
+    if Result.Kind = ukInsert then
+    begin
+      Result.Dropped := True;
+      Dec(FChangeCount);
+    end
+    else
+      Result.Kind := ukDelete;
+end;
+
+procedure TCDMemTable.ForgetChanges;
+begin
+  FChangeOf.Clear;
+  FChanges.Clear;
+  FChangeCount := 0;
+  FBefore := nil;
+end;
+
+function TCDMemTable.GetChangeCount: Integer;
+begin
+  Result := FChangeCount;
+end;
+
+function TCDMemTable.UpdateStatus: TUpdateStatus;
+var
+  Change: TCDChange;
+begin
+  Result := usUnmodified;
+  if (State = dsInactive) or IsEmpty then
+    Exit;
+  Change := ChangeOf(PlaceOf);
+  if Change <> nil then
+    if Change.Kind = ukInsert then
+      Result := usInserted
+    else
+      Result := usModified;
+end;
+
+function TCDMemTable.ReadValues: TCDValues;
+var
+  I: Integer;
+begin
+  if FColumns = nil then
+    for I := 0 to Fields.Count - 1 do
+      if Fields[I].FieldKind = fkData then
+      begin
+        SetLength(FColumns, Length(FColumns) + 1);
+        FColumns[High(FColumns)] := Fields[I];
+      end;
+  Result := nil;
+  SetLength(Result, Length(FColumns));
+  for I := 0 to High(FColumns) do
+    Result[I] := CDReadValue(FColumns[I]);
+end;
+
+type
+  TFieldRules = record
+    ReadOnly, Required: Boolean;
+    OnChange: TFieldNotifyEvent;
+    OnValidate: TFieldNotifyEvent;
+  end;
+
+{ Os valores vêm do banco ou de antes: as regras e os eventos, que são para quem digita, esperam }
+procedure TCDMemTable.WriteValues(const AValues: TCDValues);
+var
+  I: Integer;
+  Rules: array of TFieldRules;
+begin
+  Rules := nil;
+  SetLength(Rules, Length(FColumns));
+  for I := 0 to High(FColumns) do
+  begin
+    Rules[I].ReadOnly := FColumns[I].ReadOnly;
+    Rules[I].Required := FColumns[I].Required;
+    Rules[I].OnChange := FColumns[I].OnChange;
+    Rules[I].OnValidate := FColumns[I].OnValidate;
+    FColumns[I].ReadOnly := False;
+    FColumns[I].Required := False;
+    FColumns[I].OnChange := nil;
+    FColumns[I].OnValidate := nil;
+  end;
+  try
+    try
+      for I := 0 to High(FColumns) do
+        CDWriteValue(FColumns[I], AValues[I]);
+      Post;
+    except
+      Cancel;
+      raise;
+    end;
+  finally
+    for I := 0 to High(FColumns) do
+    begin
+      FColumns[I].ReadOnly := Rules[I].ReadOnly;
+      FColumns[I].Required := Rules[I].Required;
+      FColumns[I].OnChange := Rules[I].OnChange;
+      FColumns[I].OnValidate := Rules[I].OnValidate;
+    end;
+  end;
+end;
+
+procedure TCDMemTable.CancelUpdates;
+var
+  Change: TCDChange;
+  I: Integer;
+  Place: TBookmark;
+  WasFiltered: Boolean;
+begin
+  if State in dsEditModes then
+    Cancel;
+  if (State = dsInactive) or (FChanges.Count = 0) then
+    Exit;
+  DisableControls;
+  Place := Bookmark;
+  WasFiltered := Filtered;
+  FCopying := True;
+  FSettled := True;
+  try
+    Filtered := False;
+    for I := FChanges.Count - 1 downto 0 do
+    begin
+      Change := TCDChange(FChanges[I]);
+      if Change.Dropped then
+        Continue;
+      if Change.Kind = ukDelete then
+        inherited Append
+      else
+        GotoBookmark(Change.Place);
+      case Change.Kind of
+        ukInsert:
+        begin
+          Delete;
+          Continue;
+        end;
+        ukModify: Edit;
+      end;
+      WriteValues(Change.Before);
+    end;
+    ForgetChanges;
+  finally
+    Filtered := WasFiltered;
+    if (Length(Place) > 0) and BookmarkValid(Place) then
+      GotoBookmark(Place)
+    else
+      First;
+    FSettled := False;
+    FCopying := False;
+    EnableControls;
+  end;
+end;
+
+// O que o banco gravou pode ser diferente: o número do registro, uma data que ele preenche
+procedure TCDMemTable.Rewrite(AChanges: TCDChanges);
+var
+  Change: TCDChange;
+  Differs: Boolean;
+  I: Integer;
+  Now: TCDValues;
+begin
+  for Change in AChanges.Items do
+  begin
+    if Change.Kind = ukDelete then
+      Continue;
+    GotoBookmark(Change.Place);
+    Now := ReadValues;
+    Differs := False;
+    for I := 0 to High(Now) do
+      Differs := Differs or not CDSameValue(Now[I], Change.After[I]);
+    if not Differs then
+      Continue;
+    Edit;
+    WriteValues(Change.After);
+  end;
+end;
+
+procedure TCDMemTable.ApplyUpdates(ATarget: TDataSet);
+const
+  Order: array[0..2] of TUpdateKind = (ukDelete, ukModify, ukInsert);
+var
+  Change: TCDChange;
+  Changes: TCDChanges;
+  I: Integer;
+  Kind: TUpdateKind;
+  Place: TBookmark;
+  Target: ICDChangeTarget;
+  WasFiltered: Boolean;
+
+  function Changed: Boolean;
+  var
+    N: Integer;
+  begin
+    Result := Change.Kind <> ukModify;
+    for N := 0 to High(Change.Before) do
+      Result := Result or not CDSameValue(Change.Before[N], Change.After[N]);
+  end;
+
+begin
+  if not Supports(ATarget, ICDChangeTarget, Target) then
+    Refuse('ApplyUpdates grava com um TCDQuery ou um TCDTable: ApplyUpdates(CDQuery1)');
+  if State = dsInactive then
+    Refuse('Abra ' + Name + ' antes de gravar as mudanças');
+  CheckBrowseMode;
+  if FChangeCount = 0 then
+    Exit;
+  Changes := TCDChanges.Create;
+  DisableControls;
+  Place := Bookmark;
+  WasFiltered := Filtered;
+  FCopying := True;
+  FSettled := True;
+  try
+    Filtered := False;
+    ReadValues;
+    SetLength(Changes.Names, Length(FColumns));
+    for I := 0 to High(FColumns) do
+      Changes.Names[I] := FColumns[I].FieldName;
+    for Kind in Order do
+      for I := 0 to FChanges.Count - 1 do
+      begin
+        Change := TCDChange(FChanges[I]);
+        if Change.Dropped or (Change.Kind <> Kind) then
+          Continue;
+        if Kind <> ukDelete then
+        begin
+          GotoBookmark(Change.Place);
+          Change.After := ReadValues;
+          if not Changed then
+            Continue;
+        end;
+        SetLength(Changes.Items, Length(Changes.Items) + 1);
+        Changes.Items[High(Changes.Items)] := Change;
+      end;
+    try
+      if Changes.Items <> nil then
+        Target.SaveChanges(Changes);
+    except
+      if (Changes.Failed <> nil) and (Changes.Failed.Kind <> ukDelete) then
+        Place := Changes.Failed.Place;
+      raise;
+    end;
+    // Daqui em diante já está no banco
+    try
+      Rewrite(Changes);
+    finally
+      ForgetChanges;
+    end;
+  finally
+    Filtered := WasFiltered;
+    if (Length(Place) > 0) and BookmarkValid(Place) then
+      GotoBookmark(Place);
+    FSettled := False;
+    FCopying := False;
+    Changes.Free;
+    EnableControls;
+  end;
 end;
 
 procedure TCDMemTable.DoBeforeScroll;
@@ -727,10 +1127,19 @@ end;
 procedure TCDMemTable.DoOnNewRecord;
 var
   I: Integer;
+  WasReadOnly: Boolean;
 begin
+  FGivenID := 0;
   for I := 0 to Fields.Count - 1 do
     if Fields[I].DataType = ftAutoInc then
+    begin
+      // Só leitura é para quem digita
+      WasReadOnly := Fields[I].ReadOnly;
+      Fields[I].ReadOnly := False;
       Fields[I].AsInteger := FNextID;
+      Fields[I].ReadOnly := WasReadOnly;
+      FGivenID := FNextID;
+    end;
   if not FCopying then
     inherited DoOnNewRecord;
 end;
@@ -747,7 +1156,7 @@ begin
 end;
 
 { Os registros entram sem os eventos, que são de quem digita }
-procedure TCDMemTable.Append(ASource: TDataSet);
+procedure TCDMemTable.Append(ASource: TDataSet; ASettled: Boolean);
 var
   WasFiltered: Boolean;
 begin
@@ -755,12 +1164,14 @@ begin
   DisableControls;
   WasFiltered := Filtered;
   FCopying := True;
+  FSettled := ASettled;
   try
     Filtered := False;
     CopyRecords(ASource, Self);
   finally
     Filtered := WasFiltered;
     FCopying := False;
+    FSettled := False;
     EnableControls;
   end;
 end;
@@ -899,7 +1310,7 @@ begin
         TakeFields(ASource);
       Open;
     end;
-    Append(ASource);
+    Append(ASource, not AAppend);
     First;
   finally
     EnableControls;

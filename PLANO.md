@@ -44,7 +44,9 @@
        `TCDQuery`: `Execute('delete from x where id = :id', [3])`.
     5. **Janela de campos no `TCDQuery` e no `TCDTable`. Feito.** Igual à do `TCDMemTable`, com os campos
        que o banco diz que o SQL tem. A chave primária e os campos calculados funcionam ao gravar.
-    6. **Gravar só o que mudou:** o `TCDMemTable` guarda as mudanças e as envia ao banco de uma vez, em uma transação.
+    6. **Gravar só o que mudou. Feito.** O `TCDMemTable` anota as mudanças: `ApplyUpdates(CDQuery1)` as grava em
+       uma transação e `CancelUpdates` desfaz. Falta: um pedido com os itens em outra tabela, gravados juntos com o
+       número que o banco deu, e guardar as mudanças pendentes no arquivo de `FileName`.
     7. **Valor inicial de um campo** no Inspetor, como a data de hoje, no `TCDMemTable` e no `TCDQuery`.
     8. **`TCDMonitor`:** os comandos enviados e o tempo de cada um, a partir do `OnLog`.
     - **Para o futuro:** `TCDStoredProc`, SQL Server e Oracle.
