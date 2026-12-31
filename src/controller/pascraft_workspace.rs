@@ -36,7 +36,7 @@ use crate::model::pascraft_lfm::{FormRename, form_name, inherited_class, keep_li
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_packages::{PackageFinder, PackageRef};
 use crate::model::pascraft_plugin_api::{Event, PluginRequest};
-use crate::model::pascraft_project::{FormOrigin, NewForm, NewUnit, Project, ProjectForm, ProjectKind, add_packages, create_project, project_to_open};
+use crate::model::pascraft_project::{FormOrigin, LMX, NewForm, NewUnit, Project, ProjectForm, ProjectKind, add_packages, create_project, lmx_unit, project_to_open};
 use crate::model::pascraft_project_list::{
     ListedUnit, add_unit, add_unit_path, relative, remove_unit, rename_unit_file, same_path,
     set_form_name,
@@ -522,7 +522,7 @@ impl PasCraftWorkspace {
         self.assistant = PasCraftAssistant::new(lazarus_dir(), self.wake.clone());
         self.units.lazarus_changed(lazarus_dir());
         self.check = PasCraftCheck::new(lazarus_dir(), self.wake.clone());
-        self.designer.set_packages(self.packages.refs());
+        self.set_designer_packages();
     }
 
     pub fn document(&self) -> Option<&Document> {
@@ -930,7 +930,7 @@ impl PasCraftWorkspace {
             }
             Command::UninstallPackage(name) => {
                 if self.packages.uninstall(&name) {
-                    self.designer.set_packages(self.packages.refs());
+                    self.set_designer_packages();
                 }
             }
             Command::InstallPlugin(file) => {
@@ -1976,6 +1976,23 @@ impl PasCraftWorkspace {
         }
     }
 
+    /// O designer de um projeto do LMX tem também o pacote dele, mesmo sem estar instalado.
+    fn set_designer_packages(&mut self) {
+        let lmx = self.project.as_ref().is_some_and(Project::is_lmx);
+        let mut packages = self.packages.refs();
+        if lmx && !packages.iter().any(|(name, _)| name.eq_ignore_ascii_case(LMX)) {
+            packages.push((LMX.into(), None));
+        }
+        self.designer.set_packages(packages, lmx);
+    }
+
+    /// Reabre o designer só se o projeto trocou de biblioteca.
+    fn match_designer(&mut self) {
+        if self.project.as_ref().is_some_and(Project::is_lmx) != self.designer.is_lmx() {
+            self.set_designer_packages();
+        }
+    }
+
     fn reload_project(&mut self) {
         let Some(old) = &self.project else { return };
         let file = old.file.clone();
@@ -1988,6 +2005,7 @@ impl PasCraftWorkspace {
         // Pode estar escrito pela metade: a próxima conferência tenta de novo
         let Ok(new) = new else { return };
         self.project = Some(new);
+        self.match_designer();
         self.project_seen = modified(&file);
         self.search.clear();
         // As units de uma biblioteca que acabou de entrar
@@ -2160,6 +2178,7 @@ impl PasCraftWorkspace {
         let has_form = form.is_some();
         self.plugins.send_all(&Event::Project { file });
         self.project = Some(project);
+        self.match_designer();
         self.project_seen = modified(file);
         self.library.clone_from(&self.options.options.library);
         self.search.clear();
@@ -2401,7 +2420,8 @@ impl PasCraftWorkspace {
         };
         let list = self.change_list(|text| add_unit(text, &listed))?;
 
-        let texts = [("lfm", new.lfm()), ("pas", Some(new.source()))];
+        let source = if project.is_lmx() { lmx_unit(&new.source()) } else { new.source() };
+        let texts = [("lfm", new.lfm()), ("pas", Some(source))];
         for (extension, text) in texts {
             if let Some(text) = text {
                 let path = path.with_extension(extension);
@@ -3689,7 +3709,7 @@ impl PasCraftWorkspace {
         self.poll_project();
         self.designer.poll();
         if self.packages.poll() {
-            self.designer.set_packages(self.packages.refs());
+            self.set_designer_packages();
         }
         for change in std::mem::take(&mut self.designer.changes) {
             let known = |unit: &str| change.old.iter().any(|c| c.unit == unit);

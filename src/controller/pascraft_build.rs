@@ -15,7 +15,7 @@ use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc, fpc_command};
 use super::pascraft_lazarus::can_build;
 use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_messages::{Message, Severity};
-use crate::model::pascraft_packages::PackageFinder;
+use crate::model::pascraft_packages::{PackageFinder, copy_libraries};
 use crate::model::pascraft_project_list::same_path;
 use crate::model::pascraft_project::Project;
 use crate::model::pascraft_resource::{self, project_resource};
@@ -134,7 +134,17 @@ fn compile(
         std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))
     };
     folder(&project.unit_output)?;
-    folder(project.executable.parent().unwrap_or(Path::new("")))?;
+    let target = project.executable.parent().unwrap_or(Path::new(""));
+    folder(target)?;
+    if project.is_lmx() {
+        if project.platform != Platform::Win64 {
+            return Err("O LMX só compila para 64 bits por enquanto. Troque a plataforma do projeto.".into());
+        }
+        if copy_libraries(&packages, target)? == 0 {
+            return Err("Falta a libSkiaSharp.dll na pasta do LMX. Reinstale o PasCraft ou, no \
+                        repositório, rode: sh lmx/baixar-skia.sh".into());
+        }
+    }
     create_resource(project)?;
     drop_stale_units(project);
 

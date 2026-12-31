@@ -18,7 +18,7 @@ implementation
 
 uses
   Windows, Classes, SysUtils, Controls, Forms, InterfaceBase, fpjson, jsonparser, PasCraftHostForm,
-  PasCraftHostPalette, PasCraftHostCapture;
+  PasCraftHostPalette, PasCraftHostCapture, PasCraftHostForeign;
 
 const
   OffScreen = -32000;
@@ -122,8 +122,12 @@ begin
   Name := ACommand.Get('name', '');
   case ACommand.Get('cmd', '') of
     'new': FModel.NewForm(FContainer);
-    'load': FModel.Load(FContainer, ACommand.Get('lfm', ''),
-              ACommand.Get('ancestors', TJSONArray(nil)));
+    'load':
+    begin
+      FModel.SetBase(ACommand.Get('base', ''));
+      FModel.Load(FContainer, ACommand.Get('lfm', ''),
+        ACommand.Get('ancestors', TJSONArray(nil)));
+    end;
     'add': AReply.Add('added', FModel.Add(ACommand.Get('class', ''), ACommand.Get('parent', ''),
              ACommand.Get('left', 0), ACommand.Get('top', 0)));
     'delete': FModel.Delete(Name);
@@ -191,6 +195,8 @@ begin
         Selected := Reply.Get('added', TJSONObject(Data).Get('selected', ''));
         Selected := Existing(Selected);
         Image := CaptureClient(FModel.Form.Handle, W, H);
+        if Image <> nil then
+          PaintDesigned(FModel.Form, @Image[0], W, H);
         Reply.Add('form', FModel.Form.Name);
         Reply.Add('formClass', FModel.FormClass);
         Reply.Add('caption', FModel.Form.Caption);

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="5">
+    <Name Value="LMX"/>
+    <Type Value="RunAndDesignTime"/>
+    <Author Value="PasCraft"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <SearchPaths>
+        <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
+      </SearchPaths>
+    </CompilerOptions>
+    <Description Value="Protótipo do LMX, o framework visual do PasCraft, desenhado pelo Skia"/>
+    <License Value="MIT"/>
+    <Version Minor="1"/>
+    <Files>
+      <Item>
+        <Filename Value="LmxDesign.pas"/>
+        <UnitName Value="LmxDesign"/>
+      </Item>
+      <Item>
+        <Filename Value="LmxCanvas.pas"/>
+        <UnitName Value="LmxCanvas"/>
+      </Item>
+      <Item>
+        <Filename Value="LmxSkiaApi.pas"/>
+        <UnitName Value="LmxSkiaApi"/>
+      </Item>
+      <Item>
+        <Filename Value="LmxCanvasSkia.pas"/>
+        <UnitName Value="LmxCanvasSkia"/>
+      </Item>
+      <Item>
+        <Filename Value="LmxControls.pas"/>
+        <UnitName Value="LmxControls"/>
+      </Item>
+      <Item>
+        <Filename Value="LmxForms.pas"/>
+        <UnitName Value="LmxForms"/>
+      </Item>
+      <Item>
+        <Filename Value="LmxReg.pas"/>
+        <HasRegisterProc Value="True"/>
+        <UnitName Value="LmxReg"/>
+      </Item>
+    </Files>
+    <RequiredPkgs>
+      <Item>
+        <PackageName Value="FCL"/>
+      </Item>
+    </RequiredPkgs>
+  </Package>
+</CONFIG>

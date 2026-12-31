@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::model::pascraft_files::is_pascal_identifier;
-use crate::model::pascraft_packages::{PackageFinder, PackageRef, PackageUse, TARGET};
+use crate::model::pascraft_packages::{PackageFinder, PackageRef, PackageUse, TARGET, copy_libraries};
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const EXE: &str = "PasCraftHost.exe";
@@ -36,6 +36,7 @@ const SOURCES: &[(&str, &[u8])] = host_sources![
     "PasCraftHostPackages.pas",
     "PasCraftHostIde.pas",
     "PasCraftHostCapture.pas",
+    "PasCraftHostForeign.pas",
 ];
 
 /// Onde o PasCraft guarda o que é dele.
@@ -138,7 +139,10 @@ pub fn build_host(lazarus: &Path, packages: &[PackageRef]) -> Result<PathBuf, St
         return Ok(exe);
     }
 
-    compile_apart(&exe, |work| compile(&bin, lazarus, &lcl, work, &packages, &unit))
+    compile_apart(&exe, |work| {
+        compile(&bin, lazarus, &lcl, work, &packages, &unit)?;
+        copy_libraries(&packages, work).map(|_| ())
+    })
 }
 
 /// Compila em uma pasta provisória: duas IDEs abertas juntas não se atrapalham.
@@ -170,7 +174,10 @@ pub fn compile_apart(
 /// As units compiladas só servem para gerar o executável.
 fn keep_only(folder: &Path, name: &OsStr) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        if entry.file_name() != name {
+        let file = entry.file_name().to_string_lossy().to_lowercase();
+        // As DLLs dos pacotes e as licenças delas ficam: o FPC não gera nenhuma das duas
+        let library = file.ends_with(".dll") || file.ends_with(".license.txt");
+        if entry.file_name() != name && !library {
             let _ = fs::remove_file(entry.path());
         }
     }

@@ -88,6 +88,12 @@ pub fn split_paths(list: &str, folder: &Path, build: &Macros, output: &str) -> V
 }
 
 impl Project {
+    /// Usa o LMX, e não a LCL.
+    pub fn is_lmx(&self) -> bool {
+        let uses = |name: &str| self.packages.iter().any(|(p, _)| p.eq_ignore_ascii_case(name));
+        uses(LMX) && !uses("LCL")
+    }
+
     pub fn load(file: &Path, lazarus: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
         Self::parse(&text, file, lazarus)
@@ -331,6 +337,8 @@ pub enum ProjectKind {
     /// Um programa com janelas, da LCL.
     #[default]
     Window,
+    /// Um programa com janelas, só do LMX.
+    Lmx,
     Console,
     /// Componentes para a paleta, com um programa que os experimenta.
     Package,
@@ -338,11 +346,17 @@ pub enum ProjectKind {
     Plugin,
 }
 
+impl ProjectKind {
+    fn has_form(self) -> bool {
+        matches!(self, Self::Window | Self::Lmx)
+    }
+}
+
 /// Os arquivos de um projeto novo, na ordem em que são mostrados.
 pub fn project_files(name: &str, kind: ProjectKind) -> Vec<(String, Vec<u8>)> {
     let text = |text: String| text.replace("\r\n", "\n").replace('\n', "\r\n").into_bytes();
     match kind {
-        ProjectKind::Window | ProjectKind::Console => program_files(name, kind),
+        ProjectKind::Window | ProjectKind::Lmx | ProjectKind::Console => program_files(name, kind),
         ProjectKind::Plugin => {
             // A biblioteca faz parte do projeto: dá para abrir e ver o que ela oferece
             let library = listed_unit("PasCraftPlugin.pas", "PasCraftPlugin");
@@ -424,8 +438,10 @@ fn program_files(name: &str, kind: ProjectKind) -> Vec<(String, Vec<u8>)> {
         (format!("{name}.ico"), default_icon().to_vec()),
         (format!("{name}.res"), resource),
     ];
-    if kind == ProjectKind::Window {
-        files.push(("unit1.pas".into(), text(new_form_unit("Unit1", "Form1"))));
+    if kind.has_form() {
+        let unit = new_form_unit("Unit1", "Form1");
+        let unit = if kind == ProjectKind::Lmx { lmx_unit(&unit) } else { unit };
+        files.push(("unit1.pas".into(), text(unit)));
         files.push(("unit1.lfm".into(), text(new_form_lfm("Form1"))));
     }
     files
@@ -440,7 +456,7 @@ pub fn check_new_project(file: &Path, kind: ProjectKind) -> Result<(), String> {
     if !pascraft_files::is_free_name(&name) {
         return Err(format!("\"{name}\" não serve como nome de programa em Pascal."));
     }
-    if kind == ProjectKind::Window && name.eq_ignore_ascii_case("unit1") {
+    if kind.has_form() && name.eq_ignore_ascii_case("unit1") {
         return Err("Unit1 já é o nome do primeiro formulário. Escolha outro.".into());
     }
     if kind == ProjectKind::Plugin && name.eq_ignore_ascii_case("PasCraftPlugin") {
@@ -451,7 +467,7 @@ pub fn check_new_project(file: &Path, kind: ProjectKind) -> Result<(), String> {
         return Err("Escolha a pasta onde o projeto vai ficar.".into());
     }
     let mut names = match kind {
-        ProjectKind::Window | ProjectKind::Console => {
+        ProjectKind::Window | ProjectKind::Lmx | ProjectKind::Console => {
             ["lpi", "lpr", "ico", "res"].map(|e| file.with_extension(e)).to_vec()
         }
         ProjectKind::Plugin => {
@@ -466,7 +482,7 @@ pub fn check_new_project(file: &Path, kind: ProjectKind) -> Result<(), String> {
             own.into_iter().chain(units).collect()
         }
     };
-    if kind == ProjectKind::Window {
+    if kind.has_form() {
         names.extend(["unit1.pas", "unit1.lfm"].map(|n| folder.join(n)));
     }
     match names.iter().find(|path| path.exists()) {
@@ -577,7 +593,20 @@ pub fn new_form_unit(unit: &str, form: &str) -> String {
     )
 }
 
+/// A unit de um formulário da LCL, como ela é em um projeto só do LMX.
+pub fn lmx_unit(source: &str) -> String {
+    source
+        .replacen("Forms, Controls, Graphics, Dialogs", "LmxForms, LmxControls", 1)
+        .replacen("class(TForm)", &format!("class({LMX_FORM})"), 1)
+}
+
 fn program_source(name: &str, kind: ProjectKind) -> String {
+    if kind == ProjectKind::Lmx {
+        return format!(
+            "program {name};\n\n{{$mode objfpc}}{{$H+}}\n\nuses\n  LmxForms, Unit1;\n\n{{$R *.res}}\n\nbegin\n  \
+             Application.Initialize;\n  Application.CreateForm(TForm1, Form1);\n  Application.Run;\nend.\n"
+        );
+    }
     if kind == ProjectKind::Console {
         return format!(
             "program {name};\n\n{{$mode objfpc}}{{$H+}}\n\nuses\n  {{$IFDEF UNIX}}\n  cthreads,\n  \
@@ -591,6 +620,10 @@ fn program_source(name: &str, kind: ProjectKind) -> String {
          Application.CreateForm(TForm1, Form1);\n  Application.Run;\nend.\n"
     )
 }
+
+/// O pacote do LMX e a classe de que os formulários dele herdam.
+pub const LMX: &str = "LMX";
+pub const LMX_FORM: &str = "TLmxForm";
 
 const LCL_PACKAGE: &str = r#"    <RequiredPackages>
       <Item>
@@ -615,13 +648,21 @@ pub const UNIT_FOLDER: &str = "$(TargetOS)/$(BuildMode)/units";
 
 fn project_xml(name: &str, kind: ProjectKind) -> String {
     let target = format!("{EXE_FOLDER}/{name}");
-    let window = kind == ProjectKind::Window;
-    let (graphical, packages, form) = if window {
-        ("True", LCL_PACKAGE, FORM_UNIT)
-    } else {
-        ("False", "", "")
+    let (graphical, packages) = match kind {
+        ProjectKind::Window => ("True", LCL_PACKAGE.to_owned()),
+        ProjectKind::Lmx => ("True", LCL_PACKAGE.replace("\"LCL\"", &format!("\"{LMX}\""))),
+        _ => ("False", String::new()),
     };
-    let manifest = if window { "\n      <UseXPManifest Value=\"True\"/>" } else { "" };
+    let form = if kind.has_form() { FORM_UNIT } else { "" };
+    let manifest = match kind {
+        ProjectKind::Window => "\n      <UseXPManifest Value=\"True\"/>",
+        // O LMX desenha na escala de cada tela
+        ProjectKind::Lmx => {
+            "\n      <UseXPManifest Value=\"True\"/>\n      <XPManifest>\n        \
+             <DpiAware Value=\"True/PM_V2\"/>\n      </XPManifest>"
+        }
+        _ => "",
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <CONFIG>

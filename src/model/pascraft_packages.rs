@@ -60,11 +60,46 @@ pub struct PackageFinder {
     links: HashMap<String, PathBuf>,
 }
 
+/// O pacote do LMX: na pasta `lmx` ao lado da IDE ou, ao desenvolvê-la, na do repositório.
+pub fn lmx_package() -> Option<PathBuf> {
+    let beside = std::env::current_exe().ok()?.with_file_name("lmx");
+    let source = cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("lmx"));
+    [Some(beside), source].into_iter().flatten().map(|f| f.join("LMX.lpk")).find(|f| f.is_file())
+}
+
+/// As DLLs que vêm na pasta de um pacote, e os textos de licença delas (`nome.LICENSE.txt`).
+/// O programa só as acha ao lado dele.
+pub fn copy_libraries(packages: &PackageUse, target: &Path) -> Result<usize, String> {
+    let mut count = 0;
+    for folder in &packages.sources {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if !name.ends_with(".dll") && !name.ends_with(".license.txt") {
+                continue;
+            }
+            let (from, to) = (entry.path(), target.join(entry.file_name()));
+            count += usize::from(name.ends_with(".dll"));
+            // Igual à que já está lá: o programa pode estar aberto, com ela em uso
+            let seen = |path: &Path| std::fs::metadata(path).and_then(|m| Ok((m.len(), m.modified()?))).ok();
+            if seen(&to).is_some_and(|to| Some(to) == seen(&from)) {
+                continue;
+            }
+            std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
+    Ok(count)
+}
+
 impl PackageFinder {
     /// Com os pacotes que a pessoa abriu no Lazarus.
     pub fn for_user(lazarus: &Path) -> Self {
         let config = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("lazarus"));
-        Self::new(lazarus, config.as_deref())
+        let mut finder = Self::new(lazarus, config.as_deref());
+        // O LMX vem com a IDE, e não com o Lazarus
+        if let Some(file) = lmx_package() {
+            finder.links.entry("lmx".into()).or_insert(file);
+        }
+        finder
     }
 
     /// Com as units prontas deste Windows. Sem isto, as do de 64 bits, que é o da IDE.

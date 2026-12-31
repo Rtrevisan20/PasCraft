@@ -14,7 +14,7 @@ interface
 
 uses
   Classes, SysUtils, Types, TypInfo, Controls, StdCtrls, ComCtrls, Menus, ActnList, Forms,
-  Graphics, LResources, LCLProc, LCLVersion, fpjson;
+  Graphics, LResources, LCLProc, LCLVersion, fpjson, PasCraftHostForeign;
 
 type
   EPasCraftHost = class(Exception);
@@ -30,6 +30,8 @@ type
   private
     FForm: TPasCraftDesignForm;
     FFormClass: String;
+    // Do que o formulário herda no código, se não for um TForm: o LMX não usa a LCL
+    FBase: TClass;
     FEvents: TStringList;
     // Só com o que vem dos formulários de origem. nil se este não é herdado
     FAncestor: TPasCraftDesignForm;
@@ -63,6 +65,7 @@ type
     constructor Create;
     destructor Destroy; override;
     procedure NewForm(AContainer: TWinControl);
+    procedure SetBase(const AClass: String);
     procedure Load(AContainer: TWinControl; const ALfm: String; AAncestors: TJSONArray);
     function Save: String;
     function Find(const AName: String): TComponent;
@@ -260,6 +263,16 @@ end;
 { AAncestors: o .lfm de cada formulário de origem, do primeiro ao pai deste. O filho guarda só
   as diferenças: ele é lido por cima dos outros, e um segundo formulário, só com os de origem,
   fica de lado para a gravação saber o que mudou }
+procedure TPasCraftFormModel.SetBase(const AClass: String);
+begin
+  FBase := nil;
+  if AClass = '' then
+    Exit;
+  FBase := GetClass(AClass);
+  if FBase = nil then
+    raise EPasCraftHost.CreateFmt('O designer não tem a classe %s.', [AClass]);
+end;
+
 procedure TPasCraftFormModel.Load(AContainer: TWinControl; const ALfm: String;
   AAncestors: TJSONArray);
 var
@@ -416,7 +429,8 @@ var
   ComponentClass: TPersistentClass;
   Component, Parent: TComponent;
   Control: TControl;
-  I: Integer;
+  Foreign, ForeignParent: IPasCraftDesigned;
+  I, Width, Height: Integer;
 begin
   Parent := Find(AParent);
   ComponentClass := GetClass(AClass);
@@ -425,8 +439,18 @@ begin
   Component := TComponentClass(ComponentClass).Create(FForm);
   try
     Component.Name := UniqueName(AClass);
-    if AddItem(Component, Parent) then
+    if (FBase <> nil) and not Designed(Component, Foreign) then
+      raise EPasCraftHost.CreateFmt('%s é da LCL, e este projeto é só do LMX.', [AClass])
+    else if AddItem(Component, Parent) then
       // já está no lugar
+    else if Designed(Component, Foreign) then
+    begin
+      if (Parent <> FForm) and (not Designed(Parent, ForeignParent)
+        or not ForeignParent.AddDesignChild(Component)) then
+        raise EPasCraftHost.CreateFmt('%s não aceita este componente.', [Parent.Name]);
+      Foreign.GetDesignBounds(I, I, Width, Height);
+      Foreign.SetDesignBounds(ALeft, ATop, Width, Height);
+    end
     else if Component is TControl then
     begin
       if not (Parent is TControl) or not AcceptsControls(TControl(Parent)) then
@@ -612,8 +636,20 @@ procedure TPasCraftFormModel.Move(const AName: String; ALeft, ATop, AWidth,
   AHeight: Integer);
 var
   Component: TComponent;
+  Foreign: IPasCraftDesigned;
+  Left, Top, Width, Height: Integer;
 begin
   Component := Find(AName);
+  if Designed(Component, Foreign) then
+  begin
+    Foreign.GetDesignBounds(Left, Top, Width, Height);
+    if AWidth < 0 then
+      AWidth := Width;
+    if AHeight < 0 then
+      AHeight := Height;
+    Foreign.SetDesignBounds(ALeft, ATop, AWidth, AHeight);
+    Exit;
+  end;
   if not (Component is TControl) then
   begin
     if Component.HasParent then
@@ -1215,6 +1251,8 @@ var
   Item: TJSONObject;
   Origin, Client: TPoint;
   Icon: LongRec;
+  Foreign: IPasCraftDesigned;
+  X, Y, Width, Height: Integer;
 begin
   Result := TJSONArray.Create;
   for I := 0 to FForm.ComponentCount - 1 do
@@ -1225,6 +1263,26 @@ begin
     if csAncestor in Component.ComponentState then
       Item.Add('inherited', True);
     Result.Add(Item);
+    if Designed(Component, Foreign) then
+    begin
+      if Foreign.DesignParent = nil then
+        Item.Add('parent', FForm.Name)
+      else
+        Item.Add('parent', Foreign.DesignParent.Name);
+      Foreign.GetDesignBounds(X, Y, Width, Height);
+      Item.Add('shown', True);
+      Item.Add('left', X);
+      Item.Add('top', Y);
+      DesignOrigin(Foreign, X, Y);
+      Item.Add('x', X);
+      Item.Add('y', Y);
+      Item.Add('width', Width);
+      Item.Add('height', Height);
+      Item.Add('container', Foreign.AcceptsDesignChildren);
+      Item.Add('clientX', X);
+      Item.Add('clientY', Y);
+      Continue;
+    end;
     if not (Component is TControl) then
     begin
       if Component.GetParentComponent <> nil then
@@ -1522,6 +1580,9 @@ begin
       // No TPcQuery, Connection e MasterSource fazem o papel destas
       if (AInstance is TComponent) and IsPublishedProp(AInstance, 'MasterSource') and
          ((Info^.Name = 'DataSource') or (Info^.Name = 'Database') or (Info^.Name = 'Transaction')) then
+        Continue;
+      if (AInstance = FForm) and (FBase <> nil)
+        and (GetPropInfo(FBase, Info^.Name) = nil) then
         Continue;
       Path := APath + Info^.Name;
       try
