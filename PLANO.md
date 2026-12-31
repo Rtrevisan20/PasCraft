@@ -53,6 +53,17 @@
     5. **Painel de cadastro:** alinha sozinho os rótulos e os campos, em uma ou mais colunas, e fecha o espaço de um campo escondido.
     6. **Estilos:** um arquivo com as cores e formas do programa inteiro, com tema claro e escuro.
 17. **IDE pela linha de comando.** Conferir um formulário e compilar, com a resposta em JSON, para scripts e para uma IA.
+18. **Pastas da IDE mais organizadas. Para depois.** Hoje o compilador, a LCL e os pacotes do
+    Lazarus ficam misturados em `pascal`, e os componentes da IDE em `componentes` e `lmx`. A
+    referência é a divisão do Lumi (`bin`, `toolchain`, `lib`, `docs`, `help`, `samples`, `redist`
+    e `tools`): só a ideia das pastas. Uma proposta, a confirmar antes de começar:
+    - `compilador`: só o FPC (executáveis, units prontas, mensagens e código das units).
+    - `componentes`: `LCL`, `Lazarus` (os pacotes que vêm dele), `CraftDAC`, `LMX` e `PasCraftUI`.
+    - `plugins`, `exemplos`, `ajuda` e `licencas`, cada um na sua pasta.
+    - **Cuidados:** a IDE também aceita um Lazarus instalado, que tem a divisão dele, então o
+      caminho de cada parte precisa vir de um lugar só no código. Os projetos guardam o caminho dos
+      pacotes, e os que já existem têm que continuar abrindo. Mudam junto o instalador, o `.zip`,
+      o `montar-pascal.ps1` e a atualização de quem já tem a IDE instalada.
 
 ## Como vamos trabalhar
 - Cada etapa termina com testes automáticos e com você testando antes do commit.
