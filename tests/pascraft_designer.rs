@@ -981,3 +981,30 @@ fn renaming_a_component_renames_its_events() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Um componente sem lugar na tela mostra o nome embaixo do ícone, se a pessoa quiser.
+#[test]
+fn icons_show_their_names() {
+    let dir = temp_dir("nomes dos ícones");
+    let mut window = Window::new_project(&dir);
+    window.add("TTimer", 40.0, 40.0);
+    let below = |window: &mut Window| {
+        let area = egui::Rect::from_min_max(window.at(20.0, 68.0), window.at(90.0, 95.0));
+        let shapes = window.frame_output(vec![]).shapes;
+        shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == "Timer1" && area.contains(t.pos)))
+    };
+    assert!(below(&mut window));
+    // Pelo botão direito no formulário
+    for shown in [false, true] {
+        let empty = window.at(200.0, 150.0);
+        window.right_click(empty);
+        let item = window.find_text("Nomes embaixo dos ícones do formulário").expect("o menu não tem a opção");
+        window.click(item);
+        window.key(egui::Key::Escape);
+        assert_eq!(window.view.workspace.options.options.icon_names, shown);
+        assert_eq!(below(&mut window), shown);
+    }
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

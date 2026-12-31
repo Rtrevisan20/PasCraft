@@ -6,6 +6,7 @@ use std::thread;
 
 use eframe::egui::{self, RichText, Slider, Ui};
 
+use super::pascraft_designer_view::ICON_NAMES;
 use super::pascraft_paths_view::path_list;
 use super::pascraft_shortcuts_view::PasCraftShortcutsView;
 use super::pascraft_templates_view::PasCraftTemplatesView;
@@ -203,6 +204,8 @@ impl PasCraftOptionsView {
         });
         ui.checkbox(&mut options.one_line_bar, "Menu e botões em uma linha só, como no Delphi")
             .on_hover_text("Se a janela ficar estreita, voltam a ser duas linhas");
+        ui.checkbox(&mut options.icon_names, ICON_NAMES)
+            .on_hover_text("Os componentes que não aparecem no programa, como um TTimer");
         ui.horizontal(|ui| {
             ui.label("Lazarus");
             ui.label(RichText::new(lazarus_dir().display().to_string()).color(theme::weak_text()));

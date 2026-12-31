@@ -9,7 +9,7 @@ use super::pascraft_palette_view::{PasCraftPaletteView, Placing};
 use super::pascraft_format_view::PasCraftFormatView;
 use super::pascraft_use_unit_view::PasCraftUseUnitView;
 use super::pascraft_debug_view::PasCraftDebugView;
-use super::pascraft_designer_view::PasCraftDesignerView;
+use super::pascraft_designer_view::{ICON_NAMES, PasCraftDesignerView};
 use super::pascraft_edit_menu::{missing, text_items};
 use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
 use super::pascraft_dock_view::{Part, PasCraftDockView};
@@ -447,6 +447,7 @@ impl PasCraftMainView {
                     self.history_of = self.workspace.document().map(|d| d.id);
                 }
                 item(ui, "Dividir o editor", has_document, Shortcut::Split);
+                ui.checkbox(&mut self.workspace.options.options.icon_names, ICON_NAMES);
                 ui.separator();
                 item(ui, "Recolher ou abrir a rotina", code, Shortcut::Fold);
                 item(ui, "Recolher ou abrir todas as rotinas", code, Shortcut::FoldAll);
@@ -1537,7 +1538,10 @@ impl PasCraftMainView {
             self.code(ui, index, focused, commands);
         } else if focused {
             let mut actions = Vec::new();
+            // O menu do formulário também liga e desliga
+            self.designer.icon_names = self.workspace.options.options.icon_names;
             self.designer.show(ui, &self.workspace.designer, &mut self.tool, &mut actions);
+            self.workspace.options.options.icon_names = self.designer.icon_names;
             commands.extend(actions.into_iter().map(Command::Design));
         } else {
             // O designer mostra um formulário por vez, o do lado em uso

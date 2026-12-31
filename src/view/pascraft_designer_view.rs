@@ -75,7 +75,12 @@ pub struct PasCraftDesignerView {
     pub dropped: Option<(String, Pos2)>,
     /// O componente que recebeu um duplo clique e tem uma janela própria.
     pub edited: Option<String>,
+    /// Mostra o nome embaixo de cada ícone.
+    pub icon_names: bool,
 }
+
+const ICON_BORDER: Color32 = Color32::from_gray(150);
+pub const ICON_NAMES: &str = "Nomes embaixo dos ícones do formulário";
 
 /// Encaixa na grade. Com Alt, move livremente.
 fn snap(value: f32, free: bool) -> i32 {
@@ -551,9 +556,22 @@ impl PasCraftDesignerView {
                 form.min + vec2(c.x as f32, c.y as f32),
                 vec2(c.width as f32, c.height as f32),
             );
-            painter.rect_filled(place, 3.0, theme::field());
-            painter.rect_stroke(place, 3.0, Stroke::new(1.0, theme::border()), StrokeKind::Inside);
-            icons::component(&painter, place.shrink(5.0), &c.class);
+            // Sempre branco, como no Delphi: o formulário pode ter qualquer cor
+            painter.rect_filled(place, 3.0, Color32::WHITE);
+            painter.rect_stroke(place, 3.0, Stroke::new(1.0, ICON_BORDER), StrokeKind::Inside);
+            icons::component_on_white(&painter, place.shrink(5.0), &c.class);
+            if self.icon_names {
+                let font = egui::FontId::proportional(11.0);
+                let name = painter.layout_no_wrap(c.name.clone(), font, Color32::from_gray(30));
+                let top = place.center_bottom() + vec2(0.0, 3.0);
+                let label = Rect::from_min_size(
+                    pos2((top.x - name.size().x / 2.0 - 3.0).round(), top.y),
+                    name.size() + vec2(6.0, 2.0),
+                );
+                painter.rect_filled(label, 0.0, Color32::WHITE);
+                painter.rect_stroke(label, 0.0, Stroke::new(1.0, ICON_BORDER), StrokeKind::Inside);
+                painter.galley(label.min + vec2(3.0, 1.0), name, Color32::from_gray(30));
+            }
         }
         for c in design.selection.iter().filter_map(|name| design.find(name)).filter(|c| c.shown) {
             let frame = Rect::from_min_size(
@@ -846,6 +864,8 @@ impl PasCraftDesignerView {
                     }
                 });
             });
+            ui.separator();
+            ui.checkbox(&mut self.icon_names, ICON_NAMES);
         });
     }
 
