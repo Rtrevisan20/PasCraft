@@ -45,9 +45,11 @@
     5. **Janela de campos no `TCDQuery` e no `TCDTable`. Feito.** Igual à do `TCDMemTable`, com os campos
        que o banco diz que o SQL tem. A chave primária e os campos calculados funcionam ao gravar.
     6. **Gravar só o que mudou. Feito.** O `TCDMemTable` anota as mudanças: `ApplyUpdates(CDQuery1)` as grava em
-       uma transação e `CancelUpdates` desfaz. Falta: um pedido com os itens em outra tabela, gravados juntos com o
-       número que o banco deu, e guardar as mudanças pendentes no arquivo de `FileName`.
-    7. **Valor inicial de um campo** no Inspetor, como a data de hoje, no `TCDMemTable` e no `TCDQuery`.
+       uma transação e `CancelUpdates` desfaz. Um pedido e os itens
+       dele, ligados por `MasterSource`, são gravados juntos, e os itens recebem o número que o banco deu. Falta
+       guardar as mudanças pendentes no arquivo de `FileName`.
+    7. **Valor inicial de um campo. Feito.** Fica em `DefaultExpression`, no Inspetor: um valor, ou `Date`, `Time`
+       e `Now`. Vale no `TCDMemTable`, no `TCDQuery` e no `TCDTable`.
     8. **`TCDMonitor`:** os comandos enviados e o tempo de cada um, a partir do `OnLog`.
     - **Para o futuro:** `TCDStoredProc`, SQL Server e Oracle.
 16. **Componentes nativos do LMX.** Hoje há painel, rótulo, campo de texto e botão. A ordem depois da grade ainda pode mudar:

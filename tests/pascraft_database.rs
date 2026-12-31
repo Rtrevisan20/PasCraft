@@ -167,6 +167,69 @@ fn opens_and_stays(window: &Window) {
     assert!(ended.is_none(), "{ended:?}");
 }
 
+/// Os itens ligados ao pedido e o valor inicial de um campo, tudo pelo Inspetor.
+#[test]
+fn links_the_items_to_the_order() {
+    let (mut window, dir) = project("pedido com itens");
+    for (at, class) in ["TCDMemTable", "TCDMemTable", "TCDQuery", "TDataSource"].into_iter().enumerate() {
+        window.add(class, 40.0 + 60.0 * at as f32, 40.0);
+    }
+    window.set("DataSet", "CDMemTable1");
+    let mut add = |table: &str, names: &[&str]| {
+        let items = names
+            .iter()
+            .map(|name| NewField {
+                field: name.to_string(),
+                component: format!("{table}{name}"),
+                data_type: "ftInteger".into(),
+                kind: DATA.into(),
+                ..Default::default()
+            })
+            .collect();
+        window.run(Command::Design(Action::AddFields { table: table.into(), items }));
+        window.settle();
+        assert_eq!(window.designer().message, "");
+    };
+    add("CDMemTable1", &["Id"]);
+    add("CDMemTable2", &["Pedido", "Quantidade"]);
+    let mut select = |name: &str, values: &[(&str, &str)]| {
+        window.run(Command::Design(Action::Select(name.into())));
+        window.settle();
+        for (prop, value) in values {
+            window.set(prop, value);
+            assert_eq!(window.designer().message, "", "{prop}");
+        }
+    };
+    let link = [
+        ("MasterSource", "DataSource1"),
+        ("MasterFields", "Id"),
+        ("DetailFields", "Pedido"),
+        ("UpdateQuery", "CDQuery1"),
+        ("Active", "True"),
+    ];
+    select("CDMemTable2", &link);
+    select("CDMemTable1", &[("UpdateQuery", "CDQuery1"), ("Active", "True")]);
+    select("CDMemTable2Quantidade", &[("DefaultExpression", "1")]);
+    let lfm = window.lfm();
+    for text in [
+        "MasterSource = DataSource1",
+        "MasterFields = 'Id'",
+        "DetailFields = 'Pedido'",
+        "UpdateQuery = CDQuery1",
+        "DefaultExpression = '1'",
+    ] {
+        assert!(lfm.contains(text), "{text}: {lfm}");
+    }
+    assert!(!lfm.contains("Filtered"), "{lfm}");
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().all(|m| m.severity == Severity::Info), "{messages:#?}");
+    opens_and_stays(&window);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Um campo de cada tipo e um que vem de outra tabela, no designer e no programa.
 #[test]
 fn creates_every_type_of_field() {

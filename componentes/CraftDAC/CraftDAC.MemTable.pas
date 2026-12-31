@@ -13,7 +13,7 @@ unit CraftDAC.MemTable;
 interface
 
 uses
-  Classes, SysUtils, DB, BufDataset, bufdataset_parser, dbf_prsdef, contnrs, CraftDAC.Driver,
+  Classes, SysUtils, Variants, DB, BufDataset, bufdataset_parser, dbf_prsdef, contnrs, CraftDAC.Driver,
   CraftDAC.Changes;
 
 type
@@ -72,8 +72,33 @@ type
     FChanges: TFPObjectList;
     FColumns: array of TField;  // os campos que uma mudança guarda
     FGivenID: Integer;
+    FDetailFields, FMasterFields: String;
+    FDetails: TFPList;          // as ligadas a esta
+    FLink: TMasterDataLink;
+    FLinked: array of TField;   // os campos daqui que combinam com os da principal
+    FMaster: TCDMemTable;
+    FMasterSource: TDataSource;
+    FMasterValues: TCDValues;   // o que liga ao registro atual da principal
+    FShowAll, FWantFiltered: Boolean;
+    FTemporaryID: Integer;
+    FUpdateQuery: TDataSet;
     FSettled: Boolean;          // o que muda agora não é para gravar no banco
     procedure Append(ASource: TDataSet; ASettled: Boolean);
+    procedure ApplyFilter;
+    function BelongsTo(const AValues: TCDValues): Boolean;
+    procedure CheckLink;
+    procedure DeleteLinked(const AValues: TCDValues);
+    function GetMasterSource: TDataSource;
+    function IsLinked: Boolean;
+    procedure LinkChanged;
+    procedure MasterChanged;
+    function ReadMaster: TCDValues;
+    procedure SetDetailFields(const AValue: String);
+    procedure SetMaster(AValue: TCDMemTable);
+    procedure SetMasterFields(const AValue: String);
+    procedure SetMasterSource(AValue: TDataSource);
+    procedure SetUpdateQuery(AValue: TDataSet);
+    procedure ShowAll(AValue: Boolean);
     function ChangeOf(const APlace: TBookmark): TCDChange;
     procedure ForgetChanges;
     function Note(AKind: TUpdateKind; const APlace: TBookmark): TCDChange;
@@ -118,7 +143,9 @@ type
     procedure InternalRefresh; override;
     procedure LoadBlobIntoBuffer(FieldDef: TFieldDef; ABlobBuf: PBufBlobField); override;
     procedure Loaded; override;
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     procedure SetActive(Value: Boolean); override;
+    procedure SetFiltered(Value: Boolean); override;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -127,12 +154,15 @@ type
       AAppend: junta aos registros que já existem.
       Os registros copiados são os que já estão no banco; com AAppend, são novos para ApplyUpdates. }
     procedure CopyFrom(ASource: TDataSet; AAppend: Boolean = False);
-    { Grava no banco só o que foi incluído, alterado e apagado, na tabela de um TCDQuery ou TCDTable.
+    { Grava no banco só o que foi incluído, alterado e apagado, na tabela de um TCDQuery ou TCDTable:
+      o de UpdateQuery, se ATarget não vier. As tabelas ligadas a esta por MasterSource vão junto, cada
+      uma pela sua UpdateQuery, e os itens recebem o número que o banco deu ao pedido novo.
       É tudo ou nada: com um erro, as mudanças continuam aqui, com o registro do erro selecionado.
       Quem mudou o mesmo registro no banco é avisado como no TCDQuery, com OnConflict. Depois,
       cada registro fica como o banco o gravou, com o número que ele deu. }
-    procedure ApplyUpdates(ATarget: TDataSet); reintroduce;
-    // Volta ao que era no último CopyFrom ou ApplyUpdates. Um registro apagado volta no fim
+    procedure ApplyUpdates(ATarget: TDataSet = nil); reintroduce;
+    // Volta ao que era no último CopyFrom ou ApplyUpdates, com as ligadas a esta. Um registro
+    // apagado volta no fim
     procedure CancelUpdates; override;
     // O que ApplyUpdates faria com o registro atual: usInserted, usModified ou usUnmodified
     function UpdateStatus: TUpdateStatus; override;
@@ -145,6 +175,15 @@ type
     // Como em "valor > 10 and nome = 'Ana'". Vale com Filtered ligado.
     property FieldDefs stored StoreFieldDefs;
     property Filter: String read FFilterText write SetFilter;
+    property Filtered: Boolean read FWantFiltered write SetFiltered default False;
+    { Para mostrar só os registros da tabela principal, como os itens de um pedido. MasterFields são os
+      campos dela, como id, e DetailFields os que combinam com eles aqui, como pedido_id. Um registro
+      novo já nasce ligado, e apagar o da principal apaga os dela. }
+    property MasterSource: TDataSource read GetMasterSource write SetMasterSource;
+    property MasterFields: String read FMasterFields write SetMasterFields;
+    property DetailFields: String read FDetailFields write SetDetailFields;
+    // O TCDQuery ou TCDTable que ApplyUpdates usa
+    property UpdateQuery: TDataSet read FUpdateQuery write SetUpdateQuery;
     // Onde os registros ficam: lidos ao abrir, se o arquivo existir, e gravados ao fechar
     property FileName: String read FFileName write FFileName;
     // A ordem: nomes separados por ponto e vírgula, com DESC para o maior primeiro
@@ -164,6 +203,18 @@ uses
 {$WARN 5024 OFF}
 
 type
+  { TCDMasterLink }
+
+  // Avisa quando a principal muda de registro, abre ou fecha
+  TCDMasterLink = class(TMasterDataLink)
+  private
+    FTable: TCDMemTable;
+  protected
+    procedure ActiveChanged; override;
+    procedure DoMasterChange; override;
+    procedure DoMasterDisable; override;
+  end;
+
   { TStore }
 
   // O arquivo passa por ela, e guarda só os registros que valem, sem os apagados
@@ -529,12 +580,18 @@ begin
   FDeleted := TFPList.Create;
   FChanges := TFPObjectList.Create(True);
   FChangeOf := TFPHashList.Create;
+  FDetails := TFPList.Create;
   FFormFields := TStringList.Create;
   inherited Create(AOwner);
+  FLink := TCDMasterLink.Create(Self);
+  TCDMasterLink(FLink).FTable := Self;
 end;
 
 destructor TCDMemTable.Destroy;
 begin
+  // As ligadas a esta ficam sem principal
+  while FDetails.Count > 0 do
+    TCDMemTable(FDetails[0]).SetMaster(nil);
   // Aqui um erro ao gravar o arquivo deixaria o objeto pela metade
   try
     if State <> dsInactive then
@@ -547,6 +604,9 @@ begin
   FreeAndNil(FPending);
   FreeAndNil(FFilter);
   FreeAndNil(FDeleted);
+  SetMaster(nil);
+  FreeAndNil(FLink);
+  FreeAndNil(FDetails);
   FreeAndNil(FChanges);
   FreeAndNil(FChangeOf);
   FreeAndNil(FFormFields);
@@ -635,6 +695,7 @@ begin
   FreeAndNil(FFilter);
   ForgetChanges;
   FColumns := nil;
+  FLinked := nil;
   inherited InternalClose;
   for I := 0 to FDeleted.Count - 1 do
     FreeMem(FDeleted[I]);
@@ -671,6 +732,11 @@ begin
       Source.Free;
     end;
   end;
+  if IsLinked then
+  begin
+    LinkChanged;
+    First;
+  end;
   if FOrder <> '' then
   begin
     inherited IndexFieldNames := FOrder;
@@ -692,13 +758,30 @@ begin
 end;
 
 procedure TCDMemTable.DoBeforeInsert;
+var
+  I: Integer;
 begin
-  if not FCopying then
-    inherited DoBeforeInsert;
+  if FCopying then
+    Exit;
+  inherited DoBeforeInsert;
+  if not IsLinked then
+    Exit;
+  // Um item precisa de um pedido que já existe
+  if FLink.Active and (FLink.DataSet.State = dsInsert) then
+    FLink.DataSet.Post;
+  FMasterValues := ReadMaster;
+  if FMasterValues = nil then
+    Refuse('Inclua primeiro um registro na tabela principal de ' + Name);
+  for I := 0 to High(FMasterValues) do
+    if FMasterValues[I].IsNull then
+      Refuse('Preencha primeiro o campo ' + TField(FLink.Fields[I]).FieldName + ' na tabela principal de ' + Name);
 end;
 
 procedure TCDMemTable.DoFilterRecord(out Acceptable: Boolean);
 begin
+  Acceptable := not IsLinked or BelongsTo(FMasterValues);
+  if not Acceptable or not FWantFiltered then
+    Exit;
   inherited DoFilterRecord(Acceptable);
   if not Acceptable or (FFilterText = '') then
     Exit;
@@ -808,9 +891,24 @@ begin
 end;
 
 procedure TCDMemTable.DoBeforeDelete;
+var
+  Detail: TCDMemTable;
+  I, N: Integer;
+  Values: TCDValues;
 begin
   if not FCopying then
     inherited DoBeforeDelete;
+  if FSettled then
+    Exit;
+  for I := 0 to FDetails.Count - 1 do
+  begin
+    Detail := TCDMemTable(FDetails[I]);
+    Values := nil;
+    SetLength(Values, Detail.FLink.Fields.Count);
+    for N := 0 to High(Values) do
+      Values[N] := CDReadValue(TField(Detail.FLink.Fields[N]));
+    Detail.DeleteLinked(Values);
+  end;
 end;
 
 procedure TCDMemTable.DoAfterDelete;
@@ -961,41 +1059,46 @@ var
   Change: TCDChange;
   I: Integer;
   Place: TBookmark;
-  WasFiltered: Boolean;
 begin
+  for I := 0 to FDetails.Count - 1 do
+    TCDMemTable(FDetails[I]).CancelUpdates;
   if State in dsEditModes then
     Cancel;
   if (State = dsInactive) or (FChanges.Count = 0) then
     Exit;
   DisableControls;
   Place := Bookmark;
-  WasFiltered := Filtered;
   FCopying := True;
   FSettled := True;
   try
-    Filtered := False;
+    ShowAll(True);
     for I := FChanges.Count - 1 downto 0 do
     begin
       Change := TCDChange(FChanges[I]);
-      if Change.Dropped then
+      if Change.Dropped or (Change.Kind = ukDelete) then
         Continue;
-      if Change.Kind = ukDelete then
-        inherited Append
+      GotoBookmark(Change.Place);
+      if Change.Kind = ukInsert then
+        Delete
       else
-        GotoBookmark(Change.Place);
-      case Change.Kind of
-        ukInsert:
-        begin
-          Delete;
-          Continue;
-        end;
-        ukModify: Edit;
+      begin
+        Edit;
+        WriteValues(Change.Before);
       end;
+    end;
+    // Os apagados voltam na ordem em que saíram
+    for I := 0 to FChanges.Count - 1 do
+    begin
+      Change := TCDChange(FChanges[I]);
+      if Change.Dropped or (Change.Kind <> ukDelete) then
+        Continue;
+      inherited Append;
       WriteValues(Change.Before);
     end;
     ForgetChanges;
   finally
-    Filtered := WasFiltered;
+    FMasterValues := ReadMaster;
+    ShowAll(False);
     if (Length(Place) > 0) and BookmarkValid(Place) then
       GotoBookmark(Place)
     else
@@ -1030,17 +1133,73 @@ begin
   end;
 end;
 
-procedure TCDMemTable.ApplyUpdates(ATarget: TDataSet);
+type
+  { TSaving }
+
+  // Uma das tabelas de uma gravação: a principal ou uma ligada a ela
+  TSaving = class
+    Table: TCDMemTable;
+    Master: TSaving;
+    Target: ICDChangeTarget;
+    Place: TBookmark;
+    // As exclusões vão à parte: os itens saem antes do pedido, e entram depois dele
+    Deleted, Others: TCDChanges;
+    constructor Create(ATable: TCDMemTable; AMaster: TSaving);
+    destructor Destroy; override;
+    procedure Collect;
+    procedure Finish;
+    procedure FollowMaster;
+    procedure Save(AChanges: TCDChanges);
+    procedure SelectFailed(const APlace: TBookmark);
+  private
+    FGiven: array of TCDValues; // os novos, com o número que a tabela deu
+  end;
+
+constructor TSaving.Create(ATable: TCDMemTable; AMaster: TSaving);
+begin
+  Table := ATable;
+  Master := AMaster;
+  Deleted := TCDChanges.Create;
+  Others := TCDChanges.Create;
+  Table.DisableControls;
+  Place := Table.Bookmark;
+  Table.FCopying := True;
+  Table.FSettled := True;
+  Table.ShowAll(True);
+end;
+
+destructor TSaving.Destroy;
+begin
+  if Table <> nil then
+    Finish;
+  Deleted.Free;
+  Others.Free;
+  inherited Destroy;
+end;
+
+// A tabela volta a mostrar o que mostrava, no mesmo registro
+procedure TSaving.Finish;
+begin
+  try
+    Table.FMasterValues := Table.ReadMaster;
+    Table.ShowAll(False);
+    if (Length(Place) > 0) and Table.BookmarkValid(Place) then
+      Table.GotoBookmark(Place);
+  finally
+    Table.FSettled := False;
+    Table.FCopying := False;
+    Table.EnableControls;
+  end;
+end;
+
+procedure TSaving.Collect;
 const
   Order: array[0..2] of TUpdateKind = (ukDelete, ukModify, ukInsert);
 var
   Change: TCDChange;
-  Changes: TCDChanges;
   I: Integer;
   Kind: TUpdateKind;
-  Place: TBookmark;
-  Target: ICDChangeTarget;
-  WasFiltered: Boolean;
+  List: TCDChanges;
 
   function Changed: Boolean;
   var
@@ -1052,62 +1211,474 @@ var
   end;
 
 begin
-  if not Supports(ATarget, ICDChangeTarget, Target) then
-    Refuse('ApplyUpdates grava com um TCDQuery ou um TCDTable: ApplyUpdates(CDQuery1)');
-  if State = dsInactive then
-    Refuse('Abra ' + Name + ' antes de gravar as mudanças');
-  CheckBrowseMode;
-  if FChangeCount = 0 then
-    Exit;
-  Changes := TCDChanges.Create;
-  DisableControls;
-  Place := Bookmark;
-  WasFiltered := Filtered;
-  FCopying := True;
-  FSettled := True;
-  try
-    Filtered := False;
-    ReadValues;
-    SetLength(Changes.Names, Length(FColumns));
-    for I := 0 to High(FColumns) do
-      Changes.Names[I] := FColumns[I].FieldName;
-    for Kind in Order do
-      for I := 0 to FChanges.Count - 1 do
+  Table.ReadValues;
+  SetLength(Deleted.Names, Length(Table.FColumns));
+  for I := 0 to High(Table.FColumns) do
+    Deleted.Names[I] := Table.FColumns[I].FieldName;
+  Others.Names := Deleted.Names;
+  for Kind in Order do
+    for I := 0 to Table.FChanges.Count - 1 do
+    begin
+      Change := TCDChange(Table.FChanges[I]);
+      if Change.Dropped or (Change.Kind <> Kind) then
+        Continue;
+      List := Deleted;
+      if Kind <> ukDelete then
       begin
-        Change := TCDChange(FChanges[I]);
-        if Change.Dropped or (Change.Kind <> Kind) then
+        List := Others;
+        Table.GotoBookmark(Change.Place);
+        Change.After := Table.ReadValues;
+        if not Changed then
           Continue;
-        if Kind <> ukDelete then
+        if Kind = ukInsert then
         begin
-          GotoBookmark(Change.Place);
-          Change.After := ReadValues;
-          if not Changed then
-            Continue;
+          SetLength(FGiven, Length(FGiven) + 1);
+          FGiven[High(FGiven)] := Copy(Change.After);
         end;
-        SetLength(Changes.Items, Length(Changes.Items) + 1);
-        Changes.Items[High(Changes.Items)] := Change;
       end;
+      SetLength(List.Items, Length(List.Items) + 1);
+      List.Items[High(List.Items)] := Change;
+    end;
+end;
+
+procedure TSaving.Save(AChanges: TCDChanges);
+begin
+  if AChanges.Items = nil then
+    Exit;
+  try
+    Target.SaveChanges(AChanges);
+  except
+    if (AChanges.Failed <> nil) and (AChanges.Failed.Kind <> ukDelete) then
+      SelectFailed(AChanges.Failed.Place);
+    raise;
+  end;
+end;
+
+// Com o erro em um item, a principal também vai para o pedido dele
+procedure TSaving.SelectFailed(const APlace: TBookmark);
+var
+  I: Integer;
+  Values: Variant;
+begin
+  Place := APlace;
+  if Master = nil then
+    Exit;
+  Table.GotoBookmark(APlace);
+  Values := VarArrayCreate([0, High(Table.FLinked)], varVariant);
+  for I := 0 to High(Table.FLinked) do
+    Values[I] := CDShownValue(CDReadValue(Table.FLinked[I]));
+  if Length(Table.FLinked) = 1 then
+    Values := Values[0];
+  if Master.Table.Locate(Table.FMasterFields, Values, []) then
+    Master.SelectFailed(Master.Table.Bookmark);
+end;
+
+// O banco acabou de dar um número a cada pedido novo: os itens passam a apontar para ele
+procedure TSaving.FollowMaster;
+var
+  At, I, N, New: Integer;
+  Change: TCDChange;
+  Same: Boolean;
+  Ours, Theirs: array of Integer;
+  Saved: TCDChange;
+begin
+  if (Master = nil) or (Master.FGiven = nil) then
+    Exit;
+  Ours := nil;
+  Theirs := nil;
+  SetLength(Ours, Length(Table.FLinked));
+  SetLength(Theirs, Length(Table.FLinked));
+  for I := 0 to High(Ours) do
+  begin
+    Ours[I] := Others.IndexOf(Table.FLinked[I].FieldName);
+    Theirs[I] := Master.Others.IndexOf(TField(Table.FLink.Fields[I]).FieldName);
+    // Um campo calculado não tem o que acompanhar
+    if (Ours[I] < 0) or (Theirs[I] < 0) then
+      Exit;
+  end;
+  // As inclusões ficam no fim da lista
+  New := Length(Master.Others.Items) - Length(Master.FGiven);
+  for Change in Others.Items do
+    for N := 0 to High(Master.FGiven) do
+    begin
+      Same := True;
+      for At := 0 to High(Ours) do
+        Same := Same and CDSameValue(Change.After[Ours[At]], Master.FGiven[N][Theirs[At]]);
+      if not Same then
+        Continue;
+      Saved := Master.Others.Items[New + N];
+      for At := 0 to High(Ours) do
+        Change.After[Ours[At]] := Saved.After[Theirs[At]];
+      Break;
+    end;
+end;
+
+procedure TCDMemTable.ApplyUpdates(ATarget: TDataSet);
+var
+  All: TFPObjectList;
+  Connection: TObject;
+  I: Integer;
+  Tables: TFPList;
+  Total: Integer;
+
+  // A principal antes das ligadas a ela
+  procedure Gather(ATable: TCDMemTable);
+  var
+    N: Integer;
+  begin
+    if (ATable.State = dsInactive) or (Tables.IndexOf(ATable) >= 0) then
+      Exit;
+    Tables.Add(ATable);
+    for N := 0 to ATable.FDetails.Count - 1 do
+      Gather(TCDMemTable(ATable.FDetails[N]));
+  end;
+
+  function Saving(AIndex: Integer): TSaving;
+  begin
+    Result := TSaving(All[AIndex]);
+  end;
+
+  procedure Enter(ATable: TCDMemTable);
+  var
+    N: Integer;
+    Item, Master: TSaving;
+    Target: TDataSet;
+  begin
+    Master := nil;
+    for N := 0 to All.Count - 1 do
+      if Saving(N).Table = ATable.FMaster then
+        Master := Saving(N);
+    Item := TSaving.Create(ATable, Master);
+    All.Add(Item);
+    Target := ATable.FUpdateQuery;
+    if (ATable = Self) and (ATarget <> nil) then
+      Target := ATarget;
+    if ATable.FChangeCount = 0 then
+      Exit;
+    if Target = nil then
+      Refuse('Escolha em UpdateQuery de ' + ATable.Name + ' o TCDQuery ou o TCDTable que grava os registros dela');
+    if not Supports(Target, ICDChangeTarget, Item.Target) then
+      Refuse('Só um TCDQuery ou um TCDTable grava no banco, e ' + Target.Name + ' não é um deles');
+    if Connection = nil then
+      Connection := Item.Target.SaveConnection
+    else if Connection <> Item.Target.SaveConnection then
+      Refuse('Para gravar juntas, as consultas de ' + Name + ' e de ' + ATable.Name
+        + ' precisam usar a mesma conexão');
+    Item.Collect;
+  end;
+
+  procedure Save;
+  var
+    N: Integer;
+    Target: ICDChangeTarget;
+  begin
+    Target := nil;
+    for N := 0 to All.Count - 1 do
+      if Target = nil then
+        Target := Saving(N).Target;
+    Target.BeginSave;
     try
-      if Changes.Items <> nil then
-        Target.SaveChanges(Changes);
+      for N := All.Count - 1 downto 0 do
+        Saving(N).Save(Saving(N).Deleted);
+      for N := 0 to All.Count - 1 do
+      begin
+        Saving(N).FollowMaster;
+        Saving(N).Save(Saving(N).Others);
+      end;
+      Target.EndSave(True);
     except
-      if (Changes.Failed <> nil) and (Changes.Failed.Kind <> ukDelete) then
-        Place := Changes.Failed.Place;
+      Target.EndSave(False);
       raise;
     end;
+  end;
+
+begin
+  if State = dsInactive then
+    Refuse('Abra ' + Name + ' antes de gravar as mudanças');
+  Tables := TFPList.Create;
+  All := TFPObjectList.Create(True);
+  try
+    Gather(Self);
+    Total := 0;
+    for I := Tables.Count - 1 downto 0 do
+    begin
+      TCDMemTable(Tables[I]).CheckBrowseMode;
+      Inc(Total, TCDMemTable(Tables[I]).FChangeCount);
+    end;
+    if Total = 0 then
+      Exit;
+    if FMaster <> nil then
+      for I := 0 to FMaster.FChanges.Count - 1 do
+        with TCDChange(FMaster.FChanges[I]) do
+          if not Dropped and (Kind = ukInsert) then
+            Refuse(FMaster.Name + ' tem registros novos, que o banco ainda não conhece. Use '
+              + FMaster.Name + '.ApplyUpdates, que grava as duas tabelas juntas');
+    Connection := nil;
+    for I := 0 to Tables.Count - 1 do
+      Enter(TCDMemTable(Tables[I]));
+    Save;
     // Daqui em diante já está no banco
     try
-      Rewrite(Changes);
+      for I := 0 to All.Count - 1 do
+        Saving(I).Table.Rewrite(Saving(I).Others);
     finally
-      ForgetChanges;
+      for I := 0 to All.Count - 1 do
+        Saving(I).Table.ForgetChanges;
     end;
   finally
-    Filtered := WasFiltered;
-    if (Length(Place) > 0) and BookmarkValid(Place) then
-      GotoBookmark(Place);
-    FSettled := False;
+    // A principal primeiro: as outras mostram os registros dela
+    while All.Count > 0 do
+      All.Delete(0);
+    All.Free;
+    Tables.Free;
+  end;
+end;
+
+{ A ligação com a tabela principal }
+
+procedure TCDMasterLink.ActiveChanged;
+var
+  Field, Missing: String;
+begin
+  Missing := '';
+  if Active then
+    for Field in FieldNames.Split([';']) do
+      if (Trim(Field) <> '') and (DataSet.FindField(Trim(Field)) = nil) then
+        Missing := Trim(Field);
+  if Missing <> '' then
+    Refuse('A tabela principal não tem o campo "' + Missing + '", que está em MasterFields de ' + FTable.Name);
+  inherited ActiveChanged;
+  if Active and (DataSet is TCDMemTable) then
+    FTable.SetMaster(TCDMemTable(DataSet))
+  else
+    FTable.SetMaster(nil);
+end;
+
+procedure TCDMasterLink.DoMasterChange;
+begin
+  FTable.MasterChanged;
+end;
+
+procedure TCDMasterLink.DoMasterDisable;
+begin
+  FTable.MasterChanged;
+end;
+
+procedure TCDMemTable.SetMaster(AValue: TCDMemTable);
+begin
+  if AValue = FMaster then
+    Exit;
+  if FMaster <> nil then
+    FMaster.FDetails.Remove(Self);
+  FMaster := AValue;
+  if FMaster <> nil then
+    FMaster.FDetails.Add(Self);
+end;
+
+function TCDMemTable.GetMasterSource: TDataSource;
+begin
+  Result := FMasterSource;
+end;
+
+procedure TCDMemTable.SetMasterSource(AValue: TDataSource);
+begin
+  if AValue = FMasterSource then
+    Exit;
+  if (AValue <> nil) and (AValue.DataSet = Self) then
+    Refuse(AValue.Name + ' mostra a própria ' + Name + '. Escolha o da tabela principal');
+  if FMasterSource <> nil then
+    FMasterSource.RemoveFreeNotification(Self);
+  FMasterSource := AValue;
+  if FMasterSource <> nil then
+    FMasterSource.FreeNotification(Self);
+  LinkChanged;
+end;
+
+procedure TCDMemTable.SetMasterFields(const AValue: String);
+begin
+  FMasterFields := AValue;
+  LinkChanged;
+end;
+
+procedure TCDMemTable.SetDetailFields(const AValue: String);
+begin
+  FDetailFields := AValue;
+  LinkChanged;
+end;
+
+procedure TCDMemTable.SetUpdateQuery(AValue: TDataSet);
+begin
+  if AValue = FUpdateQuery then
+    Exit;
+  if FUpdateQuery <> nil then
+    FUpdateQuery.RemoveFreeNotification(Self);
+  FUpdateQuery := AValue;
+  if FUpdateQuery <> nil then
+    FUpdateQuery.FreeNotification(Self);
+end;
+
+procedure TCDMemTable.Notification(AComponent: TComponent; Operation: TOperation);
+begin
+  inherited Notification(AComponent, Operation);
+  if Operation <> opRemove then
+    Exit;
+  if AComponent = FUpdateQuery then
+    FUpdateQuery := nil;
+  if AComponent = FMasterSource then
+    MasterSource := nil;
+end;
+
+// No designer a ligação não funciona: ela tem as propriedades pela metade
+function TCDMemTable.IsLinked: Boolean;
+begin
+  Result := (FMasterSource <> nil) and not (csDesigning in ComponentState);
+end;
+
+procedure TCDMemTable.LinkChanged;
+begin
+  if [csDesigning, csLoading, csDestroying] * ComponentState <> [] then
+    Exit;
+  if State <> dsInactive then
+    CheckLink;
+  FLink.DataSource := nil;
+  FLink.FieldNames := FMasterFields;
+  FLink.DataSource := FMasterSource;
+  if State <> dsInactive then
+  begin
+    FMasterValues := ReadMaster;
+    ApplyFilter;
+  end;
+end;
+
+// Acha os campos daqui que combinam com os da principal
+procedure TCDMemTable.CheckLink;
+var
+  Item: String;
+
+  function Count(const AList: String): Integer;
+  var
+    One: String;
+  begin
+    Result := 0;
+    for One in AList.Split([';']) do
+      if Trim(One) <> '' then
+        Inc(Result);
+  end;
+
+begin
+  FLinked := nil;
+  if not IsLinked then
+    Exit;
+  if Count(FMasterFields) = 0 then
+    Refuse('Falta preencher MasterFields de ' + Name + ': o campo da tabela principal, como id');
+  if Count(FDetailFields) = 0 then
+    Refuse('Falta preencher DetailFields de ' + Name + ': o campo dela que guarda o número da '
+      + 'principal, como pedido_id');
+  if Count(FMasterFields) <> Count(FDetailFields) then
+    Refuse('Em ' + Name + ', cada campo de MasterFields precisa do seu par em DetailFields, na '
+      + 'mesma ordem. Agora estão assim: "' + FMasterFields + '" e "' + FDetailFields + '"');
+  for Item in FDetailFields.Split([';']) do
+  begin
+    if Trim(Item) = '' then
+      Continue;
+    if FindField(Trim(Item)) = nil then
+      Refuse(Name + ' não tem o campo "' + Trim(Item) + '", que está em DetailFields');
+    SetLength(FLinked, Length(FLinked) + 1);
+    FLinked[High(FLinked)] := FieldByName(Trim(Item));
+  end;
+end;
+
+// Os valores que ligam ao registro atual da principal. Nada, se ela está fechada ou vazia
+function TCDMemTable.ReadMaster: TCDValues;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if not IsLinked or not FLink.Active or (FLink.Fields.Count = 0)
+    or (FLink.DataSet.IsEmpty and (FLink.DataSet.State <> dsInsert)) then
+    Exit;
+  SetLength(Result, FLink.Fields.Count);
+  for I := 0 to High(Result) do
+    Result[I] := CDReadValue(TField(FLink.Fields[I]));
+end;
+
+function TCDMemTable.BelongsTo(const AValues: TCDValues): Boolean;
+var
+  I: Integer;
+begin
+  Result := (AValues <> nil) and (Length(AValues) = Length(FLinked));
+  for I := 0 to High(FLinked) do
+    // Um vazio não liga a ninguém
+    if Result then
+      Result := not AValues[I].IsNull and CDSameValue(CDReadValue(FLinked[I]), AValues[I]);
+end;
+
+procedure TCDMemTable.MasterChanged;
+var
+  I: Integer;
+  New: TCDValues;
+  Same: Boolean;
+begin
+  if FCopying or (State = dsInactive) then
+    Exit;
+  New := ReadMaster;
+  Same := Length(New) = Length(FMasterValues);
+  if Same then
+    for I := 0 to High(New) do
+      Same := Same and CDSameValue(New[I], FMasterValues[I]);
+  if Same then
+    Exit;
+  // O que estava sendo digitado é do registro de antes
+  CheckBrowseMode;
+  FMasterValues := New;
+  First;
+end;
+
+procedure TCDMemTable.SetFiltered(Value: Boolean);
+begin
+  FWantFiltered := Value;
+  ApplyFilter;
+end;
+
+// Mostra tudo por um momento, sem perder o filtro nem a ligação
+procedure TCDMemTable.ShowAll(AValue: Boolean);
+begin
+  FShowAll := AValue;
+  ApplyFilter;
+end;
+
+procedure TCDMemTable.ApplyFilter;
+var
+  New: Boolean;
+begin
+  New := not FShowAll and (FWantFiltered or IsLinked);
+  if New <> inherited Filtered then
+    inherited SetFiltered(New)
+  else if New and (State = dsBrowse) then
+    Resync([]);
+end;
+
+// Os itens saem junto com o pedido
+procedure TCDMemTable.DeleteLinked(const AValues: TCDValues);
+begin
+  if State = dsInactive then
+    Exit;
+  if State in dsEditModes then
+    Cancel;
+  DisableControls;
+  FCopying := True;
+  try
+    ShowAll(True);
+    First;
+    while not EOF do
+      if BelongsTo(AValues) then
+        Delete
+      else
+        Next;
+    ShowAll(False);
+    First;
+  finally
     FCopying := False;
-    Changes.Free;
     EnableControls;
   end;
 end;
@@ -1126,22 +1697,44 @@ end;
 
 procedure TCDMemTable.DoOnNewRecord;
 var
-  I: Integer;
-  WasReadOnly: Boolean;
+  I, N: Integer;
+
+  // Só leitura é para quem digita
+  procedure Give(AField: TField; AValue: Integer);
+  var
+    WasReadOnly: Boolean;
+  begin
+    WasReadOnly := AField.ReadOnly;
+    AField.ReadOnly := False;
+    AField.AsInteger := AValue;
+    AField.ReadOnly := WasReadOnly;
+  end;
+
 begin
   FGivenID := 0;
   for I := 0 to Fields.Count - 1 do
     if Fields[I].DataType = ftAutoInc then
     begin
-      // Só leitura é para quem digita
-      WasReadOnly := Fields[I].ReadOnly;
-      Fields[I].ReadOnly := False;
-      Fields[I].AsInteger := FNextID;
-      Fields[I].ReadOnly := WasReadOnly;
+      Give(Fields[I], FNextID);
       FGivenID := FNextID;
     end;
-  if not FCopying then
-    inherited DoOnNewRecord;
+  if FCopying then
+    Exit;
+  // Os itens precisam de um número já. Um negativo mostra que o banco ainda vai dar o de verdade
+  for N := 0 to FDetails.Count - 1 do
+    with TCDMemTable(FDetails[N]).FLink do
+      if (Fields.Count = 1) and (TField(Fields[0]).DataType in [ftSmallint, ftInteger, ftLargeint])
+        and TField(Fields[0]).IsNull and (TField(Fields[0]).DataSet = Self) then
+      begin
+        Dec(FTemporaryID);
+        FGivenID := FTemporaryID;
+        Give(TField(Fields[0]), FTemporaryID);
+      end;
+  for I := 0 to High(FLinked) do
+    if I <= High(FMasterValues) then
+      CDWriteValue(FLinked[I], FMasterValues[I]);
+  CDWriteDefaults(Self);
+  inherited DoOnNewRecord;
 end;
 
 procedure TCDMemTable.DoBeforePost;
@@ -1157,19 +1750,16 @@ end;
 
 { Os registros entram sem os eventos, que são de quem digita }
 procedure TCDMemTable.Append(ASource: TDataSet; ASettled: Boolean);
-var
-  WasFiltered: Boolean;
 begin
   CheckBrowseMode;
   DisableControls;
-  WasFiltered := Filtered;
   FCopying := True;
   FSettled := ASettled;
   try
-    Filtered := False;
+    ShowAll(True);
     CopyRecords(ASource, Self);
   finally
-    Filtered := WasFiltered;
+    ShowAll(False);
     FCopying := False;
     FSettled := False;
     EnableControls;
@@ -1353,7 +1943,6 @@ procedure TCDMemTable.SaveToFile(const AFileName: String);
 var
   Provisional: String;
   Store: TStore;
-  WasFiltered: Boolean;
 begin
   if State = dsInactive then
     Refuse('Abra ' + Name + ' antes de gravar em arquivo');
@@ -1364,13 +1953,12 @@ begin
     Store.CreateDataset;
     // O que um filtro esconde também é gravado
     DisableControls;
-    WasFiltered := Filtered;
     FCopying := True;
     try
-      Filtered := False;
+      ShowAll(True);
       CopyRecords(Self, Store);
     finally
-      Filtered := WasFiltered;
+      ShowAll(False);
       FCopying := False;
       EnableControls;
     end;

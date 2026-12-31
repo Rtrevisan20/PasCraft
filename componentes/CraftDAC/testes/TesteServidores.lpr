@@ -73,6 +73,7 @@ type
     procedure ValuesInTheCall;
     procedure FieldsOfTheForm;
     procedure SavesTheChangesOfAMemoryTable;
+    procedure SavesAnOrderWithItsItems;
   end;
 
   { TPostgreSQLTest }
@@ -150,6 +151,7 @@ begin
   Setup(Other);
   Q := TCDQuery.Create(nil);
   Q.Connection := C;
+  Drop('pc_item');
   Drop('pc_pessoa');
   Drop('pc_misto');
   Drop('pc_numero');
@@ -389,6 +391,90 @@ begin
   AssertEquals(3.0, Q.FieldByName('n').AsFloat);
   AssertEquals(2, Q.ExecSQL('update pc_misto set f = :f', [1.25]));
   AssertEquals(1, Q.ExecSQL('delete from pc_misto where id = :id', [2]));
+end;
+
+procedure TServerTest.SavesAnOrderWithItsItems;
+var
+  Failed: Boolean;
+  Items, Orders: TCDMemTable;
+  QItems: TCDQuery;
+  Source: TDataSource;
+
+  procedure Add(ATable: TCDMemTable; const AName: String);
+  begin
+    ATable.Append;
+    ATable.FieldByName('nome').AsString := AName;
+    ATable.Post;
+  end;
+
+  function Of_(const ACity: String): String;
+  begin
+    Result := Value('select count(*) from pc_item i join pc_cidade c on c.id = i.cidade where c.nome = '''
+      + ACity + '''');
+  end;
+
+begin
+  C.Execute('create table pc_item (id ' + KeyType + ' primary key, cidade integer not null, '
+    + 'nome varchar(20) not null unique, qtd integer, foreign key (cidade) references pc_cidade (id))');
+  C.Execute('insert into pc_item (cidade, nome) values (1, ''praia'')');
+  Orders := TCDMemTable.Create(nil);
+  Items := TCDMemTable.Create(nil);
+  QItems := TCDQuery.Create(nil);
+  Source := TDataSource.Create(nil);
+  try
+    QItems.Connection := C;
+    Q.Open('select * from pc_cidade order by id');
+    QItems.Open('select * from pc_item order by id');
+    Orders.CopyFrom(Q);
+    Orders.UpdateQuery := Q;
+    Items.CopyFrom(QItems);
+    Items.UpdateQuery := QItems;
+    Items.MasterFields := 'id';
+    Items.DetailFields := 'cidade';
+    Source.DataSet := Orders;
+    Items.MasterSource := Source;
+    Items.FieldByName('qtd').DefaultExpression := '5';
+    // Outra pessoa usou o próximo número
+    C.Execute('insert into pc_cidade (nome) values (''Outra'')');
+    Add(Orders, 'Olinda');
+    Add(Items, 'ladeira');
+    Add(Items, 'frevo');
+    Add(Orders, 'Caruaru');
+    Add(Items, 'feira');
+    Add(Items, 'praia');
+    Failed := False;
+    try
+      Orders.ApplyUpdates;
+    except
+      on E: ECDDatabaseError do
+        Failed := True;
+    end;
+    AssertTrue('nome repetido', Failed);
+    AssertFalse(C.InTransaction);
+    AssertEquals('nada ficou', '4', Value('select count(*) from pc_cidade'));
+    AssertEquals('1', Value('select count(*) from pc_item'));
+    AssertEquals('praia', Items.FieldByName('nome').AsString);
+    Items.Delete;
+    Orders.ApplyUpdates;
+    AssertFalse(C.InTransaction);
+    AssertEquals('2', Of_('Olinda'));
+    AssertEquals('1', Of_('Caruaru'));
+    AssertEquals('0', Of_('Outra'));
+    AssertEquals('15', Value('select sum(qtd) from pc_item'));
+    AssertEquals('Caruaru', Orders.FieldByName('nome').AsString);
+    AssertEquals('feira', Items.FieldByName('nome').AsString);
+    AssertEquals(Value('select id from pc_cidade where nome = ''Caruaru'''), Items.FieldByName('cidade').AsString);
+    AssertTrue(Orders.Locate('nome', 'Olinda', []));
+    Orders.Delete;
+    Orders.ApplyUpdates;
+    AssertEquals('2', Value('select count(*) from pc_item'));
+    AssertEquals(0, Orders.ChangeCount + Items.ChangeCount);
+  finally
+    Items.Free;
+    Orders.Free;
+    Source.Free;
+    QItems.Free;
+  end;
 end;
 
 procedure TServerTest.SavesTheChangesOfAMemoryTable;

@@ -57,6 +57,10 @@ type
     ['{6B0E6C1E-6C0B-4B0E-9C55-4C1F6F0A7D21}']
     // Grava todas, ou nenhuma
     procedure SaveChanges(AChanges: TCDChanges);
+    // Em volta das mudanças de várias tabelas, para valerem todas ou nenhuma
+    procedure BeginSave;
+    procedure EndSave(ASucceeded: Boolean);
+    function SaveConnection: TObject;
   end;
 
 function CDReadValue(AField: TField): TCDValue;
@@ -64,8 +68,14 @@ procedure CDWriteValue(AField: TField; const AValue: TCDValue);
 function CDSameValue(const A, B: TCDValue): Boolean;
 // Para mostrar em um conflito
 function CDShownValue(const AValue: TCDValue): Variant;
+{ Põe em um registro novo o DefaultExpression de cada campo ainda vazio. Pode ser um valor, como 1,
+  12.50, True, 2026-12-31 ou Ativo, ou então Date, Time e Now, que são os de agora. }
+procedure CDWriteDefaults(ADataSet: TDataSet);
 
 implementation
+
+uses
+  StrUtils, CraftDAC.Driver;
 
 const
   TextTypes = [ftString, ftFixedChar, ftWideString, ftFixedWideChar, ftMemo, ftWideMemo];
@@ -166,6 +176,123 @@ begin
     Result := UTF8Encode(UnicodeString(AValue.Data))
   else
     Result := AValue.Data;
+end;
+
+procedure WriteDefault(AField: TField);
+var
+  Format: TFormatSettings;
+  Moment: TDateTime;
+  Number: Double;
+  Quoted: Boolean;
+  Text, Word: String;
+  Whole: Int64;
+
+  // As duas maneiras de escrever: 2026-12-31 e a do Windows, como 31/12/2026
+  function ReadMoment: Boolean;
+  begin
+    Format := DefaultFormatSettings;
+    Format.DateSeparator := '-';
+    Format.TimeSeparator := ':';
+    Format.ShortDateFormat := 'yyyy-mm-dd';
+    Format.LongTimeFormat := 'hh:nn:ss';
+    if AField.DataType = ftTime then
+      Exit(TryStrToTime(Text, Moment, Format) or TryStrToTime(Text, Moment));
+    Result := TryStrToDate(Text, Moment, Format) or TryStrToDateTime(Text, Moment, Format)
+      or TryStrToDate(Text, Moment) or TryStrToDateTime(Text, Moment);
+  end;
+
+begin
+  Text := Trim(AField.DefaultExpression);
+  Quoted := (Length(Text) > 1) and (Text[1] = #39) and (Text[Length(Text)] = #39);
+  if Quoted then
+    Text := StringReplace(Copy(Text, 2, Length(Text) - 2), #39#39, #39, [rfReplaceAll]);
+  Word := UpperCase(Text);
+  if EndsStr('()', Word) then
+    Word := Trim(Copy(Word, 1, Length(Word) - 2));
+  if AField.DataType in TextTypes then
+  begin
+    AField.AsUnicodeString := UTF8Decode(Text);
+    Exit;
+  end;
+  if AField.DataType in DateTypes then
+  begin
+    case AnsiIndexStr(Word, ['DATE', 'CURRENT_DATE', 'NOW', 'CURRENT_TIMESTAMP', 'TIME', 'CURRENT_TIME']) of
+      0, 1: Moment := Date;
+      2, 3: Moment := Now;
+      4, 5: Moment := Time;
+    else
+      if not ReadMoment then
+        Moment := -1E9;
+    end;
+    if Moment > -1E9 then
+    begin
+      // Now serve também para um campo que guarda só o dia ou só a hora
+      if AField.DataType = ftDate then
+        Moment := Int(Moment)
+      else if AField.DataType = ftTime then
+        Moment := Frac(Moment);
+      AField.AsDateTime := Moment;
+      Exit;
+    end;
+  end
+  else if AField.DataType in WholeTypes then
+  begin
+    if TryStrToInt64(Text, Whole) then
+    begin
+      AField.AsLargeInt := Whole;
+      Exit;
+    end;
+  end
+  else if AField.DataType in [ftFloat, ftCurrency, ftBCD, ftFMTBcd] then
+  begin
+    Format := DefaultFormatSettings;
+    Format.DecimalSeparator := '.';
+    if TryStrToFloat(StringReplace(Text, ',', '.', []), Number, Format) then
+    begin
+      if AField.DataType = ftFloat then
+        AField.AsFloat := Number
+      else
+        AField.AsCurrency := Number;
+      Exit;
+    end;
+  end
+  else if AField.DataType = ftBoolean then
+  begin
+    // UpperCase não muda o "ã"
+    case AnsiIndexStr(Word, ['FALSE', '0', 'NÃO', 'NãO', 'NAO', 'TRUE', '1', 'SIM']) of
+      0..4: AField.AsBoolean := False;
+      5..7: AField.AsBoolean := True;
+    else
+      Word := '';
+    end;
+    if Word <> '' then
+      Exit;
+  end;
+  raise ECDDatabaseError.Create(ekOption, 'O valor inicial "' + AField.DefaultExpression + '", em '
+    + 'DefaultExpression do campo ' + AField.FieldName + ', não serve para um ' + AField.ClassName);
+end;
+
+procedure CDWriteDefaults(ADataSet: TDataSet);
+var
+  Field: TField;
+  I: Integer;
+  WasReadOnly: Boolean;
+begin
+  for I := 0 to ADataSet.Fields.Count - 1 do
+  begin
+    Field := ADataSet.Fields[I];
+    if (Trim(Field.DefaultExpression) = '') or not (Field.FieldKind in [fkData, fkInternalCalc])
+      or not Field.IsNull then
+      Continue;
+    // Só leitura é para quem digita
+    WasReadOnly := Field.ReadOnly;
+    Field.ReadOnly := False;
+    try
+      WriteDefault(Field);
+    finally
+      Field.ReadOnly := WasReadOnly;
+    end;
+  end;
 end;
 
 { TCDChanges }

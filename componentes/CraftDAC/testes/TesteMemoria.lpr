@@ -95,6 +95,47 @@ type
     procedure ManyChanges;
   end;
 
+  { TOrderTest }
+
+  // Um pedido com os itens dele, gravados juntos
+  TOrderTest = class(TTestCase)
+  private
+    C: TCDConnection;
+    Orders, Items: TCDMemTable;
+    QOrders, QItems: TCDQuery;
+    Source: TDataSource;
+    procedure AddItem(const AName: String);
+    procedure AddOrder(const AClient: String);
+    procedure Copy;
+    procedure Refused(const AText: String; AMethod: TRunMethod);
+    procedure Save;
+    procedure SaveItems;
+    procedure WrongMaster;
+    procedure WrongDetail;
+    procedure WrongPair;
+    procedure Circular;
+    // pedido=cliente:item,item;
+    function Saved: String;
+    function Shown: String;
+    procedure Tables;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure ShowsTheItemsOfTheOrder;
+    procedure SavesBothTogether;
+    procedure ATemporaryNumber;
+    procedure AnItemThatFails;
+    procedure DeletesAndCancels;
+    procedure KeepsTheFilter;
+    procedure ThreeLevels;
+    procedure SaysWhatIsMissing;
+    procedure FreedInAnyOrder;
+    procedure ComesFromAForm;
+    procedure InitialValues;
+    procedure InitialValuesOfAQuery;
+  end;
+
 procedure TMemTest.SetUp;
 begin
   FEvents := 0;
@@ -1233,6 +1274,558 @@ begin
   AssertEquals(1003, Q.RecordCount);
 end;
 
+{ TOrderTest }
+
+procedure TOrderTest.Tables;
+begin
+  C.Execute('drop table if exists item');
+  C.Execute('drop table if exists pedido');
+  C.Execute('create table pedido (id integer primary key autoincrement, cliente varchar(20) not null)');
+  C.Execute('create table item (id integer primary key autoincrement, '
+    + 'pedido_id integer not null references pedido(id), produto varchar(20) not null check (produto <> ''ruim''))');
+  C.Execute('insert into pedido values (1, ''Ana''), (2, ''Bia'')');
+  C.Execute('insert into item (pedido_id, produto) values (1, ''lápis''), (1, ''papel''), (2, ''mesa'')');
+end;
+
+procedure TOrderTest.SetUp;
+begin
+  C := TCDConnection.Create(nil);
+  C.DatabaseName := ':memory:';
+  C.Execute('pragma foreign_keys = on');
+  Tables;
+  QOrders := TCDQuery.Create(nil);
+  QOrders.Connection := C;
+  QOrders.SQL.Text := 'select * from pedido order by id';
+  QItems := TCDQuery.Create(nil);
+  QItems.Connection := C;
+  QItems.SQL.Text := 'select * from item order by id';
+  Orders := TCDMemTable.Create(nil);
+  Orders.Name := 'Pedidos';
+  Orders.UpdateQuery := QOrders;
+  Items := TCDMemTable.Create(nil);
+  Items.Name := 'Itens';
+  Items.UpdateQuery := QItems;
+  Source := TDataSource.Create(nil);
+  Source.DataSet := Orders;
+  Items.MasterSource := Source;
+  Items.MasterFields := 'id';
+  Items.DetailFields := 'pedido_id';
+  Copy;
+end;
+
+procedure TOrderTest.TearDown;
+begin
+  FreeAndNil(Orders);
+  FreeAndNil(Items);
+  FreeAndNil(Source);
+  FreeAndNil(QItems);
+  FreeAndNil(QOrders);
+  FreeAndNil(C);
+end;
+
+procedure TOrderTest.Copy;
+begin
+  QOrders.Close;
+  QOrders.Open;
+  QItems.Close;
+  QItems.Open;
+  Orders.CopyFrom(QOrders);
+  Items.CopyFrom(QItems);
+end;
+
+procedure TOrderTest.AddOrder(const AClient: String);
+begin
+  Orders.Append;
+  Orders.FieldByName('cliente').AsString := AClient;
+end;
+
+procedure TOrderTest.AddItem(const AName: String);
+begin
+  Items.Append;
+  Items.FieldByName('produto').AsString := AName;
+  Items.Post;
+end;
+
+procedure TOrderTest.Refused(const AText: String; AMethod: TRunMethod);
+begin
+  try
+    AMethod();
+  except
+    on E: ECDDatabaseError do
+    begin
+      AssertTrue(E.Message, Pos(AText, E.Message) > 0);
+      AssertFalse(C.InTransaction);
+      Exit;
+    end;
+  end;
+  Fail('Não recusou: ' + AText);
+end;
+
+procedure TOrderTest.Save;
+begin
+  Orders.ApplyUpdates;
+end;
+
+procedure TOrderTest.SaveItems;
+begin
+  Items.ApplyUpdates;
+end;
+
+procedure TOrderTest.WrongMaster;
+begin
+  Items.MasterFields := 'nada';
+end;
+
+procedure TOrderTest.WrongDetail;
+begin
+  Items.DetailFields := 'nada';
+end;
+
+procedure TOrderTest.WrongPair;
+begin
+  Items.MasterFields := 'id;cliente';
+end;
+
+procedure TOrderTest.Circular;
+begin
+  Orders.MasterSource := Source;
+end;
+
+function TOrderTest.Saved: String;
+var
+  R: TCDQuery;
+  Last: String;
+begin
+  Result := '';
+  Last := '';
+  R := TCDQuery.Create(nil);
+  try
+    R.Connection := C;
+    R.Open('select p.id || ''='' || p.cliente || '':'', i.produto from pedido p '
+      + 'left join item i on i.pedido_id = p.id order by p.id, i.id');
+    while not R.EOF do
+    begin
+      if R.Fields[0].AsString <> Last then
+      begin
+        if Last <> '' then
+          Result := Result + ';';
+        Last := R.Fields[0].AsString;
+        Result := Result + Last;
+      end
+      else
+        Result := Result + ',';
+      Result := Result + R.Fields[1].AsString;
+      R.Next;
+    end;
+  finally
+    R.Free;
+  end;
+end;
+
+function TOrderTest.Shown: String;
+begin
+  Result := '';
+  Orders.First;
+  while not Orders.EOF do
+  begin
+    if Result <> '' then
+      Result := Result + ';';
+    Result := Result + Orders.FieldByName('id').AsString + '=' + Orders.FieldByName('cliente').AsString + ':';
+    Items.First;
+    while not Items.EOF do
+    begin
+      if Items.BOF or (Result[Length(Result)] <> ':') then
+        if Result[Length(Result)] <> ':' then
+          Result := Result + ',';
+      Result := Result + Items.FieldByName('produto').AsString;
+      Items.Next;
+    end;
+    Orders.Next;
+  end;
+end;
+
+procedure TOrderTest.ShowsTheItemsOfTheOrder;
+begin
+  AssertEquals('1=Ana:lápis,papel;2=Bia:mesa', Shown);
+  AssertEquals(0, Items.ChangeCount);
+  AddItem('cadeira');
+  AssertEquals(2, Items.FieldByName('pedido_id').AsInteger);
+  AssertEquals('1=Ana:lápis,papel;2=Bia:mesa,cadeira', Shown);
+  // O que se digitava é gravado ao mudar de pedido
+  Orders.First;
+  Items.Edit;
+  Items.FieldByName('produto').AsString := 'caneta';
+  Orders.Next;
+  AssertEquals('mesa', Items.FieldByName('produto').AsString);
+  AssertEquals('1=Ana:caneta,papel;2=Bia:mesa,cadeira', Shown);
+  Orders.Close;
+  AssertTrue('sem pedido não há itens', Items.IsEmpty);
+end;
+
+procedure TOrderTest.SavesBothTogether;
+begin
+  // Outra pessoa usou os números 3 e 4: os de cá não valem
+  C.Execute('insert into pedido values (3, ''X''), (4, ''Y'')');
+  AddOrder('Caio');
+  // O item grava o pedido que estava sendo digitado
+  AddItem('livro');
+  AssertEquals(Ord(dsBrowse), Ord(Orders.State));
+  AddItem('capa');
+  AddOrder('Duda');
+  AddItem('copo');
+  Orders.First;
+  AddItem('régua');
+  Orders.Last;
+  Orders.ApplyUpdates;
+  AssertEquals('1=Ana:lápis,papel,régua;2=Bia:mesa;3=X:;4=Y:;5=Caio:livro,capa;6=Duda:copo', Saved);
+  AssertEquals('Duda', Orders.FieldByName('cliente').AsString);
+  AssertEquals('copo', Items.FieldByName('produto').AsString);
+  AssertEquals('1=Ana:lápis,papel,régua;2=Bia:mesa;5=Caio:livro,capa;6=Duda:copo', Shown);
+  AssertEquals(0, Orders.ChangeCount + Items.ChangeCount);
+  // Só os itens mudaram
+  Orders.Last;
+  AddItem('prato');
+  Orders.ApplyUpdates;
+  AssertEquals('1=Ana:lápis,papel,régua;2=Bia:mesa;3=X:;4=Y:;5=Caio:livro,capa;6=Duda:copo,prato', Saved);
+  Items.Delete;
+  Items.ApplyUpdates;
+  AssertEquals('1=Ana:lápis,papel,régua;2=Bia:mesa;3=X:;4=Y:;5=Caio:livro,capa;6=Duda:copo', Saved);
+end;
+
+procedure TOrderTest.ATemporaryNumber;
+
+  procedure FormField(AClass: TFieldClass; const AName: String);
+  var
+    F: TField;
+  begin
+    F := AClass.Create(QOrders);
+    F.FieldName := AName;
+    if F is TStringField then
+      F.Size := 20;
+    F.DataSet := QOrders;
+  end;
+
+begin
+  // Um inteiro comum, como o serial do PostgreSQL: a tabela não sabe que o banco o numera
+  QOrders.Close;
+  FormField(TLongintField, 'id');
+  FormField(TStringField, 'cliente');
+  Copy;
+  AssertEquals(Ord(ftInteger), Ord(Orders.FieldByName('id').DataType));
+  AddOrder('Caio');
+  AssertEquals(-1, Orders.FieldByName('id').AsInteger);
+  AddItem('livro');
+  AddOrder('Duda');
+  AddItem('copo');
+  // Quem dá o número é a pessoa
+  AddOrder('Eva');
+  Orders.FieldByName('id').AsInteger := 50;
+  AddItem('faca');
+  Orders.ApplyUpdates;
+  AssertEquals('1=Ana:lápis,papel;2=Bia:mesa;3=Caio:livro;4=Duda:copo;50=Eva:faca', Saved);
+  AssertEquals(Saved, Shown);
+end;
+
+procedure TOrderTest.AnItemThatFails;
+begin
+  AddOrder('Caio');
+  AddItem('livro');
+  AddOrder('Duda');
+  AddItem('copo');
+  AddItem('ruim');
+  AddItem('prato');
+  AddOrder('Eva');
+  Orders.First;
+  Refused('regra da tabela', @Save);
+  AssertEquals('nada foi gravado', '1=Ana:lápis,papel;2=Bia:mesa', Saved);
+  AssertEquals('no pedido do erro', 'Duda', Orders.FieldByName('cliente').AsString);
+  AssertEquals('no item do erro', 'ruim', Items.FieldByName('produto').AsString);
+  AssertEquals(3, Orders.ChangeCount);
+  AssertEquals(4, Items.ChangeCount);
+  Items.Edit;
+  Items.FieldByName('produto').AsString := 'garfo';
+  Items.Post;
+  Orders.ApplyUpdates;
+  AssertEquals('1=Ana:lápis,papel;2=Bia:mesa;3=Caio:livro;4=Duda:copo,garfo,prato;5=Eva:', Saved);
+  AssertEquals(Saved, Shown);
+end;
+
+procedure TOrderTest.DeletesAndCancels;
+begin
+  Orders.Delete;
+  AssertEquals('os itens saem junto', 2, Items.ChangeCount);
+  AssertEquals('2=Bia:mesa', Shown);
+  AddOrder('Caio');
+  AddItem('livro');
+  Orders.CancelUpdates;
+  AssertEquals(0, Orders.ChangeCount + Items.ChangeCount);
+  AssertTrue(Orders.Locate('id', 1, []));
+  AssertEquals(2, Orders.RecordCount);
+  AssertEquals('lápis', Items.FieldByName('produto').AsString);
+  Orders.Delete;
+  Orders.ApplyUpdates;
+  AssertEquals('2=Bia:mesa', Saved);
+  // Um pedido novo que foi apagado não deixa itens para trás
+  AddOrder('Caio');
+  AddItem('livro');
+  Orders.Delete;
+  AssertEquals(0, Orders.ChangeCount + Items.ChangeCount);
+end;
+
+procedure TOrderTest.KeepsTheFilter;
+begin
+  Items.Filter := 'produto = ''papel''';
+  AssertEquals('ainda não vale', '1=Ana:lápis,papel;2=Bia:mesa', Shown);
+  Items.Filtered := True;
+  AssertEquals('1=Ana:papel;2=Bia:', Shown);
+  Orders.First;
+  AddOrder('Caio');
+  AddItem('livro');
+  Orders.ApplyUpdates;
+  AssertTrue(Items.Filtered);
+  AssertEquals('1=Ana:papel;2=Bia:;3=Caio:', Shown);
+  // Apagar o pedido leva também os que o filtro escondia
+  Orders.First;
+  Orders.Delete;
+  Orders.ApplyUpdates;
+  Items.Filtered := False;
+  AssertEquals('2=Bia:mesa;3=Caio:livro', Shown);
+  AssertEquals(Shown, Saved);
+  Items.MasterSource := nil;
+  AssertEquals(2, Items.RecordCount);
+  Items.First;
+  Items.Next;
+  AssertEquals('livro', Items.FieldByName('produto').AsString);
+end;
+
+procedure TOrderTest.ThreeLevels;
+var
+  Notes: TCDMemTable;
+  QNotes: TCDQuery;
+  Link: TDataSource;
+begin
+  C.Execute('create table nota (id integer primary key autoincrement, item_id integer not null '
+    + 'references item(id), texto varchar(20))');
+  C.Execute('insert into nota (item_id, texto) values (1, ''antiga'')');
+  Notes := TCDMemTable.Create(nil);
+  QNotes := TCDQuery.Create(nil);
+  Link := TDataSource.Create(nil);
+  try
+    QNotes.Connection := C;
+    QNotes.Open('select * from nota');
+    Link.DataSet := Items;
+    Notes.CopyFrom(QNotes);
+    Notes.UpdateQuery := QNotes;
+    Notes.MasterFields := 'id';
+    Notes.DetailFields := 'item_id';
+    Notes.MasterSource := Link;
+    AssertEquals('antiga', Notes.FieldByName('texto').AsString);
+    AddOrder('Caio');
+    AddItem('livro');
+    AddItem('capa');
+    Notes.Append;
+    Notes.FieldByName('texto').AsString := 'azul';
+    Orders.ApplyUpdates;
+    QNotes.Open('select p.cliente, i.produto from nota n join item i on i.id = n.item_id '
+      + 'join pedido p on p.id = i.pedido_id where n.texto = ''azul''');
+    AssertEquals('Caio', QNotes.Fields[0].AsString);
+    AssertEquals('capa', QNotes.Fields[1].AsString);
+    QNotes.Close;
+    QNotes.SQL.Text := 'select * from nota';
+    Orders.First;
+    Orders.Delete;
+    Orders.ApplyUpdates;
+    QNotes.Open('select * from nota');
+    AssertEquals(1, QNotes.RecordCount);
+  finally
+    Notes.Free;
+    Link.Free;
+    QNotes.Free;
+  end;
+end;
+
+procedure TOrderTest.SaysWhatIsMissing;
+var
+  Other: TCDConnection;
+begin
+  AddOrder('Caio');
+  AddItem('livro');
+  Refused('Pedidos.ApplyUpdates', @SaveItems);
+  Items.UpdateQuery := nil;
+  Refused('UpdateQuery de Itens', @Save);
+  Items.UpdateQuery := Orders;
+  Refused('Pedidos não é um deles', @Save);
+  Other := TCDConnection.Create(nil);
+  try
+    Items.UpdateQuery := QItems;
+    QItems.Close;
+    QItems.Connection := Other;
+    Refused('a mesma conexão', @Save);
+    QItems.Connection := C;
+  finally
+    Other.Free;
+  end;
+  Refused('não tem o campo "nada"', @WrongMaster);
+  Items.MasterFields := 'id';
+  Refused('não tem o campo "nada"', @WrongDetail);
+  Items.DetailFields := 'pedido_id';
+  Refused('cada campo de MasterFields', @WrongPair);
+  Items.MasterFields := 'id';
+  Refused('a própria Pedidos', @Circular);
+  // Trocar só os pedidos mantém os itens ligados
+  Orders.CancelUpdates;
+  QOrders.Close;
+  QOrders.Open;
+  Orders.CopyFrom(QOrders);
+  AssertEquals('1=Ana:lápis,papel;2=Bia:mesa', Shown);
+end;
+
+procedure TOrderTest.FreedInAnyOrder;
+begin
+  AddOrder('Caio');
+  AddItem('livro');
+  FreeAndNil(Orders);
+  AssertTrue(Items.IsEmpty);
+  FreeAndNil(Source);
+  AssertNull(Items.MasterSource);
+  Items.First;
+  AssertEquals('lápis', Items.FieldByName('produto').AsString);
+  FreeAndNil(QItems);
+  AssertNull(Items.UpdateQuery);
+end;
+
+// Os itens vêm no formulário antes dos pedidos, e tudo já aberto
+procedure TOrderTest.ComesFromAForm;
+const
+  Form =
+    'object Janela: TDataModule'#10
+    + 'object Itens: TCDMemTable'#10'Active = True'#10'FieldDefs = <item'#10'Name = ''pedido_id'''#10
+    + 'DataType = ftInteger'#10'end item'#10'Name = ''qtd'''#10'DataType = ftInteger'#10'end>'#10
+    + 'MasterSource = Fonte'#10'MasterFields = ''id'''#10'DetailFields = ''pedido_id'''#10
+    + 'UpdateQuery = Consulta'#10
+    + 'object ItensPedido: TLongintField'#10'FieldName = ''pedido_id'''#10'end'#10
+    + 'object ItensQtd: TLongintField'#10'FieldName = ''qtd'''#10'DefaultExpression = ''3'''#10'end'#10'end'#10
+    + 'object Fonte: TDataSource'#10'DataSet = Pedidos'#10'end'#10
+    + 'object Pedidos: TCDMemTable'#10'Active = True'#10'FieldDefs = <item'#10'Name = ''id'''#10
+    + 'DataType = ftInteger'#10'end>'#10'end'#10
+    + 'object Consulta: TCDQuery'#10'end'#10'end'#10;
+var
+  Binary: TMemoryStream;
+  Items_, Orders_: TCDMemTable;
+  Module: TDataModule;
+  Text: TStringStream;
+begin
+  RegisterClasses([TCDMemTable, TCDQuery, TDataSource, TLongintField]);
+  Module := TDataModule.CreateNew(nil);
+  Binary := TMemoryStream.Create;
+  Text := TStringStream.Create(Form);
+  try
+    ObjectTextToBinary(Text, Binary);
+    Binary.Position := 0;
+    Binary.ReadComponent(Module);
+    Items_ := Module.FindComponent('Itens') as TCDMemTable;
+    Orders_ := Module.FindComponent('Pedidos') as TCDMemTable;
+    AssertTrue(Items_.Active and Orders_.Active);
+    AssertTrue(Items_.UpdateQuery = Module.FindComponent('Consulta'));
+    Orders_.AppendRecord([10]);
+    Orders_.AppendRecord([20]);
+    Items_.Append;
+    AssertEquals(20, Items_.FieldByName('pedido_id').AsInteger);
+    AssertEquals(3, Items_.FieldByName('qtd').AsInteger);
+    Items_.Post;
+    Orders_.First;
+    AssertTrue(Items_.IsEmpty);
+    Orders_.Last;
+    AssertEquals(1, Items_.RecordCount);
+  finally
+    Text.Free;
+    Binary.Free;
+    Module.Free;
+  end;
+end;
+
+procedure TOrderTest.InitialValues;
+
+  procedure Expect(ATable: TDataSet; const AField, AText, AValue: String);
+  begin
+    ATable.FieldByName(AField).DefaultExpression := AText;
+    ATable.Append;
+    AssertEquals(AField + ' ' + AText, AValue, ATable.FieldByName(AField).AsString);
+    ATable.Cancel;
+    ATable.FieldByName(AField).DefaultExpression := '';
+  end;
+
+var
+  T: TCDMemTable;
+  Bad: Boolean;
+begin
+  T := TCDMemTable.Create(nil);
+  try
+    T.FieldDefs.Add('t', ftString, 20);
+    T.FieldDefs.Add('n', ftInteger);
+    T.FieldDefs.Add('v', ftCurrency);
+    T.FieldDefs.Add('f', ftFloat);
+    T.FieldDefs.Add('b', ftBoolean);
+    T.FieldDefs.Add('d', ftDate);
+    T.FieldDefs.Add('h', ftTime);
+    T.FieldDefs.Add('dt', ftDateTime);
+    T.Open;
+    Expect(T, 't', 'Situação', 'Situação');
+    Expect(T, 't', '''entre '' aspas''', 'entre '' aspas');
+    Expect(T, 't', 'Date', 'Date');
+    Expect(T, 'n', ' 1 ', '1');
+    Expect(T, 'v', '12.50', CurrToStr(12.5));
+    Expect(T, 'v', '12,50', CurrToStr(12.5));
+    Expect(T, 'f', '-0.25', FloatToStr(-0.25));
+    Expect(T, 'b', 'True', 'True');
+    Expect(T, 'b', 'não', 'False');
+    Expect(T, 'd', 'Date', DateToStr(Date));
+    Expect(T, 'd', 'now()', DateToStr(Date));
+    Expect(T, 'd', '2026-12-31', DateToStr(EncodeDate(2026, 12, 31)));
+    Expect(T, 'd', DateToStr(EncodeDate(2026, 12, 31)), DateToStr(EncodeDate(2026, 12, 31)));
+    Expect(T, 'dt', 'Date', DateToStr(Date));
+    Expect(T, 'dt', '2026-12-31 14:30:00', DateTimeToStr(EncodeDate(2026, 12, 31) + EncodeTime(14, 30, 0, 0)));
+    T.FieldByName('dt').DefaultExpression := 'Now';
+    T.FieldByName('h').DefaultExpression := 'Time';
+    T.FieldByName('n').DefaultExpression := '7';
+    T.FieldByName('n').ReadOnly := True;
+    T.Append;
+    AssertEquals(Now, T.FieldByName('dt').AsDateTime, 5 / 86400);
+    AssertEquals(Frac(Now), T.FieldByName('h').AsDateTime, 5 / 86400);
+    AssertEquals(7, T.FieldByName('n').AsInteger);
+    T.Post;
+    // Só vale em um registro novo
+    T.Edit;
+    T.FieldByName('dt').Clear;
+    T.Post;
+    AssertTrue(T.FieldByName('dt').IsNull);
+    T.FieldByName('d').DefaultExpression := 'amanhã';
+    Bad := False;
+    try
+      T.Append;
+    except
+      on E: ECDDatabaseError do
+        Bad := Pos('"amanhã"', E.Message) > 0;
+    end;
+    AssertTrue('o erro diz qual é', Bad);
+  finally
+    T.Free;
+  end;
+  // Em um registro copiado, vazio continua vazio
+  Orders.FieldByName('cliente').DefaultExpression := 'Balcão';
+  Orders.Append;
+  AssertEquals('Balcão', Orders.FieldByName('cliente').AsString);
+  Orders.Cancel;
+end;
+
+procedure TOrderTest.InitialValuesOfAQuery;
+begin
+  QOrders.FieldByName('cliente').DefaultExpression := 'Balcão';
+  QOrders.Append;
+  QOrders.Post;
+  AssertEquals('1=Ana:lápis,papel;2=Bia:mesa;3=Balcão:', Saved);
+end;
+
 var
   Runner: TTestRunner;
 begin
@@ -1242,6 +1835,7 @@ begin
   RegisterClass(TCDMemTable);
   RegisterTest(TMemTest);
   RegisterTest(TSaveTest);
+  RegisterTest(TOrderTest);
   Runner := TTestRunner.Create(nil);
   Runner.Initialize;
   Runner.Run;

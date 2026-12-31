@@ -61,6 +61,9 @@ type
     procedure CheckFormFields;
     procedure MarkKey;
     procedure SaveChanges(AChanges: TCDChanges);
+    procedure BeginSave;
+    procedure EndSave(ASucceeded: Boolean);
+    function SaveConnection: TObject;
     procedure Ready;
     procedure SetValues(const AValues: array of Variant);
     procedure SetConnection(AValue: TCDConnection);
@@ -86,6 +89,7 @@ type
     procedure DoAfterPost; override;
     procedure InternalOpen; override;
     procedure DoAfterRefresh; override;
+    procedure DoOnNewRecord; override;
     procedure InternalRefresh; override;
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     procedure OpenCursor(InfoQuery: Boolean); override;
@@ -847,6 +851,33 @@ begin
   Conflict.Free;
 end;
 
+procedure TCDQuery.DoOnNewRecord;
+begin
+  if not IsInternal then
+    CDWriteDefaults(Self);
+  inherited DoOnNewRecord;
+end;
+
+function TCDQuery.SaveConnection: TObject;
+begin
+  Result := FConnection;
+end;
+
+procedure TCDQuery.BeginSave;
+begin
+  if FConnection = nil then
+    raise ECDDatabaseError.Create(ekOption, 'Informe a conexão em Connection de ' + Name);
+  FConnection.StartTransaction;
+end;
+
+procedure TCDQuery.EndSave(ASucceeded: Boolean);
+begin
+  if ASucceeded then
+    FConnection.Commit
+  else if FConnection.InTransaction then
+    FConnection.Rollback;
+end;
+
 { As mudanças de um TCDMemTable, uma a uma pela chave primária, na tabela do SQL desta consulta. Os
   registros dela não mudam }
 procedure TCDQuery.SaveChanges(AChanges: TCDChanges);
@@ -991,7 +1022,7 @@ var
       begin
         Value := Change.After[Columns[I]];
         // Um número que a tabela deu fica para o banco dar
-        if Value.IsNull or (I < KeyCount) and (Change.GivenID > 0) and VarIsOrdinal(Value.Data)
+        if Value.IsNull or (I < KeyCount) and (Change.GivenID <> 0) and VarIsOrdinal(Value.Data)
           and (Value.Data = Change.GivenID) then
           Continue;
         CDWriteValue(Row.Fields[I], Value);
