@@ -6,7 +6,7 @@ program PasCraftDBTool;
   Fala com o banco no lugar da IDE: um servidor que não responde trava só este programa, e a IDE
   pode encerrá-lo. Lê um pedido em JSON da entrada, responde em JSON na saída e termina.
 
-    connection  o TPcConnection, no texto do .lfm
+    connection  o TCDConnection, no texto do .lfm
     set         propriedades a trocar antes de abrir: nome e texto
     cmd         "test", "tables" ou "query"
     sql, params, limit  só em "query"
@@ -15,8 +15,8 @@ program PasCraftDBTool;
 }
 
 uses
-  Classes, SysUtils, StrUtils, TypInfo, DB, sqldb, fpjson, jsonparser, PasCraftDBDriver,
-  PasCraftDBSQLite, PasCraftDB;
+  Classes, SysUtils, StrUtils, TypInfo, DB, sqldb, fpjson, jsonparser, CraftDAC.Driver,
+  CraftDAC.SQLite, CraftDAC.DB;
 
 const
   MaxText = 200;
@@ -51,7 +51,7 @@ begin
   end;
   Info := GetPropInfo(AObject, AName);
   if Info = nil then
-    raise EPcDatabaseError.Create(ekOption, 'Propriedade desconhecida: ' + AName);
+    raise ECDDatabaseError.Create(ekOption, 'Propriedade desconhecida: ' + AName);
   case Info^.PropType^.Kind of
     tkInteger: SetOrdProp(AObject, Info, StrToInt(Trim(AValue)));
     tkEnumeration, tkBool: SetEnumProp(AObject, Info, AValue);
@@ -60,7 +60,7 @@ begin
   end;
 end;
 
-procedure ReadConnection(AConnection: TPcConnection; const AText: String);
+procedure ReadConnection(AConnection: TCDConnection; const AText: String);
 var
   Binary: TMemoryStream;
   Events: TReaderEvents;
@@ -185,24 +185,24 @@ begin
   Result := TJSONString.Create(Text);
 end;
 
-procedure Query(AConnection: TPcConnection; ARequest, AReply: TJSONObject);
+procedure Query(AConnection: TCDConnection; ARequest, AReply: TJSONObject);
 var
   Columns, Row, Rows: TJSONArray;
   I, Limit: Integer;
   Missing: TJSONArray;
-  Q: TPcQuery;
+  Q: TCDQuery;
   Values: TJSONObject;
   Word: String;
 begin
-  Q := TPcQuery.Create(nil);
+  Q := TCDQuery.Create(nil);
   try
     Q.Connection := AConnection;
     Q.SQL.Text := ARequest.Get('sql', '');
     Word := FirstWord(Q.SQL.Text);
     if Word = '' then
-      raise EPcDatabaseError.Create(ekSQL, 'Escreva um comando SQL');
+      raise ECDDatabaseError.Create(ekSQL, 'Escreva um comando SQL');
     if AnsiIndexStr(Word, Allowed) < 0 then
-      raise EPcDatabaseError.Create(ekSQL, 'O teste não executa ' + Word
+      raise ECDDatabaseError.Create(ekSQL, 'O teste não executa ' + Word
         + ', porque nem todo banco consegue desfazer esse comando. No programa ele funciona');
     Values := ARequest.Get('params', TJSONObject(nil));
     Missing := TJSONArray.Create;
@@ -254,9 +254,9 @@ begin
   end;
 end;
 
-procedure Tables(AConnection: TPcConnection; AReply: TJSONObject);
+procedure Tables(AConnection: TCDConnection; AReply: TJSONObject);
 const
-  Queries: array[TPcDatabaseKind] of String = (
+  Queries: array[TCDDatabaseKind] of String = (
     'select m.name, p.name from sqlite_master m join pragma_table_info(m.name) p '
       + 'where m.type in (''table'', ''view'') and m.name not like ''sqlite_%'' order by m.name, p.cid',
     'select case when table_schema = current_schema() then '''' else table_schema || ''.'' end '
@@ -270,13 +270,13 @@ const
 var
   Columns, List: TJSONArray;
   Last: String;
-  Q: TPcQuery;
+  Q: TCDQuery;
 begin
   List := TJSONArray.Create;
   AReply.Add('tables', List);
   Columns := nil;
   Last := '';
-  Q := TPcQuery.Create(nil);
+  Q := TCDQuery.Create(nil);
   try
     Q.Connection := AConnection;
     Q.SQL.Text := Queries[AConnection.Database];
@@ -316,11 +316,11 @@ end;
 procedure Run(ARequest, AReply: TJSONObject);
 var
   Changes: TJSONObject;
-  Connection: TPcConnection;
+  Connection: TCDConnection;
   I: Integer;
   Start: QWord;
 begin
-  Connection := TPcConnection.Create(nil);
+  Connection := TCDConnection.Create(nil);
   try
     ReadConnection(Connection, ARequest.Get('connection', ''));
     Changes := ARequest.Get('set', TJSONObject(nil));
@@ -331,7 +331,7 @@ begin
     begin
       // Testar não cria o banco nem muda como o arquivo dele funciona
       if Connection.SQLite.CreateIfMissing and not FileExists(Connection.DatabaseName) then
-        raise EPcDatabaseError.Create(ekConnection, 'O arquivo ainda não existe. O programa vai criá-lo');
+        raise ECDDatabaseError.Create(ekConnection, 'O arquivo ainda não existe. O programa vai criá-lo');
       Connection.SQLite.CreateIfMissing := False;
       Connection.SQLite.Journal := sjKeep;
     end;

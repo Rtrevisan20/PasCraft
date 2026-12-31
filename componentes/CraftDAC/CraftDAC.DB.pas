@@ -1,9 +1,9 @@
-unit PasCraftDB;
+unit CraftDAC.DB;
 
 {$mode objfpc}{$H+}
 
 {
-  Os componentes de banco de dados: TPcConnection e TPcQuery.
+  Os componentes de banco de dados: TCDConnection e TCDQuery.
 
   Fora de uma transação, cada comando é confirmado na hora. Entre StartTransaction e Commit nada é
   confirmado, e uma transação dentro da outra vira um ponto de retorno.
@@ -18,34 +18,34 @@ unit PasCraftDB;
 interface
 
 uses
-  Classes, SysUtils, Variants, DB, BufDataset, sqldb, PasCraftDBDriver, PasCraftDBSQLite,
-  PasCraftDBServers;
+  Classes, SysUtils, Variants, DB, BufDataset, sqldb, CraftDAC.Driver, CraftDAC.SQLite,
+  CraftDAC.Servers;
 
 type
   // dkMySQL serve também para o MariaDB
-  TPcDatabaseKind = (dkSQLite, dkPostgreSQL, dkFirebird, dkMySQL);
+  TCDDatabaseKind = (dkSQLite, dkPostgreSQL, dkFirebird, dkMySQL);
 
-  TPcConnection = class;
-  TPcLogEvent = procedure(Sender: TObject; const ASQL: String) of object;
+  TCDConnection = class;
+  TCDLogEvent = procedure(Sender: TObject; const ASQL: String) of object;
 
-  // caStop não grava nada e gera EPcConflictError. caKeepMine grava por cima.
+  // caStop não grava nada e gera ECDConflictError. caKeepMine grava por cima.
   // caKeepTheirs desiste da minha mudança e fica com o que está no banco.
-  TPcConflictAction = (caStop, caKeepMine, caKeepTheirs);
-  TPcConflictEvent = procedure(Sender: TObject; AConflict: EPcConflictError;
-    var AAction: TPcConflictAction) of object;
+  TCDConflictAction = (caStop, caKeepMine, caKeepTheirs);
+  TCDConflictEvent = procedure(Sender: TObject; AConflict: ECDConflictError;
+    var AAction: TCDConflictAction) of object;
 
-  { TPcQuery }
+  { TCDQuery }
 
-  TPcQuery = class(TSQLQuery)
+  TCDQuery = class(TSQLQuery)
   private
     FCachedUpdates, FDetectConflicts, FSaved, FWantActive: Boolean;
     {$IF FPC_FULLVERSION < 30204}
     FFailure: Exception;
     {$ENDIF}
-    FConnection: TPcConnection;
+    FConnection: TCDConnection;
     // As chaves que o banco deu nesta gravação
     FGenerated: array of Variant;
-    FOnConflict: TPcConflictEvent;
+    FOnConflict: TCDConflictEvent;
     // A chave que o banco preenche sozinho: um só campo, inteiro
     function KeyField: TField;
     // Diz se ainda é preciso gravar
@@ -56,7 +56,7 @@ type
     procedure TakeTheirs(ACurrent: TDataSet);
     procedure Bind;
     procedure Ready;
-    procedure SetConnection(AValue: TPcConnection);
+    procedure SetConnection(AValue: TCDConnection);
   protected
     procedure ApplyRecUpdate(UpdateKind: TUpdateKind); override;
     {$IF FPC_FULLVERSION >= 30204}
@@ -90,8 +90,8 @@ type
     property CachedUpdates: Boolean read FCachedUpdates write FCachedUpdates default False;
     // Desligado, quem grava por último vence, sem aviso
     property DetectConflicts: Boolean read FDetectConflicts write FDetectConflicts default True;
-    property OnConflict: TPcConflictEvent read FOnConflict write FOnConflict;
-    property Connection: TPcConnection read FConnection write SetConnection;
+    property OnConflict: TCDConflictEvent read FOnConflict write FOnConflict;
+    property Connection: TCDConnection read FConnection write SetConnection;
     { Só para uma consulta de detalhe: os parâmetros do SQL vêm do registro atual da principal.
       Para mostrar esta consulta em uma grade, use DataSet do TDataSource. }
     property MasterSource: TDataSource read GetMasterSource write SetMasterSource;
@@ -100,21 +100,21 @@ type
     property DataSource stored False;
   end;
 
-  { TPcConnection }
+  { TCDConnection }
 
-  TPcConnection = class(TComponent)
+  TCDConnection = class(TComponent)
   private
-    FDatabase: TPcDatabaseKind;
-    FDriver: TPcDriver;
+    FDatabase: TCDDatabaseKind;
+    FDriver: TCDDriver;
     FLevel: Integer;
     FNative: TSQLConnection;
     FOnConnectionLost: TNotifyEvent;
-    FOnLog: TPcLogEvent;
+    FOnLog: TCDLogEvent;
     FQueries: TFPList;
     FSavePassword: Boolean;
-    FServer: TPcServerOptions;
-    FSettings: TPcSettings;
-    FSQLite: TPcSQLiteOptions;
+    FServer: TCDServerOptions;
+    FSettings: TCDSettings;
+    FSQLite: TCDSQLiteOptions;
     FTransaction: TSQLTransaction;
     FWantConnected: Boolean;
     procedure CheckClosed(const AProperty: String);
@@ -123,14 +123,14 @@ type
     function GetConnected: Boolean;
     procedure NativeLog(Sender: TSQLConnection; EventType: TDBEventType; const Msg: String);
     procedure SetConnected(AValue: Boolean);
-    procedure SetDatabase(AValue: TPcDatabaseKind);
+    procedure SetDatabase(AValue: TCDDatabaseKind);
     procedure SetDatabaseName(const AValue: String);
     procedure SetHostName(const AValue: String);
-    procedure SetOnLog(AValue: TPcLogEvent);
+    procedure SetOnLog(AValue: TCDLogEvent);
     procedure SetPassword(const AValue: String);
     procedure SetPort(AValue: Integer);
-    procedure SetServer(AValue: TPcServerOptions);
-    procedure SetSQLite(AValue: TPcSQLiteOptions);
+    procedure SetServer(AValue: TCDServerOptions);
+    procedure SetSQLite(AValue: TCDSQLiteOptions);
     procedure SetUserName(const AValue: String);
   protected
     procedure Loaded; override;
@@ -156,7 +156,7 @@ type
     // 0 fora de uma transação, 1 dentro dela, 2 ou mais nos pontos de retorno
     property TransactionLevel: Integer read FLevel;
   published
-    property Database: TPcDatabaseKind read FDatabase write SetDatabase default dkSQLite;
+    property Database: TCDDatabaseKind read FDatabase write SetDatabase default dkSQLite;
     property DatabaseName: String read FSettings.DatabaseName write SetDatabaseName;
     property HostName: String read FSettings.HostName write SetHostName;
     property Port: Integer read FSettings.Port write SetPort default 0;
@@ -164,14 +164,14 @@ type
     // Só vai para o formulário com SavePassword ligado, e em texto aberto
     property Password: String read FSettings.Password write SetPassword stored FSavePassword;
     property SavePassword: Boolean read FSavePassword write FSavePassword default False;
-    property SQLite: TPcSQLiteOptions read FSQLite write SetSQLite;
+    property SQLite: TCDSQLiteOptions read FSQLite write SetSQLite;
     // Para PostgreSQL, Firebird e MySQL
-    property Server: TPcServerOptions read FServer write SetServer;
+    property Server: TCDServerOptions read FServer write SetServer;
     // No designer só fica anotado: abrir a conexão ali é sempre um pedido à parte
     property Connected: Boolean read GetConnected write SetConnected default False;
     // O servidor parou de responder. Feche e abra de novo para voltar a usar.
     property OnConnectionLost: TNotifyEvent read FOnConnectionLost write FOnConnectionLost;
-    property OnLog: TPcLogEvent read FOnLog write SetOnLog;
+    property OnLog: TCDLogEvent read FOnLog write SetOnLog;
   end;
 
 implementation
@@ -180,9 +180,9 @@ implementation
 // Um método que outra classe ou um evento define nem sempre usa todos os parâmetros
 {$WARN 5024 OFF}
 
-{ TPcQuery }
+{ TCDQuery }
 
-constructor TPcQuery.Create(AOwner: TComponent);
+constructor TCDQuery.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   // Traz tudo de uma vez e continua aberta depois do Commit, para não prender o banco
@@ -191,13 +191,13 @@ begin
   FDetectConflicts := True;
 end;
 
-destructor TPcQuery.Destroy;
+destructor TCDQuery.Destroy;
 begin
   SetConnection(nil);
   inherited Destroy;
 end;
 
-procedure TPcQuery.Bind;
+procedure TCDQuery.Bind;
 begin
   if FConnection = nil then
   begin
@@ -211,7 +211,7 @@ begin
   end;
 end;
 
-procedure TPcQuery.SetConnection(AValue: TPcConnection);
+procedure TCDQuery.SetConnection(AValue: TCDConnection);
 begin
   if AValue = FConnection then
     Exit;
@@ -230,43 +230,43 @@ begin
   Bind;
 end;
 
-procedure TPcQuery.Notification(AComponent: TComponent; Operation: TOperation);
+procedure TCDQuery.Notification(AComponent: TComponent; Operation: TOperation);
 begin
   inherited Notification(AComponent, Operation);
   if (Operation = opRemove) and (AComponent = FConnection) then
     SetConnection(nil);
 end;
 
-function TPcQuery.IsInternal: Boolean;
+function TCDQuery.IsInternal: Boolean;
 begin
   Result := (FConnection = nil) and (Database <> nil);
 end;
 
-procedure TPcQuery.Ready;
+procedure TCDQuery.Ready;
 begin
   if IsInternal then
     Exit;
   if FConnection = nil then
-    raise EPcDatabaseError.Create(ekOption, 'Informe a conexão em Connection');
+    raise ECDDatabaseError.Create(ekOption, 'Informe a conexão em Connection');
   if Trim(SQL.Text) = '' then
-    raise EPcDatabaseError.Create(ekOption, 'O SQL está vazio');
-  if PcHasSecondCommand(SQL.Text, FConnection.FDriver.BackslashEscapes) then
-    raise EPcDatabaseError.Create(ekSQL, 'Há mais de um comando no SQL. Execute um de cada vez',
+    raise ECDDatabaseError.Create(ekOption, 'O SQL está vazio');
+  if CDHasSecondCommand(SQL.Text, FConnection.FDriver.BackslashEscapes) then
+    raise ECDDatabaseError.Create(ekSQL, 'Há mais de um comando no SQL. Execute um de cada vez',
       0, '', SQL.Text);
   FConnection.Open;
 end;
 
-function TPcQuery.GetMasterSource: TDataSource;
+function TCDQuery.GetMasterSource: TDataSource;
 begin
   Result := DataSource;
 end;
 
-procedure TPcQuery.SetMasterSource(AValue: TDataSource);
+procedure TCDQuery.SetMasterSource(AValue: TDataSource);
 begin
   DataSource := AValue;
 end;
 
-procedure TPcQuery.ChooseActive(AValue: Boolean);
+procedure TCDQuery.ChooseActive(AValue: Boolean);
 begin
   // Fora de SetActive, que também é chamado ao trocar a conexão e perderia a escolha
   if csDesigning in ComponentState then
@@ -275,7 +275,7 @@ begin
     SetActive(AValue);
 end;
 
-function TPcQuery.GetActive: Boolean;
+function TCDQuery.GetActive: Boolean;
 begin
   if csDesigning in ComponentState then
     Result := FWantActive
@@ -283,7 +283,7 @@ begin
     Result := inherited Active;
 end;
 
-procedure TPcQuery.SetActive(Value: Boolean);
+procedure TCDQuery.SetActive(Value: Boolean);
 begin
   // Abrir o formulário no designer não pode sair consultando o banco
   if Value and (csDesigning in ComponentState) then
@@ -293,7 +293,7 @@ begin
   inherited SetActive(Value);
 end;
 
-procedure TPcQuery.OpenCursor(InfoQuery: Boolean);
+procedure TCDQuery.OpenCursor(InfoQuery: Boolean);
 begin
   if IsInternal then
   begin
@@ -308,7 +308,7 @@ begin
   end;
 end;
 
-procedure TPcQuery.InternalOpen;
+procedure TCDQuery.InternalOpen;
 begin
   if IsInternal then
   begin
@@ -323,7 +323,7 @@ begin
   end;
 end;
 
-procedure TPcQuery.DoAfterOpen;
+procedure TCDQuery.DoAfterOpen;
 begin
   if not IsInternal then
   begin
@@ -337,7 +337,7 @@ begin
   inherited DoAfterOpen;
 end;
 
-procedure TPcQuery.ExecSQL;
+procedure TCDQuery.ExecSQL;
 begin
   if IsInternal then
   begin
@@ -354,14 +354,14 @@ begin
   end;
 end;
 
-procedure TPcQuery.DoAfterPost;
+procedure TCDQuery.DoAfterPost;
 begin
   if not FCachedUpdates then
     ApplyUpdates(0);
   inherited DoAfterPost;
 end;
 
-procedure TPcQuery.DoAfterDelete;
+procedure TCDQuery.DoAfterDelete;
 begin
   if not FCachedUpdates then
     try
@@ -375,12 +375,12 @@ begin
   inherited DoAfterDelete;
 end;
 
-procedure TPcQuery.ApplyUpdates(MaxErrors: Integer);
+procedure TCDQuery.ApplyUpdates(MaxErrors: Integer);
 begin
   if MaxErrors <> 0 then
-    raise EPcDatabaseError.Create(ekOption, 'A gravação é sempre tudo ou nada: use ApplyUpdates sem número');
+    raise ECDDatabaseError.Create(ekOption, 'A gravação é sempre tudo ou nada: use ApplyUpdates sem número');
   if Assigned(OnUpdateError) then
-    raise EPcDatabaseError.Create(ekOption,
+    raise ECDDatabaseError.Create(ekOption,
       'OnUpdateError não é usado aqui. Use OnConflict, ou trate o erro de ApplyUpdates');
   CheckBrowseMode;
   if ChangeCount = 0 then
@@ -412,8 +412,8 @@ begin
           FConnection.Rollback;
         ForgetGenerated;
         // O SQLdb embrulha o erro em outro; quem grava quer o de dentro
-        if (E is EUpdateError) and (EUpdateError(E).OriginalException is EPcDatabaseError) then
-          raise EPcDatabaseError(EUpdateError(E).OriginalException).Copy;
+        if (E is EUpdateError) and (EUpdateError(E).OriginalException is ECDDatabaseError) then
+          raise ECDDatabaseError(EUpdateError(E).OriginalException).Copy;
         raise;
       end;
     end;
@@ -431,7 +431,7 @@ begin
 end;
 
 {$IF FPC_FULLVERSION >= 30204}
-function TPcQuery.ApplyRecUpdateEx(UpdateKind: TUpdateKind): TApplyRecUpdateResult;
+function TCDQuery.ApplyRecUpdateEx(UpdateKind: TUpdateKind): TApplyRecUpdateResult;
 begin
   if FSaved then
   begin
@@ -445,41 +445,41 @@ begin
     Result.Response := rrSkip;
 end;
 
-procedure TPcQuery.ApplyRecUpdate(UpdateKind: TUpdateKind);
+procedure TCDQuery.ApplyRecUpdate(UpdateKind: TUpdateKind);
 begin
   SaveRecord(UpdateKind);
 end;
 {$ELSE}
 type
   // No FPC 3.2.2 só um erro deixa pular um registro sem apagar os valores antigos dele
-  EPcSaved = class(EDatabaseError);
+  ECDSaved = class(EDatabaseError);
 
-procedure TPcQuery.ApplyRecUpdate(UpdateKind: TUpdateKind);
+procedure TCDQuery.ApplyRecUpdate(UpdateKind: TUpdateKind);
 begin
   if FSaved then
     Exit;
   SaveRecord(UpdateKind);
-  raise EPcSaved.Create('Registro gravado');
+  raise ECDSaved.Create('Registro gravado');
 end;
 
-procedure TPcQuery.KeepOldValues(Sender: TObject; DataSet: TCustomBufDataset; E: EUpdateError;
+procedure TCDQuery.KeepOldValues(Sender: TObject; DataSet: TCustomBufDataset; E: EUpdateError;
   UpdateKind: TUpdateKind; var Response: TResolverResponse);
 begin
-  if E.OriginalException is EPcSaved then
+  if E.OriginalException is ECDSaved then
   begin
     Response := rrSkip;
     Exit;
   end;
   Response := rrAbort;
   // O SQLdb libera E logo depois daqui
-  if E.OriginalException is EPcDatabaseError then
-    FFailure := EPcDatabaseError(E.OriginalException).Copy
+  if E.OriginalException is ECDDatabaseError then
+    FFailure := ECDDatabaseError(E.OriginalException).Copy
   else
     FFailure := EDatabaseError.Create(E.OriginalException.Message);
 end;
 {$ENDIF}
 
-function TPcQuery.KeyField: TField;
+function TCDQuery.KeyField: TField;
 var
   I: Integer;
 begin
@@ -494,7 +494,7 @@ begin
     end;
 end;
 
-procedure TPcQuery.SaveRecord(UpdateKind: TUpdateKind);
+procedure TCDQuery.SaveRecord(UpdateKind: TUpdateKind);
 var
   Generated: Boolean;
   Key: TField;
@@ -526,14 +526,14 @@ begin
       end;
     end;
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       raise;
     on E: EDatabaseError do
       raise FConnection.FDriver.Translate(FConnection.FNative, E, '');
   end;
 end;
 
-procedure TPcQuery.ForgetGenerated;
+procedure TCDQuery.ForgetGenerated;
 var
   Here: TBookmark;
   I: Integer;
@@ -576,13 +576,13 @@ begin
   Result := VarToStr(AField.Value) = VarToStr(AOriginal);
 end;
 
-function TPcQuery.CheckConflict(AKind: TUpdateKind): Boolean;
+function TCDQuery.CheckConflict(AKind: TUpdateKind): Boolean;
 var
-  Action: TPcConflictAction;
-  Conflict: EPcConflictError;
-  Current: TPcQuery;
+  Action: TCDConflictAction;
+  Conflict: ECDConflictError;
+  Current: TCDQuery;
   F, Theirs: TField;
-  Differences: TPcFieldConflicts;
+  Differences: TCDFieldConflicts;
   I: Integer;
   Where: String;
 begin
@@ -600,10 +600,10 @@ begin
       Where := Where + FConnection.QuoteName(Fields[I].FieldName) + ' = :K' + IntToStr(I);
     end;
   if Where = '' then
-    raise EPcDatabaseError.Create(ekOption, 'A consulta não traz a chave primária de ' + TableName
+    raise ECDDatabaseError.Create(ekOption, 'A consulta não traz a chave primária de ' + TableName
       + ', e sem ela a mudança poderia atingir outros registros');
 
-  Current := TPcQuery.Create(nil);
+  Current := TCDQuery.Create(nil);
   try
     Current.Connection := FConnection;
     Current.SQL.Text := 'select * from ' + TableName + ' where ' + Where
@@ -616,7 +616,7 @@ begin
       end;
     Current.Open;
     if Current.RecordCount > 1 then
-      raise EPcDatabaseError.Create(ekOption, 'A consulta traz só uma parte da chave primária de '
+      raise ECDDatabaseError.Create(ekOption, 'A consulta traz só uma parte da chave primária de '
         + TableName + ', e a mudança atingiria ' + IntToStr(Current.RecordCount) + ' registros');
 
     Differences := nil;
@@ -643,7 +643,7 @@ begin
         Exit;
     end;
 
-    Conflict := EPcConflictError.Create(TableName, Differences, Current.RecordCount = 0);
+    Conflict := ECDConflictError.Create(TableName, Differences, Current.RecordCount = 0);
     Action := caStop;
     try
       if Assigned(FOnConflict) then
@@ -665,7 +665,7 @@ begin
   end;
 end;
 
-procedure TPcQuery.TakeTheirs(ACurrent: TDataSet);
+procedure TCDQuery.TakeTheirs(ACurrent: TDataSet);
 var
   I: Integer;
   Saved: TDataSetState;
@@ -684,22 +684,22 @@ begin
   end;
 end;
 
-{ TPcConnection }
+{ TCDConnection }
 
-constructor TPcConnection.Create(AOwner: TComponent);
+constructor TCDConnection.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FQueries := TFPList.Create;
-  FSQLite := TPcSQLiteOptions.Create;
-  FServer := TPcServerOptions.Create;
+  FSQLite := TCDSQLiteOptions.Create;
+  FServer := TCDServerOptions.Create;
   CreateDriver;
 end;
 
-destructor TPcConnection.Destroy;
+destructor TCDConnection.Destroy;
 begin
   if FQueries <> nil then
     while FQueries.Count > 0 do
-      TPcQuery(FQueries.Last).Connection := nil;
+      TCDQuery(FQueries.Last).Connection := nil;
   if FNative <> nil then
     Close;
   FreeDriver;
@@ -709,13 +709,13 @@ begin
   inherited Destroy;
 end;
 
-procedure TPcConnection.CreateDriver;
+procedure TCDConnection.CreateDriver;
 begin
   case FDatabase of
-    dkSQLite: FDriver := TPcSQLiteDriver.Create(FSQLite);
-    dkPostgreSQL: FDriver := TPcPostgreSQLDriver.Create(FServer);
-    dkFirebird: FDriver := TPcFirebirdDriver.Create(FServer);
-    dkMySQL: FDriver := TPcMySQLDriver.Create(FServer);
+    dkSQLite: FDriver := TCDSQLiteDriver.Create(FSQLite);
+    dkPostgreSQL: FDriver := TCDPostgreSQLDriver.Create(FServer);
+    dkFirebird: FDriver := TCDFirebirdDriver.Create(FServer);
+    dkMySQL: FDriver := TCDMySQLDriver.Create(FServer);
   end;
   FTransaction := TSQLTransaction.Create(nil);
   FNative := FDriver.CreateNative(nil);
@@ -723,36 +723,36 @@ begin
   SetOnLog(FOnLog);
 end;
 
-procedure TPcConnection.FreeDriver;
+procedure TCDConnection.FreeDriver;
 begin
   FreeAndNil(FNative);
   FreeAndNil(FTransaction);
   FreeAndNil(FDriver);
 end;
 
-procedure TPcConnection.Loaded;
+procedure TCDConnection.Loaded;
 begin
   inherited Loaded;
   if FWantConnected and not (csDesigning in ComponentState) then
     Open;
 end;
 
-procedure TPcConnection.CheckClosed(const AProperty: String);
+procedure TCDConnection.CheckClosed(const AProperty: String);
 begin
   if FNative.Connected then
-    raise EPcDatabaseError.Create(ekOption, 'Feche a conexão antes de mudar ' + AProperty);
+    raise ECDDatabaseError.Create(ekOption, 'Feche a conexão antes de mudar ' + AProperty);
 end;
 
-procedure TPcConnection.Fail(E: Exception; const ASQL: String);
+procedure TCDConnection.Fail(E: Exception; const ASQL: String);
 var
-  Translated: EPcDatabaseError;
+  Translated: ECDDatabaseError;
 begin
   // A tradução pergunta ao banco qual foi o erro, então vem antes de desfazer
-  if E is EPcDatabaseError then
-    Translated := EPcDatabaseError(E).Copy
+  if E is ECDDatabaseError then
+    Translated := ECDDatabaseError(E).Copy
   else
     Translated := FDriver.Translate(FNative, E, ASQL);
-  if not FNative.Connected and (FSettings.Password = '') and PcPasswordRefused(Translated) then
+  if not FNative.Connected and (FSettings.Password = '') and CDPasswordRefused(Translated) then
     Translated.Message := 'Falta a senha do banco: informe Password antes de abrir ou marque '
       + '"Guardar a senha no formulário". O banco respondeu: ' + Translated.NativeMessage;
   try
@@ -765,12 +765,12 @@ begin
   raise Translated;
 end;
 
-function TPcConnection.QuoteName(const AName: String): String;
+function TCDConnection.QuoteName(const AName: String): String;
 begin
   Result := FNative.FieldNameQuoteChars[0] + AName + FNative.FieldNameQuoteChars[1];
 end;
 
-procedure TPcConnection.EndCommand(ASucceeded: Boolean);
+procedure TCDConnection.EndCommand(ASucceeded: Boolean);
 begin
   if (FLevel > 0) or not FTransaction.Active then
     Exit;
@@ -780,7 +780,7 @@ begin
     FTransaction.Rollback;
 end;
 
-procedure TPcConnection.Open;
+procedure TCDConnection.Open;
 begin
   if FNative.Connected then
     Exit;
@@ -807,7 +807,7 @@ begin
   FWantConnected := True;
 end;
 
-procedure TPcConnection.Close;
+procedure TCDConnection.Close;
 begin
   FWantConnected := False;
   if not FNative.Connected then
@@ -822,14 +822,14 @@ begin
   FNative.Close(True);
 end;
 
-function TPcConnection.Ping: Boolean;
+function TCDConnection.Ping: Boolean;
 var
-  Query: TPcQuery;
+  Query: TCDQuery;
 begin
   if not FNative.Connected then
     Exit(False);
   Result := True;
-  Query := TPcQuery.Create(nil);
+  Query := TCDQuery.Create(nil);
   try
     Query.Connection := Self;
     Query.SQL.Text := FDriver.PingSQL;
@@ -837,7 +837,7 @@ begin
       Query.Open;
     except
       // Outro erro qualquer ainda é uma resposta
-      on E: EPcDatabaseError do
+      on E: ECDDatabaseError do
         Result := E.Kind <> ekConnection;
     end;
   finally
@@ -845,11 +845,11 @@ begin
   end;
 end;
 
-function TPcConnection.Execute(const ASQL: String): Integer;
+function TCDConnection.Execute(const ASQL: String): Integer;
 var
-  Query: TPcQuery;
+  Query: TCDQuery;
 begin
-  Query := TPcQuery.Create(nil);
+  Query := TCDQuery.Create(nil);
   try
     // Aqui não há parâmetros: dois-pontos dentro do texto são só texto
     Query.ParamCheck := False;
@@ -862,7 +862,7 @@ begin
   end;
 end;
 
-procedure TPcConnection.StartTransaction;
+procedure TCDConnection.StartTransaction;
 begin
   Open;
   try
@@ -877,10 +877,10 @@ begin
   Inc(FLevel);
 end;
 
-procedure TPcConnection.Commit;
+procedure TCDConnection.Commit;
 begin
   if FLevel = 0 then
-    raise EPcDatabaseError.Create(ekTransaction, 'Não há transação para confirmar');
+    raise ECDDatabaseError.Create(ekTransaction, 'Não há transação para confirmar');
   try
     if FLevel = 1 then
       FTransaction.Commit
@@ -894,12 +894,12 @@ begin
   Dec(FLevel);
 end;
 
-procedure TPcConnection.Rollback;
+procedure TCDConnection.Rollback;
 var
   Point: String;
 begin
   if FLevel = 0 then
-    raise EPcDatabaseError.Create(ekTransaction, 'Não há transação para desfazer');
+    raise ECDDatabaseError.Create(ekTransaction, 'Não há transação para desfazer');
   try
     if FLevel = 1 then
       FTransaction.Rollback
@@ -916,19 +916,19 @@ begin
   Dec(FLevel);
 end;
 
-function TPcConnection.InTransaction: Boolean;
+function TCDConnection.InTransaction: Boolean;
 begin
   Result := FLevel > 0;
 end;
 
-procedure TPcConnection.NativeLog(Sender: TSQLConnection; EventType: TDBEventType;
+procedure TCDConnection.NativeLog(Sender: TSQLConnection; EventType: TDBEventType;
   const Msg: String);
 begin
   if Assigned(FOnLog) then
     FOnLog(Self, Msg);
 end;
 
-function TPcConnection.GetConnected: Boolean;
+function TCDConnection.GetConnected: Boolean;
 begin
   if [csDesigning, csLoading] * ComponentState <> [] then
     Result := FWantConnected
@@ -936,7 +936,7 @@ begin
     Result := FNative.Connected;
 end;
 
-procedure TPcConnection.SetConnected(AValue: Boolean);
+procedure TCDConnection.SetConnected(AValue: Boolean);
 begin
   if [csDesigning, csLoading] * ComponentState <> [] then
     FWantConnected := AValue
@@ -946,7 +946,7 @@ begin
     Close;
 end;
 
-procedure TPcConnection.SetDatabase(AValue: TPcDatabaseKind);
+procedure TCDConnection.SetDatabase(AValue: TCDDatabaseKind);
 var
   I: Integer;
 begin
@@ -956,16 +956,16 @@ begin
   FDatabase := AValue;
   for I := 0 to FQueries.Count - 1 do
   begin
-    TPcQuery(FQueries[I]).Database := nil;
-    TPcQuery(FQueries[I]).Transaction := nil;
+    TCDQuery(FQueries[I]).Database := nil;
+    TCDQuery(FQueries[I]).Transaction := nil;
   end;
   FreeDriver;
   CreateDriver;
   for I := 0 to FQueries.Count - 1 do
-    TPcQuery(FQueries[I]).Bind;
+    TCDQuery(FQueries[I]).Bind;
 end;
 
-procedure TPcConnection.SetDatabaseName(const AValue: String);
+procedure TCDConnection.SetDatabaseName(const AValue: String);
 begin
   if AValue = FSettings.DatabaseName then
     Exit;
@@ -973,7 +973,7 @@ begin
   FSettings.DatabaseName := AValue;
 end;
 
-procedure TPcConnection.SetHostName(const AValue: String);
+procedure TCDConnection.SetHostName(const AValue: String);
 begin
   if AValue = FSettings.HostName then
     Exit;
@@ -981,7 +981,7 @@ begin
   FSettings.HostName := AValue;
 end;
 
-procedure TPcConnection.SetPassword(const AValue: String);
+procedure TCDConnection.SetPassword(const AValue: String);
 begin
   if AValue = FSettings.Password then
     Exit;
@@ -989,7 +989,7 @@ begin
   FSettings.Password := AValue;
 end;
 
-procedure TPcConnection.SetPort(AValue: Integer);
+procedure TCDConnection.SetPort(AValue: Integer);
 begin
   if AValue = FSettings.Port then
     Exit;
@@ -997,7 +997,7 @@ begin
   FSettings.Port := AValue;
 end;
 
-procedure TPcConnection.SetUserName(const AValue: String);
+procedure TCDConnection.SetUserName(const AValue: String);
 begin
   if AValue = FSettings.UserName then
     Exit;
@@ -1005,19 +1005,19 @@ begin
   FSettings.UserName := AValue;
 end;
 
-procedure TPcConnection.SetServer(AValue: TPcServerOptions);
+procedure TCDConnection.SetServer(AValue: TCDServerOptions);
 begin
   CheckClosed('Server');
   FServer.Assign(AValue);
 end;
 
-procedure TPcConnection.SetSQLite(AValue: TPcSQLiteOptions);
+procedure TCDConnection.SetSQLite(AValue: TCDSQLiteOptions);
 begin
   CheckClosed('SQLite');
   FSQLite.Assign(AValue);
 end;
 
-procedure TPcConnection.SetOnLog(AValue: TPcLogEvent);
+procedure TCDConnection.SetOnLog(AValue: TCDLogEvent);
 begin
   FOnLog := AValue;
   if Assigned(AValue) then

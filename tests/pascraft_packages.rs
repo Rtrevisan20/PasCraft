@@ -308,9 +308,9 @@ fn starts_with_the_common_packages() {
 /// O projeto guarda onde o pacote de banco estava, e a IDE pode ter mudado de pasta.
 #[test]
 fn finds_the_database_package_after_a_move() {
-    let old = PathBuf::from("C:/pasta que não existe/PasCraftDatabase.lpk");
-    let packages = [("PasCraftDatabase".to_owned(), Some(old))];
+    let old = PathBuf::from("C:/pasta que não existe/CraftDAC.lpk");
+    let packages = [("CraftDAC".to_owned(), Some(old))];
     let found = PackageFinder::for_user(&lazarus_dir()).resolve(&packages);
     assert_eq!(found.warnings, Vec::<String>::new());
-    assert!(found.owners.contains_key("pascraftdb"), "{:?}", found.sources);
+    assert!(found.owners.contains_key("craftdac.db"), "{:?}", found.sources);
 }

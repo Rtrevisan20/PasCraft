@@ -15,7 +15,7 @@ use super::pascraft_host::probe;
 use super::pascraft_host_build::build_host;
 use super::pascraft_lazarus::lazarus_dir;
 use crate::model::pascraft_packages::{
-    DATABASE, PackageFinder, PackageInfo, PackageRef, own_packages, package_info,
+    PackageFinder, PackageInfo, PackageRef, database_package, own_packages, package_info,
 };
 
 /// Vêm com o Lazarus e aparecem em muitos projetos: já começam instalados.
@@ -187,7 +187,11 @@ fn installed_in(file: &Path, lazarus: &Path) -> Vec<PackageInfo> {
     };
     let own = own_packages();
     let real = |path: &String| {
-        let path = path.replace(LAZARUS, &lazarus.to_string_lossy());
+        // O nome do CraftDAC antes de ele ter um
+        let path = match &own {
+            Some(own) if path.ends_with("PasCraftDatabase.lpk") => return database_package(own),
+            _ => path.replace(LAZARUS, &lazarus.to_string_lossy()),
+        };
         PathBuf::from(match &own {
             Some(own) => path.replace(OWN, &own.to_string_lossy()),
             None => path,
@@ -200,7 +204,7 @@ fn installed_in(file: &Path, lazarus: &Path) -> Vec<PackageInfo> {
     }
     files.extend(paths.iter().map(real));
     if database {
-        files.extend(own.map(|own| own.join("banco").join(format!("{DATABASE}.lpk"))));
+        files.extend(own.as_deref().map(database_package));
     }
     let mut installed: Vec<PackageInfo> = Vec::new();
     // Um pacote apagado do disco deixa de estar instalado
@@ -231,4 +235,20 @@ fn try_packages(
     }
     let word = if new.len() == 1 { "componente" } else { "componentes" };
     Ok(format!("{name} instalado: {} {word} ({list}).", new.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Quem já usava a IDE continua com os componentes de banco depois que eles viraram o CraftDAC.
+    #[test]
+    fn the_old_database_package_becomes_craftdac() {
+        let file = std::env::temp_dir().join(format!("pascraft-pacotes-{}.json", std::process::id()));
+        std::fs::write(&file, format!(r#"{{"packages": ["{OWN}\\\\banco\\\\PasCraftDatabase.lpk"], "database": true}}"#)).unwrap();
+        let installed = installed_in(&file, Path::new("C:/nada"));
+        std::fs::remove_file(&file).unwrap();
+        let names: Vec<_> = installed.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["CraftDAC"]);
+    }
 }

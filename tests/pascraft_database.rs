@@ -1,4 +1,4 @@
-//! Compila e roda os testes em Pascal dos componentes de banco de dados (componentes/banco/testes).
+//! Compila e roda os testes em Pascal dos componentes de banco de dados (componentes/CraftDAC/testes).
 
 mod common;
 
@@ -19,7 +19,7 @@ use pascraft::model::pascraft_messages::Severity;
 
 /// Compila um dos programas de teste, roda e devolve a saída, que não pode ter falhas.
 fn run(program: &str, folder: &str) -> (String, u32) {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes/banco");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes/CraftDAC");
     let out = temp_dir(folder);
     std::fs::create_dir_all(&out).unwrap();
     let bin = find_fpc(&lazarus_dir()).unwrap();
@@ -64,7 +64,7 @@ fn the_database_components_pass_their_own_tests() {
     assert!(total >= 36, "{text}");
 }
 
-/// Precisa de servidores rodando: componentes/banco/testes/TesteServidores.lpr diz como indicá-los.
+/// Precisa de servidores rodando: componentes/CraftDAC/testes/TesteServidores.lpr diz como indicá-los.
 #[test]
 fn the_database_components_work_on_real_servers() {
     let servers = ["PASCRAFT_PG", "PASCRAFT_FB", "PASCRAFT_MY"];
@@ -94,12 +94,12 @@ fn the_memory_table_passes_its_own_tests() {
 #[test]
 fn builds_a_memory_table_in_the_ide() {
     let (mut window, dir) = project("tabela na memória");
-    window.add("TPcMemTable", 40.0, 40.0);
+    window.add("TCDMemTable", 40.0, 40.0);
     window.set("Active", "True");
     assert!(window.designer().message.contains("não tem campos"), "{}", window.designer().message);
     let field = |window: &mut Window, index: usize| {
         window.run(Command::Design(Action::EditItem {
-            name: "PcMemTable1".into(),
+            name: "CDMemTable1".into(),
             prop: "FieldDefs".into(),
             step: "add",
             index,
@@ -127,7 +127,7 @@ fn builds_a_memory_table_in_the_ide() {
     assert!(!lfm.contains("CUSTOM_ORDER") && !lfm.contains("TStringField"), "{lfm}");
 
     window.add("TDataSource", 90.0, 40.0);
-    window.set("DataSet", "PcMemTable1");
+    window.set("DataSet", "CDMemTable1");
     window.add("TDBGrid", 40.0, 100.0);
     window.set("DataSource", "DataSource1");
     assert_eq!(window.designer().message, "");
@@ -137,7 +137,7 @@ fn builds_a_memory_table_in_the_ide() {
     window.settle();
     let messages = &window.view.workspace.messages;
     assert!(messages.iter().all(|m| m.severity == Severity::Info), "{messages:#?}");
-    assert!(window.code().contains("PasCraftMemTable"));
+    assert!(window.code().contains("CraftDAC.MemTable"));
 
     opens_and_stays(&window);
     drop(window);
@@ -159,8 +159,8 @@ fn opens_and_stays(window: &Window) {
 #[test]
 fn creates_every_type_of_field() {
     let (mut window, dir) = project("tipos de campo");
-    window.add("TPcMemTable", 40.0, 40.0);
-    window.add("TPcMemTable", 140.0, 40.0);
+    window.add("TCDMemTable", 40.0, 40.0);
+    window.add("TCDMemTable", 140.0, 40.0);
     let field = |table: &str, name: &str, data_type: &str, size: i32| NewField {
         field: name.into(),
         component: format!("{table}{name}"),
@@ -173,33 +173,33 @@ fn creates_every_type_of_field() {
         window.run(Command::Design(Action::AddFields { table: table.into(), items }));
         window.settle();
     };
-    let items: Vec<_> = TYPES.iter().map(|(t, _, size)| field("PcMemTable1", &t[2..], t, *size)).collect();
+    let items: Vec<_> = TYPES.iter().map(|(t, _, size)| field("CDMemTable1", &t[2..], t, *size)).collect();
     let count = items.len();
-    add(&mut window, "PcMemTable1", items);
+    add(&mut window, "CDMemTable1", items);
     assert_eq!(window.designer().message, "");
-    add(&mut window, "PcMemTable2", vec![field("PcMemTable2", "Codigo", "ftInteger", 0), field("PcMemTable2", "Nome", "ftString", 30)]);
+    add(&mut window, "CDMemTable2", vec![field("CDMemTable2", "Codigo", "ftInteger", 0), field("CDMemTable2", "Nome", "ftString", 30)]);
     // Um erro no segundo não deixa o primeiro pela metade
-    add(&mut window, "PcMemTable2", vec![field("PcMemTable2", "Novo", "ftInteger", 0), field("PcMemTable2", "nome", "ftString", 30)]);
+    add(&mut window, "CDMemTable2", vec![field("CDMemTable2", "Novo", "ftInteger", 0), field("CDMemTable2", "nome", "ftString", 30)]);
     assert!(window.designer().message.contains("já tem um campo"), "{}", window.designer().message);
-    assert!(!window.lfm().contains("PcMemTable2Novo"));
+    assert!(!window.lfm().contains("CDMemTable2Novo"));
     let lookup = NewField {
         kind: LOOKUP.into(),
         keys: "Integer".into(),
-        source: "PcMemTable2".into(),
+        source: "CDMemTable2".into(),
         source_keys: "Codigo".into(),
         result: "Nome".into(),
-        ..field("PcMemTable1", "Cidade", "ftString", 30)
+        ..field("CDMemTable1", "Cidade", "ftString", 30)
     };
-    add(&mut window, "PcMemTable1", vec![lookup]);
-    for table in ["PcMemTable2", "PcMemTable1"] {
+    add(&mut window, "CDMemTable1", vec![lookup]);
+    for table in ["CDMemTable2", "CDMemTable1"] {
         window.run(Command::Design(Action::Select(table.into())));
         window.settle();
         window.set("Active", "True");
         assert_eq!(window.designer().message, "");
     }
     let lfm = window.lfm();
-    assert!(lfm.contains("LookupDataSet = PcMemTable2") && lfm.contains("FieldKind = fkLookup"), "{lfm}");
-    let table = window.designer().design.find("PcMemTable1").unwrap();
+    assert!(lfm.contains("LookupDataSet = CDMemTable2") && lfm.contains("FieldKind = fkLookup"), "{lfm}");
+    let table = window.designer().design.find("CDMemTable1").unwrap();
     assert_eq!(table.fields.as_ref().unwrap().len(), count + 1);
 
     // Desfazer a troca do nome da tabela devolve os dos campos, no formulário e no código
@@ -211,10 +211,10 @@ fn creates_every_type_of_field() {
     assert_eq!((window.lfm(), window.code()), before);
 
     // Apagar vários de uma vez, com a tabela aberta
-    window.run(Command::Design(Action::Delete("PcMemTable1Blob,PcMemTable1Memo".into())));
+    window.run(Command::Design(Action::Delete("CDMemTable1Blob,CDMemTable1Memo".into())));
     window.settle();
     assert_eq!(window.designer().message, "");
-    assert!(!window.code().contains("PcMemTable1Memo") && window.lfm().contains("Active = True"), "{}", window.lfm());
+    assert!(!window.code().contains("CDMemTable1Memo") && window.lfm().contains("Active = True"), "{}", window.lfm());
 
     window.run(Command::Compile);
     window.settle();
@@ -229,7 +229,7 @@ fn creates_every_type_of_field() {
 #[test]
 fn edits_the_fields_in_their_window() {
     let (mut window, dir) = project("campos");
-    window.add("TPcMemTable", 40.0, 40.0);
+    window.add("TCDMemTable", 40.0, 40.0);
     let icon = window.at(50.0, 50.0);
     let click = |window: &mut Window, text: &str| {
         let at = window.find_text(text).unwrap_or_else(|| panic!("{text} não está na tela"));
@@ -238,16 +238,16 @@ fn edits_the_fields_in_their_window() {
     };
     window.double_click(icon);
     window.settle();
-    assert!(window.find_text("Form1.PcMemTable1").is_some());
+    assert!(window.find_text("Form1.CDMemTable1").is_some());
 
     // O nome do componente acompanha o do campo, com o da tabela na frente
     click(&mut window, "Novo campo");
     window.type_text("Preço");
-    assert!(window.find_text("PcMemTable1Preco").is_some());
+    assert!(window.find_text("CDMemTable1Preco").is_some());
     // Um clique fora não fecha nem perde o que foi digitado
     window.click(egui::pos2(5.0, 700.0));
     window.settle();
-    assert!(window.find_text("PcMemTable1Preco").is_some());
+    assert!(window.find_text("CDMemTable1Preco").is_some());
     click(&mut window, "OK");
     assert!(window.find_text("Escolha o tipo do campo.").is_some());
     let at = window.find_text("Tipo:").unwrap();
@@ -257,22 +257,22 @@ fn edits_the_fields_in_their_window() {
     assert_eq!(window.designer().message, "");
     assert!(window.find_text("Novo campo de").is_none());
     let lfm = window.lfm();
-    assert!(lfm.contains("    object PcMemTable1Preco: TCurrencyField"), "{lfm}");
-    assert!(window.code().contains("    PcMemTable1Preco: TCurrencyField;"), "{}", window.code());
-    assert_eq!(window.designer().design.selected, "PcMemTable1Preco");
+    assert!(lfm.contains("    object CDMemTable1Preco: TCurrencyField"), "{lfm}");
+    assert!(window.code().contains("    CDMemTable1Preco: TCurrencyField;"), "{}", window.code());
+    assert_eq!(window.designer().design.selected, "CDMemTable1Preco");
 
     // Cancelar e Esc fecham sem criar nada
     for escape in [false, true] {
         click(&mut window, "Novo campo");
-        assert!(window.find_text("Novo campo de PcMemTable1").is_some());
+        assert!(window.find_text("Novo campo de CDMemTable1").is_some());
         if escape {
             window.key(Key::Escape);
             window.settle();
         } else {
             click(&mut window, "Cancelar");
         }
-        assert!(window.find_text("Novo campo de PcMemTable1").is_none());
-        assert!(window.find_text("Form1.PcMemTable1").is_some());
+        assert!(window.find_text("Novo campo de CDMemTable1").is_none());
+        assert!(window.find_text("Form1.CDMemTable1").is_some());
     }
     assert_eq!(window.lfm(), lfm);
 
@@ -285,41 +285,41 @@ fn edits_the_fields_in_their_window() {
     click(&mut window, "Texto (String)");
     window.key(Key::Enter);
     window.settle();
-    assert!(window.lfm().contains("object PcMemTable1Nome: TStringField"), "{}", window.lfm());
+    assert!(window.lfm().contains("object CDMemTable1Nome: TStringField"), "{}", window.lfm());
 
     // Com a tabela aberta, os campos continuam mudando
-    window.run(Command::Design(Action::Select("PcMemTable1".into())));
+    window.run(Command::Design(Action::Select("CDMemTable1".into())));
     window.settle();
     window.set("Active", "True");
     assert_eq!(window.designer().message, "");
-    window.run(Command::Design(Action::Select("PcMemTable1Nome".into())));
+    window.run(Command::Design(Action::Select("CDMemTable1Nome".into())));
     window.settle();
     window.set("Size", "30");
     window.set("FieldName", "Produto");
     assert_eq!(window.designer().message, "");
     click(&mut window, "↑");
     let lfm = window.lfm();
-    assert!(lfm.find("PcMemTable1Nome") < lfm.find("PcMemTable1Preco"), "{lfm}");
+    assert!(lfm.find("CDMemTable1Nome") < lfm.find("CDMemTable1Preco"), "{lfm}");
     assert!(lfm.contains("Active = True") && lfm.contains("Size = 30"), "{lfm}");
     // Nada em dobro: o que está nos campos não vai também como definição
     assert!(!lfm.contains("FieldDefs = <    \r\n"), "{lfm}");
 
     // O nome da tabela vai para os campos, no formulário e no código
     window.run(Command::Design(Action::LinkEvent {
-        name: "PcMemTable1Preco".into(),
+        name: "CDMemTable1Preco".into(),
         prop: "OnChange".into(),
         method: String::new(),
     }));
     window.settle();
     window.run(Command::ShowForm(true));
-    window.run(Command::Design(Action::Select("PcMemTable1".into())));
+    window.run(Command::Design(Action::Select("CDMemTable1".into())));
     window.settle();
     window.set("Name", "Itens");
     let (lfm, code) = (window.lfm(), window.code());
-    for text in ["Itens: TPcMemTable", "ItensPreco: TCurrencyField", "ItensNome: TStringField"] {
+    for text in ["Itens: TCDMemTable", "ItensPreco: TCurrencyField", "ItensNome: TStringField"] {
         assert!(lfm.contains(text) && code.contains(text), "{text}: {lfm}\n{code}");
     }
-    assert!(!lfm.contains("PcMemTable1") && !code.contains("PcMemTable1"), "{lfm}\n{code}");
+    assert!(!lfm.contains("CDMemTable1") && !code.contains("CDMemTable1"), "{lfm}\n{code}");
     assert!(code.contains("TForm1.ItensPrecoChange"), "{code}");
     assert!(window.find_text("Form1.Itens").is_some());
 
@@ -347,7 +347,7 @@ fn edits_the_fields_in_their_window() {
     assert_eq!(window.designer().message, "");
     assert!(window.code().contains("ItensCampo"), "{}", window.code());
 
-    window.add("TPcQuery", 200.0, 40.0);
+    window.add("TCDQuery", 200.0, 40.0);
     window.run(Command::Design(Action::Undo));
     window.settle();
     window.run(Command::Compile);
@@ -400,9 +400,9 @@ fn project(name: &str) -> (Window, PathBuf) {
     window.run(Command::Open(dir.join("demo.lpi")));
     window.run(Command::ShowForm(true));
     assert_eq!(window.designer().load_error, None);
-    for class in ["TPcConnection", "TPcQuery", "TPcMemTable"] {
+    for class in ["TCDConnection", "TCDQuery", "TCDMemTable"] {
         let item = window.designer().palette.iter().find(|i| i.class == class);
-        assert!(item.is_some_and(|i| !i.visual && i.page == "PasCraft Banco"), "{class}");
+        assert!(item.is_some_and(|i| !i.visual && i.page == "CraftDAC"), "{class}");
     }
     (window, dir)
 }
@@ -410,13 +410,13 @@ fn project(name: &str) -> (Window, PathBuf) {
 #[test]
 fn edits_the_connection_and_the_query_in_the_ide() {
     let (mut window, dir) = project("banco na ide");
-    window.add("TPcConnection", 40.0, 40.0);
+    window.add("TCDConnection", 40.0, 40.0);
     press(&mut window, "Conexão...");
     press(&mut window, "dados.db, ao lado do programa");
     window.type_text("ação.db");
     // Um clique fora não perde o que foi digitado, aqui e no SQL
     window.click(egui::pos2(5.0, 700.0));
-    assert!(shows(&mut window, "Conexão de PcConnection1"));
+    assert!(shows(&mut window, "Conexão de CDConnection1"));
     press(&mut window, "Testar");
     answered(&mut window);
     assert!(shows(&mut window, "O arquivo do banco não existe"));
@@ -433,13 +433,13 @@ fn edits_the_connection_and_the_query_in_the_ide() {
     assert!(!window.lfm().contains("DatabaseName"), "a janela é um passo só de desfazer");
     window.run(Command::Design(Action::Redo));
 
-    window.add("TPcQuery", 120.0, 40.0);
+    window.add("TCDQuery", 120.0, 40.0);
     // Sem conexão, o SQL ainda pode ser escrito
     press(&mut window, "Editar SQL...");
     assert!(shows(&mut window, "Escolha a conexão em Connection"));
     window.key(Key::Escape);
     assert!(!shows(&mut window, "Escolha a conexão em Connection"));
-    window.set("Connection", "PcConnection1");
+    window.set("Connection", "CDConnection1");
     press(&mut window, "Editar SQL...");
     window.frame(vec![]);
     let id = egui::Id::unique("sql editor");
@@ -497,26 +497,26 @@ fn edits_the_connection_and_the_query_in_the_ide() {
         }));
     };
     let prop = |window: &Window, name: &str| window.designer().design.props.iter().any(|p| p.name == name);
-    window.run(Command::Design(Action::Select("PcQuery1".into())));
+    window.run(Command::Design(Action::Select("CDQuery1".into())));
     window.settle();
     assert!(prop(&window, "MasterSource") && prop(&window, "SQL") && prop(&window, "AfterScroll"));
     for name in ["DataSource", "Database", "Transaction"] {
         assert!(!prop(&window, name), "{name}");
     }
-    choose(&mut window, "PcQuery1", "MasterSource", "DataSource1");
+    choose(&mut window, "CDQuery1", "MasterSource", "DataSource1");
     assert!(window.lfm().contains("MasterSource = DataSource1"), "{}", window.lfm());
-    choose(&mut window, "DataSource1", "DataSet", "PcQuery1");
-    assert!(!window.lfm().contains("DataSet = PcQuery1"), "{}", window.lfm());
+    choose(&mut window, "DataSource1", "DataSet", "CDQuery1");
+    assert!(!window.lfm().contains("DataSet = CDQuery1"), "{}", window.lfm());
     let message = window.designer().message.clone();
-    assert!(message.contains("PcQuery1 já usa DataSource1 em MasterSource"), "{message}");
-    choose(&mut window, "PcQuery1", "MasterSource", "");
+    assert!(message.contains("CDQuery1 já usa DataSource1 em MasterSource"), "{message}");
+    choose(&mut window, "CDQuery1", "MasterSource", "");
     assert!(!window.lfm().contains("MasterSource"), "{}", window.lfm());
-    choose(&mut window, "DataSource1", "DataSet", "PcQuery1");
-    assert!(window.lfm().contains("DataSet = PcQuery1"), "{}", window.lfm());
+    choose(&mut window, "DataSource1", "DataSet", "CDQuery1");
+    assert!(window.lfm().contains("DataSet = CDQuery1"), "{}", window.lfm());
     // E o contrário também é explicado
-    choose(&mut window, "PcQuery1", "MasterSource", "DataSource1");
+    choose(&mut window, "CDQuery1", "MasterSource", "DataSource1");
     let message = window.designer().message.clone();
-    assert!(message.contains("DataSource1 já usa PcQuery1 em DataSet"), "{message}");
+    assert!(message.contains("DataSource1 já usa CDQuery1 em DataSet"), "{message}");
 
     // O duplo clique abre a janela de cada um, mesmo com outro selecionado e sem o Inspetor
     for hidden in [false, true] {
@@ -562,10 +562,10 @@ fn edits_the_connection_and_the_query_in_the_ide() {
     assert!(copy_beside(&project, &clients).is_empty());
     assert_eq!(std::fs::read_to_string(&beside).unwrap(), "da pessoa");
     // Remover o pacote vale também depois de abrir a IDE de novo
-    window.run(Command::UninstallPackage("PasCraftDatabase".into()));
+    window.run(Command::UninstallPackage("CraftDAC".into()));
     drop(window);
     let window = Window::with_list(&dir.join("config"), None);
-    assert!(!window.view.workspace.packages.is_installed("PasCraftDatabase"));
+    assert!(!window.view.workspace.packages.is_installed("CraftDAC"));
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -574,15 +574,15 @@ fn edits_the_connection_and_the_query_in_the_ide() {
 #[test]
 fn units_left_by_deleted_components_can_go() {
     let (mut window, dir) = project("sem uso");
-    window.add("TPcConnection", 40.0, 40.0);
-    window.add("TPcQuery", 120.0, 40.0);
-    window.add("TPcMemTable", 160.0, 40.0);
+    window.add("TCDConnection", 40.0, 40.0);
+    window.add("TCDQuery", 120.0, 40.0);
+    window.add("TCDMemTable", 160.0, 40.0);
     window.add("TDataSource", 200.0, 40.0);
-    for name in ["DataSource1", "PcMemTable1", "PcQuery1", "PcConnection1"] {
+    for name in ["DataSource1", "CDMemTable1", "CDQuery1", "CDConnection1"] {
         window.run(Command::Design(Action::Delete(name.into())));
     }
     window.run(Command::ShowForm(false));
-    assert!(window.code().contains("PasCraftDB"), "{}", window.code());
+    assert!(window.code().contains("CraftDAC.DB"), "{}", window.code());
     // Apagados antes de salvar: o projeto ainda precisa do pacote para achar a unit
     window.run(Command::Build);
     let hints: Vec<_> = window.view.workspace.messages.iter().filter(|m| m.severity != Severity::Info).collect();
@@ -594,7 +594,7 @@ fn units_left_by_deleted_components_can_go() {
         std::thread::sleep(Duration::from_millis(20));
         window.frame(vec![]);
     }
-    assert_eq!(window.document().unused, ["PasCraftDB", "PasCraftMemTable", "DB"]);
+    assert_eq!(window.document().unused, ["CraftDAC.DB", "CraftDAC.MemTable", "DB"]);
     window.run(Command::RemoveUnused(None));
     assert!(window.code().contains("Graphics, Dialogs;"), "{}", window.code());
     drop(window);
@@ -605,7 +605,7 @@ fn units_left_by_deleted_components_can_go() {
 #[test]
 fn the_inspector_hides_the_password() {
     let (mut window, dir) = project("senha");
-    window.add("TPcConnection", 40.0, 40.0);
+    window.add("TCDConnection", 40.0, 40.0);
     press(&mut window, "Filtrar");
     window.type_text("password");
     window.set("SavePassword", "True");
@@ -627,12 +627,12 @@ fn the_inspector_hides_the_password() {
 #[test]
 fn warns_when_the_form_opens_without_the_password() {
     let (mut window, dir) = project("falta a senha");
-    window.add("TPcConnection", 40.0, 40.0);
+    window.add("TCDConnection", 40.0, 40.0);
     window.set("Database", "dkPostgreSQL");
     window.set("HostName", "servidor");
-    window.add("TPcQuery", 120.0, 40.0);
-    window.set("Connection", "PcConnection1");
-    let warning = "PcQuery1 abre com o formulário";
+    window.add("TCDQuery", 120.0, 40.0);
+    window.set("Connection", "CDConnection1");
+    let warning = "CDQuery1 abre com o formulário";
     assert!(!shows(&mut window, warning));
     window.set("Active", "True");
     assert!(shows(&mut window, warning));
@@ -645,7 +645,7 @@ fn warns_when_the_form_opens_without_the_password() {
     let found = messages.iter().find(|m| m.text.contains(warning)).expect("a compilação não avisou");
     assert_eq!(found.severity, Severity::Warning);
     let file = std::fs::read_to_string(found.file.as_ref().unwrap()).unwrap();
-    assert!(file.lines().nth(found.line - 1).unwrap().contains("PcQuery1: TPcQuery"));
+    assert!(file.lines().nth(found.line - 1).unwrap().contains("CDQuery1: TCDQuery"));
     // Só avisa: o servidor pode não pedir senha
     assert!(messages.iter().all(|m| m.severity != Severity::Error), "{messages:#?}");
     drop(window);

@@ -1,4 +1,4 @@
-unit PasCraftDBSQLite;
+unit CraftDAC.SQLite;
 
 {$mode objfpc}{$H+}
 
@@ -7,19 +7,19 @@ unit PasCraftDBSQLite;
 interface
 
 uses
-  Classes, SysUtils, DB, sqldb, sqlite3conn, sqlite3dyn, PasCraftDBDriver;
+  Classes, SysUtils, DB, sqldb, sqlite3conn, sqlite3dyn, CraftDAC.Driver;
 
 type
   // O jeito como o SQLite guarda o que ainda não foi confirmado
-  TPcSQLiteJournal = (sjKeep, sjDelete, sjWAL);
+  TCDSQLiteJournal = (sjKeep, sjDelete, sjWAL);
 
-  { TPcSQLiteOptions }
+  { TCDSQLiteOptions }
 
-  TPcSQLiteOptions = class(TPersistent)
+  TCDSQLiteOptions = class(TPersistent)
   private
     FBusyTimeout: Integer;
     FCreateIfMissing, FForeignKeys, FReadOnly: Boolean;
-    FJournal: TPcSQLiteJournal;
+    FJournal: TCDSQLiteJournal;
     FLibraryFile: String;
   public
     constructor Create;
@@ -31,31 +31,31 @@ type
     property CreateIfMissing: Boolean read FCreateIfMissing write FCreateIfMissing default False;
     property ForeignKeys: Boolean read FForeignKeys write FForeignKeys default True;
     // sjKeep deixa como o arquivo já está
-    property Journal: TPcSQLiteJournal read FJournal write FJournal default sjKeep;
+    property Journal: TCDSQLiteJournal read FJournal write FJournal default sjKeep;
     // Vazio procura ao lado do programa, no Windows e no PATH
     property LibraryFile: String read FLibraryFile write FLibraryFile;
     property ReadOnly: Boolean read FReadOnly write FReadOnly default False;
   end;
 
-  { TPcSQLiteDriver }
+  { TCDSQLiteDriver }
 
-  TPcSQLiteDriver = class(TPcDriver)
+  TCDSQLiteDriver = class(TCDDriver)
   private
-    FOptions: TPcSQLiteOptions;
+    FOptions: TCDSQLiteOptions;
     procedure Check(ANative: TSQLConnection; const ASQL: String);
     procedure FindLibrary;
   public
-    constructor Create(AOptions: TPcSQLiteOptions);
+    constructor Create(AOptions: TCDSQLiteOptions);
     function CreateNative(AOwner: TComponent): TSQLConnection; override;
-    procedure Prepare(ANative: TSQLConnection; const ASettings: TPcSettings); override;
+    procedure Prepare(ANative: TSQLConnection; const ASettings: TCDSettings); override;
     procedure Opened(ANative: TSQLConnection); override;
-    function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): EPcDatabaseError;
+    function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): ECDDatabaseError;
       override;
   end;
 
 implementation
 
-function KindOf(ACode: Integer): TPcErrorKind;
+function KindOf(ACode: Integer): TCDErrorKind;
 begin
   case ACode of
     787: Exit(ekForeignKey);
@@ -74,32 +74,32 @@ begin
   end;
 end;
 
-function Explain(AKind: TPcErrorKind; ACode: Integer): String;
+function Explain(AKind: TCDErrorKind; ACode: Integer): String;
 begin
   if AKind <> ekConnection then
-    Result := PcExplain(AKind)
+    Result := CDExplain(AKind)
   else if ACode and 255 = 14 then
     Result := 'Não foi possível abrir o banco'
   else
     Result := 'O arquivo não é um banco SQLite, ou está danificado';
 end;
 
-{ TPcSQLiteOptions }
+{ TCDSQLiteOptions }
 
-constructor TPcSQLiteOptions.Create;
+constructor TCDSQLiteOptions.Create;
 begin
   inherited Create;
   FBusyTimeout := 5000;
   FForeignKeys := True;
 end;
 
-procedure TPcSQLiteOptions.Assign(Source: TPersistent);
+procedure TCDSQLiteOptions.Assign(Source: TPersistent);
 var
-  Other: TPcSQLiteOptions;
+  Other: TCDSQLiteOptions;
 begin
-  if Source is TPcSQLiteOptions then
+  if Source is TCDSQLiteOptions then
   begin
-    Other := TPcSQLiteOptions(Source);
+    Other := TCDSQLiteOptions(Source);
     FBusyTimeout := Other.FBusyTimeout;
     FCreateIfMissing := Other.FCreateIfMissing;
     FForeignKeys := Other.FForeignKeys;
@@ -111,20 +111,20 @@ begin
     inherited Assign(Source);
 end;
 
-{ TPcSQLiteDriver }
+{ TCDSQLiteDriver }
 
-constructor TPcSQLiteDriver.Create(AOptions: TPcSQLiteOptions);
+constructor TCDSQLiteDriver.Create(AOptions: TCDSQLiteOptions);
 begin
   inherited Create;
   FOptions := AOptions;
 end;
 
-function TPcSQLiteDriver.CreateNative(AOwner: TComponent): TSQLConnection;
+function TCDSQLiteDriver.CreateNative(AOwner: TComponent): TSQLConnection;
 begin
   Result := TSQLite3Connection.Create(AOwner);
 end;
 
-procedure TPcSQLiteDriver.FindLibrary;
+procedure TCDSQLiteDriver.FindLibrary;
 var
   Tried: String;
 
@@ -146,7 +146,7 @@ begin
   begin
     if (FOptions.LibraryFile <> '')
       and not SameText(FOptions.LibraryFile, String(SQLiteLoadedLibrary)) then
-      raise EPcDatabaseError.Create(ekLibrary, 'O programa já está usando outra DLL do SQLite: '
+      raise ECDDatabaseError.Create(ekLibrary, 'O programa já está usando outra DLL do SQLite: '
         + String(SQLiteLoadedLibrary));
     Exit;
   end;
@@ -169,28 +169,28 @@ begin
     if Works(Sqlite3Lib) then
       Exit;
   end;
-  raise EPcDatabaseError.Create(ekLibrary, 'Não achei uma DLL do SQLite de '
+  raise ECDDatabaseError.Create(ekLibrary, 'Não achei uma DLL do SQLite de '
     + {$IFDEF CPU64}'64'{$ELSE}'32'{$ENDIF} + ' bits. Procurei em:' + Tried);
 end;
 
-procedure TPcSQLiteDriver.Prepare(ANative: TSQLConnection; const ASettings: TPcSettings);
+procedure TCDSQLiteDriver.Prepare(ANative: TSQLConnection; const ASettings: TCDSettings);
 const
-  Journals: array[TPcSQLiteJournal] of String = ('', 'DELETE', 'WAL');
+  Journals: array[TCDSQLiteJournal] of String = ('', 'DELETE', 'WAL');
 var
   Native: TSQLite3Connection;
   Name: RawByteString;
 begin
   Native := TSQLite3Connection(ANative);
   if Trim(ASettings.DatabaseName) = '' then
-    raise EPcDatabaseError.Create(ekOption,
+    raise ECDDatabaseError.Create(ekOption,
       'Informe o arquivo do banco em DatabaseName, ou ":memory:" para um banco só na memória');
   if FOptions.BusyTimeout < 0 then
-    raise EPcDatabaseError.Create(ekOption, 'BusyTimeout não pode ser negativo');
+    raise ECDDatabaseError.Create(ekOption, 'BusyTimeout não pode ser negativo');
   if FOptions.ReadOnly and FOptions.CreateIfMissing then
-    raise EPcDatabaseError.Create(ekOption, 'ReadOnly e CreateIfMissing não podem ser usados juntos');
+    raise ECDDatabaseError.Create(ekOption, 'ReadOnly e CreateIfMissing não podem ser usados juntos');
   if (ASettings.DatabaseName <> ':memory:') and not FOptions.CreateIfMissing
     and not FileExists(ASettings.DatabaseName) then
-    raise EPcDatabaseError.Create(ekConnection, 'O arquivo do banco não existe: '
+    raise ECDDatabaseError.Create(ekConnection, 'O arquivo do banco não existe: '
       + ExpandFileName(ASettings.DatabaseName)
       + '. Para criar um banco novo, ligue SQLite.CreateIfMissing');
   FindLibrary;
@@ -215,25 +215,25 @@ begin
     Native.Params.Add('journal_mode=' + Journals[FOptions.Journal]);
 end;
 
-procedure TPcSQLiteDriver.Check(ANative: TSQLConnection; const ASQL: String);
+procedure TCDSQLiteDriver.Check(ANative: TSQLConnection; const ASQL: String);
 begin
   if sqlite3_exec(ANative.Handle, PChar(ASQL), nil, nil, nil) <> SQLITE_OK then
     raise Translate(ANative, nil, ASQL);
 end;
 
-procedure TPcSQLiteDriver.Opened(ANative: TSQLConnection);
+procedure TCDSQLiteDriver.Opened(ANative: TSQLConnection);
 begin
   sqlite3_busy_timeout(ANative.Handle, FOptions.BusyTimeout);
   // O SQLite só lê o arquivo no primeiro comando. Assim um arquivo errado falha já ao abrir
   Check(ANative, 'PRAGMA schema_version');
 end;
 
-function TPcSQLiteDriver.Translate(ANative: TSQLConnection; E: Exception;
-  const ASQL: String): EPcDatabaseError;
+function TCDSQLiteDriver.Translate(ANative: TSQLConnection; E: Exception;
+  const ASQL: String): ECDDatabaseError;
 var
   Code: Integer;
   Text: String;
-  Kind: TPcErrorKind;
+  Kind: TCDErrorKind;
 begin
   Code := 0;
   Text := '';
@@ -254,9 +254,9 @@ begin
   if (Text = '') and (E <> nil) then
     Text := E.Message;
   if Code = 0 then
-    Exit(EPcDatabaseError.Create(ekUnknown, Text, 0, Text, ASQL));
+    Exit(ECDDatabaseError.Create(ekUnknown, Text, 0, Text, ASQL));
   Kind := KindOf(Code);
-  Result := EPcDatabaseError.Create(Kind, Explain(Kind, Code) + ': ' + Text, Code, Text, ASQL);
+  Result := ECDDatabaseError.Create(Kind, Explain(Kind, Code) + ': ' + Text, Code, Text, ASQL);
 end;
 
 end.

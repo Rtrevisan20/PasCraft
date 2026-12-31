@@ -127,14 +127,9 @@ fn add_units(source: &str, units: &[&str]) -> String {
     };
     let uses = tokens.get(interface + 1).filter(|t| t.is("uses"));
     let end = tokens[interface..].iter().find(|t| t.text == ";");
-    let listed = |unit: &str| {
-        end.is_some_and(|end| {
-            tokens[interface..]
-                .iter()
-                .take_while(|t| t.range.start < end.range.start)
-                .any(|t| t.is(unit))
-        })
-    };
+    // Pelo nome inteiro: em "uses CraftDAC.DB", a DB ainda falta
+    let own = uses.and_then(|_| uses_lists(&tokens[interface..]).into_iter().next()).unwrap_or_default();
+    let listed = |unit: &str| own.iter().any(|(name, _)| name.eq_ignore_ascii_case(unit));
     let mut missing: Vec<&str> = Vec::new();
     for unit in units {
         if !unit.is_empty() && !(uses.is_some() && listed(unit)) && !missing.contains(unit) {
@@ -729,6 +724,14 @@ pub fn missing_methods(source: &str, form_class: &str, linked: &[String]) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_unit_with_dots_counts_whole() {
+        let source = "unit U;\ninterface\nuses Classes, CraftDAC.DB;\nimplementation\nend.\n";
+        assert_eq!(add_units(source, &["craftdac.db", "Classes"]), source);
+        let new = add_units(source, &["CraftDAC.DB", "DB", "CraftDAC"]);
+        assert!(new.contains("uses Classes, CraftDAC.DB, DB, CraftDAC;"), "{new}");
+    }
 
     fn component(name: &str, class: &str, unit: &str) -> Component {
         Component {

@@ -6,7 +6,7 @@ program TesteBanco;
 
 uses
   Classes, SysUtils, DB, fpcunit, testregistry, testutils, consoletestrunner,
-  PasCraftDBDriver, PasCraftDBSQLite, PasCraftDB;
+  CraftDAC.Driver, CraftDAC.SQLite, CraftDAC.DB;
 
 type
 
@@ -14,12 +14,12 @@ type
 
   TSQLiteTest = class(TTestCase)
   private
-    FAction: TPcConflictAction;
+    FAction: TCDConflictAction;
     FFile, FLog: String;
-    C, Other: TPcConnection;
-    Q: TPcQuery;
-    procedure Fails(AKind: TPcErrorKind; const ASQL: String; const AText: String = '');
-    procedure Conflict(Sender: TObject; AConflict: EPcConflictError; var AAction: TPcConflictAction);
+    C, Other: TCDConnection;
+    Q: TCDQuery;
+    procedure Fails(AKind: TCDErrorKind; const ASQL: String; const AText: String = '');
+    procedure Conflict(Sender: TObject; AConflict: ECDConflictError; var AAction: TCDConflictAction);
     procedure EditCities;
     procedure Log(Sender: TObject; const ASQL: String);
     function Value(const ASQL: String): String;
@@ -71,13 +71,13 @@ begin
   FFile := GetTempDir(False) + 'pascraft-banco-' + IntToStr(GetProcessID) + '.db';
   DeleteFile(FFile);
   FLog := '';
-  C := TPcConnection.Create(nil);
+  C := TCDConnection.Create(nil);
   C.DatabaseName := FFile;
   C.SQLite.CreateIfMissing := True;
-  Other := TPcConnection.Create(nil);
+  Other := TCDConnection.Create(nil);
   Other.DatabaseName := FFile;
   Other.SQLite.BusyTimeout := 50;
-  Q := TPcQuery.Create(nil);
+  Q := TCDQuery.Create(nil);
   Q.Connection := C;
   C.Execute('create table cidade (id integer primary key, nome varchar(60) not null unique)');
   C.Execute('create table pessoa (id integer primary key, nome varchar(60), idade integer check (idade >= 0), '
@@ -101,9 +101,9 @@ end;
 
 function TSQLiteTest.Value(const ASQL: String): String;
 var
-  V: TPcQuery;
+  V: TCDQuery;
 begin
-  V := TPcQuery.Create(nil);
+  V := TCDQuery.Create(nil);
   try
     V.Connection := C;
     V.SQL.Text := ASQL;
@@ -114,12 +114,12 @@ begin
   end;
 end;
 
-procedure TSQLiteTest.Fails(AKind: TPcErrorKind; const ASQL: String; const AText: String);
+procedure TSQLiteTest.Fails(AKind: TCDErrorKind; const ASQL: String; const AText: String);
 begin
   try
     C.Execute(ASQL);
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
     begin
       AssertEquals(ASQL + ' -> ' + E.Message, Ord(AKind), Ord(E.Kind));
       AssertEquals(Trim(ASQL), Trim(E.SQL));
@@ -131,8 +131,8 @@ begin
   Fail('devia falhar: ' + ASQL);
 end;
 
-procedure TSQLiteTest.Conflict(Sender: TObject; AConflict: EPcConflictError;
-  var AAction: TPcConflictAction);
+procedure TSQLiteTest.Conflict(Sender: TObject; AConflict: ECDConflictError;
+  var AAction: TCDConflictAction);
 begin
   FLog := FLog + AConflict.Message + '|';
   AAction := FAction;
@@ -166,7 +166,7 @@ begin
     Other.Open;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
     begin
       AssertEquals(Ord(ekConnection), Ord(E.Kind));
       AssertTrue(E.Message, Pos('CreateIfMissing', E.Message) > 0);
@@ -191,7 +191,7 @@ begin
     Other.Open;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(E.Message, Ord(ekConnection), Ord(E.Kind));
   end;
   AssertFalse(Other.Connected);
@@ -204,7 +204,7 @@ begin
     C.DatabaseName := 'outro';
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(Ord(ekOption), Ord(E.Kind));
   end;
   Other.DatabaseName := '';
@@ -212,7 +212,7 @@ begin
     Other.Open;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(Ord(ekOption), Ord(E.Kind));
   end;
   Q.Connection := nil;
@@ -221,7 +221,7 @@ begin
     Q.Open;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(Ord(ekOption), Ord(E.Kind));
   end;
 end;
@@ -235,7 +235,7 @@ begin
     C.Open;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
     begin
       AssertEquals(E.Message, Ord(ekLibrary), Ord(E.Kind));
       AssertTrue(E.Message, Pos('existe.dll', E.Message) > 0);
@@ -314,7 +314,7 @@ begin
     C.Commit;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(Ord(ekTransaction), Ord(E.Kind));
   end;
 end;
@@ -353,7 +353,7 @@ begin
     C.Commit;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(E.Message, Ord(ekForeignKey), Ord(E.Kind));
   end;
   AssertTrue(C.InTransaction);
@@ -376,7 +376,7 @@ begin
     Q.Open;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(Ord(ekSQL), Ord(E.Kind));
   end;
   // Depois do erro a conexão continua servindo
@@ -395,17 +395,17 @@ begin
   AssertEquals(1, C.Execute('insert into cidade values (2, ''a;b--c''); -- fim;' + LineEnding + '/* ; x */ ;'));
   C.Execute('create trigger g after insert on cidade begin update cidade set nome = ''x'' where id = 1; '
     + 'delete from pessoa; end');
-  AssertFalse(PcHasSecondCommand('select ''it''''s; ok'', "a;b", [c;d]'));
-  AssertTrue(PcHasSecondCommand('select 1;select 2'));
-  AssertFalse(PcHasSecondCommand('do $$ begin a; b; end $$;'));
-  AssertFalse(PcHasSecondCommand('do $x$ a; $$ ; b; $x$'));
-  AssertTrue(PcHasSecondCommand('do $$ a; $$; select 1'));
-  AssertTrue(PcHasSecondCommand('select $1; select $2'));
-  AssertFalse(PcHasSecondCommand('create or replace procedure p() begin a; b; end'));
-  AssertFalse(PcHasSecondCommand('execute block as begin a; b; end'));
-  AssertTrue(PcHasSecondCommand('create table trigger_x (a int); drop table y'));
-  AssertFalse(PcHasSecondCommand('select ''a\''b;c''', True));
-  AssertTrue(PcHasSecondCommand('select ''a\''; drop table x', False));
+  AssertFalse(CDHasSecondCommand('select ''it''''s; ok'', "a;b", [c;d]'));
+  AssertTrue(CDHasSecondCommand('select 1;select 2'));
+  AssertFalse(CDHasSecondCommand('do $$ begin a; b; end $$;'));
+  AssertFalse(CDHasSecondCommand('do $x$ a; $$ ; b; $x$'));
+  AssertTrue(CDHasSecondCommand('do $$ a; $$; select 1'));
+  AssertTrue(CDHasSecondCommand('select $1; select $2'));
+  AssertFalse(CDHasSecondCommand('create or replace procedure p() begin a; b; end'));
+  AssertFalse(CDHasSecondCommand('execute block as begin a; b; end'));
+  AssertTrue(CDHasSecondCommand('create table trigger_x (a int); drop table y'));
+  AssertFalse(CDHasSecondCommand('select ''a\''b;c''', True));
+  AssertTrue(CDHasSecondCommand('select ''a\''; drop table x', False));
 end;
 
 procedure TSQLiteTest.AnOpenQueryDoesNotBlockOthers;
@@ -424,7 +424,7 @@ begin
     Other.Execute('insert into cidade values (3, ''Belem'')');
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(E.Message, Ord(ekBusy), Ord(E.Kind));
   end;
   C.Commit;
@@ -502,10 +502,10 @@ begin
 end;
 
 type
-  TDesignedConnection = class(TPcConnection)
+  TDesignedConnection = class(TCDConnection)
   end;
 
-  TDesignedQuery = class(TPcQuery)
+  TDesignedQuery = class(TCDQuery)
   end;
 
 procedure TSQLiteTest.DesignerDoesNotConnect;
@@ -576,7 +576,7 @@ begin
     Q.Delete;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(E.Message, Ord(ekForeignKey), Ord(E.Kind));
   end;
   AssertEquals(1, Q.RecordCount);
@@ -615,7 +615,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(E.Message, Ord(ekUniqueKey), Ord(E.Kind));
   end;
   AssertFalse(C.InTransaction);
@@ -638,7 +638,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on EPcDatabaseError do ;
+    on ECDDatabaseError do ;
   end;
   Q.CancelUpdates;
   Q.First;
@@ -658,7 +658,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on EPcDatabaseError do ;
+    on ECDDatabaseError do ;
   end;
   AssertTrue(Q.Locate('nome', 'Manaus', []));
   AssertTrue('a chave desfeita não pode ficar', Q.FieldByName('id').IsNull);
@@ -685,7 +685,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on EPcDatabaseError do ;
+    on ECDDatabaseError do ;
   end;
   // Só a gravação foi desfeita; o que veio antes, na transação de fora, não
   AssertEquals(1, C.TransactionLevel);
@@ -704,7 +704,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on E: EPcConflictError do
+    on E: ECDConflictError do
     begin
       AssertEquals(Ord(ekConflict), Ord(E.Kind));
       AssertFalse(E.RecordDeleted);
@@ -743,7 +743,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on E: EPcConflictError do
+    on E: ECDConflictError do
     begin
       AssertEquals('texto', E.Fields[0].FieldName);
       AssertEquals('dois', E.Fields[0].Original);
@@ -763,7 +763,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on E: EPcConflictError do
+    on E: ECDConflictError do
       AssertTrue(E.RecordDeleted);
   end;
   Q.CancelUpdates;
@@ -774,7 +774,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on E: EPcConflictError do
+    on E: ECDConflictError do
       AssertTrue(E.RecordDeleted);
   end;
   FAction := caKeepTheirs;
@@ -796,7 +796,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on EPcConflictError do ;
+    on ECDConflictError do ;
   end;
   FAction := caKeepTheirs;
   Q.ApplyUpdates;
@@ -825,7 +825,7 @@ procedure TSQLiteTest.WithoutTheKeyNothingIsSaved;
       Q.Post;
       Fail('devia falhar');
     except
-      on E: EPcDatabaseError do
+      on E: ECDDatabaseError do
         AssertEquals(E.Message, Ord(ekOption), Ord(E.Kind));
     end;
     Q.CancelUpdates;
@@ -868,13 +868,13 @@ end;
 
 procedure TSQLiteTest.MasterAndDetail;
 var
-  Detail: TPcQuery;
+  Detail: TCDQuery;
   Source: TDataSource;
 begin
   C.Execute('insert into cidade values (2, ''Recife'')');
   C.Execute('insert into pessoa values (1, ''Ana'', 30, 1), (2, ''Bia'', 31, 2), (3, ''Caio'', 32, 2)');
   Source := TDataSource.Create(nil);
-  Detail := TPcQuery.Create(nil);
+  Detail := TCDQuery.Create(nil);
   try
     Q.SQL.Text := 'select * from cidade order by id';
     Q.Open;

@@ -43,13 +43,13 @@ impl Item<'_> {
             "dkFirebird" => !matches!(self.get("HostName"), "" | "''"),
             _ => false,
         };
-        self.class == "TPcConnection" && server && matches!(self.get("Password"), "" | "''")
+        self.class == "TCDConnection" && server && matches!(self.get("Password"), "" | "''")
     }
 }
 
 /// As de um `.lfm`. Uma conexão de outro formulário não entra: ele pode já ter informado a senha.
 pub fn missing_passwords(lfm: &str) -> Vec<MissingPassword> {
-    if !lfm.contains("TPcConnection") {
+    if !lfm.contains("TCDConnection") {
         return Vec::new();
     }
     let mut done: Vec<Item> = Vec::new();
@@ -85,7 +85,7 @@ pub fn missing_passwords(lfm: &str) -> Vec<MissingPassword> {
         if connection.get("Connected") == "True" {
             add(connection, "Connected");
         }
-        for query in done.iter().filter(|q| q.class == "TPcQuery" && q.get("Active") == "True") {
+        for query in done.iter().filter(|q| q.class == "TCDQuery" && q.get("Active") == "True") {
             if query.get("Connection").eq_ignore_ascii_case(connection.name) {
                 add(query, "Active");
             }
@@ -112,9 +112,9 @@ mod tests {
     fn form(connection: &str, active: bool) -> String {
         let active = if active { "    Active = True\n" } else { "" };
         format!(
-            "object Form1: TForm1\n  object PcConnection1: TPcConnection\n{connection}  end\n  \
-             object PcQuery1: TPcQuery\n    FieldDefs = <    \n      item\n        Name = 'id'\n      \
-             end>\n{active}    SQL.Strings = (\n      'end'\n    )\n    Connection = PcConnection1\n  end\nend\n"
+            "object Form1: TForm1\n  object CDConnection1: TCDConnection\n{connection}  end\n  \
+             object CDQuery1: TCDQuery\n    FieldDefs = <    \n      item\n        Name = 'id'\n      \
+             end>\n{active}    SQL.Strings = (\n      'end'\n    )\n    Connection = CDConnection1\n  end\nend\n"
         )
     }
 
@@ -126,9 +126,9 @@ mod tests {
             list.into_iter().map(|m| (m.opener, m.property, m.line)).collect::<Vec<_>>()
         };
         assert_eq!(found(server, false), []);
-        assert_eq!(found(server, true), [("PcQuery1".to_owned(), "Active", 6)]);
+        assert_eq!(found(server, true), [("CDQuery1".to_owned(), "Active", 6)]);
         let connected = format!("{server}    Connected = True\n");
-        assert_eq!(found(&connected, false), [("PcConnection1".to_owned(), "Connected", 2)]);
+        assert_eq!(found(&connected, false), [("CDConnection1".to_owned(), "Connected", 2)]);
         assert_eq!(found(&connected, true).len(), 2);
         assert_eq!(found(&format!("{connected}    Password = 'a'\n"), true), []);
         // O SQLite não tem senha, e o Firebird sem servidor não a confere

@@ -250,7 +250,7 @@ pub const COMPONENTS: &[&str] = &[
     "TValueListEditor", "TButtonPanel", "TLazComponentQueue", "THTMLHelpDatabase",
     "THTMLBrowserHelpViewer", "TPopupNotifier", "TAsyncProcess", "TShellTreeView",
     "TShellListView", "TXMLPropStorage", "TIniPropStorage", "TJSONPropStorage", "TDataSource",
-    "TMenuItem", "TTabSheet", "TToolButton", "TAction", "TPcConnection", "TPcQuery", "TPcMemTable",
+    "TMenuItem", "TTabSheet", "TToolButton", "TAction", "TCDConnection", "TCDQuery", "TCDMemTable",
 ];
 
 /// O ícone de um componente, pelo nome da classe. Falso se ele não tem um desenho próprio.
@@ -667,7 +667,7 @@ fn draw(p: &Pen, name: &str) -> bool {
             p.solid(&[(12.0, 5.5), (15.0, 8.0), (12.0, 10.5)], BLUE);
         }
         // Uma tomada ligada ao banco
-        "PcConnection" => {
+        "CDConnection" => {
             p.barrel(1.0, 2.0, 7.0, 12.0);
             p.line(&[(8.0, 8.0), (10.0, 8.0)], GREEN);
             p.fill(10.0, 5.0, 2.8, 6.0, GREEN);
@@ -675,14 +675,14 @@ fn draw(p: &Pen, name: &str) -> bool {
             p.line(&[(12.8, 9.5), (15.2, 9.5)], GREEN);
         }
         // Uma lupa sobre o banco
-        "PcQuery" => {
+        "CDQuery" => {
             p.barrel(1.0, 2.0, 7.0, 12.0);
             p.dot(10.0, 7.5, 4.4, p.back);
             p.circle(10.0, 7.5, 3.2, BLUE);
             p.line(&[(12.3, 9.8), (15.0, 13.5)], BLUE);
         }
         // Uma tabela dentro de um chip de memória
-        "PcMemTable" => {
+        "CDMemTable" => {
             for y in [5.0, 8.0, 11.0] {
                 p.line(&[(0.8, y), (3.0, y)], p.ink);
                 p.line(&[(13.0, y), (15.2, y)], p.ink);
@@ -849,8 +849,8 @@ mod tests {
             let rect = Rect::from_min_size(Pos2::ZERO, vec2(16.0, 16.0));
             assert!(component(&painter, rect, "TButton"));
             assert!(component(&painter, rect, "TDBGrid"));
-            assert!(component(&painter, rect, "TPcConnection") && component(&painter, rect, "TPcQuery"));
-            assert!(component(&painter, rect, "TPcMemTable"));
+            assert!(component(&painter, rect, "TCDConnection") && component(&painter, rect, "TCDQuery"));
+            assert!(component(&painter, rect, "TCDMemTable"));
             assert!(!component(&painter, rect, "TOutroPacote"));
         });
         output.textures_delta.clear();

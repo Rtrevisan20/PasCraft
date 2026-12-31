@@ -172,7 +172,20 @@ impl<'a> Analysis<'a> {
         let end = self.first_after(start).unwrap_or(self.tokens.len());
         let mut list = List::default();
         let previous = end.checked_sub(1).map(|i| self.tokens[i].clone());
-        if previous.as_ref().is_some_and(|t| t.is(".")) {
+        let dotted = previous.as_ref().is_some_and(|t| t.is("."));
+        if dotted && self.in_uses(end) {
+            // Em "uses CraftDAC.", o resto do nome das units que começam assim
+            let first = self.chain_start(end - 1);
+            let written: String = self.tokens[first..end].iter().map(|t| &*t.text).collect();
+            for name in self.library.unit_names() {
+                if name.get(..written.len()).is_some_and(|start| same(start, &written)) {
+                    list.add(&name[written.len()..], "", SymbolKind::Unit, 0);
+                }
+            }
+            if list.items.is_empty() {
+                result.reason = format!("Nenhuma unit começa com \"{written}\".");
+            }
+        } else if dotted {
             let dot = end - 1;
             self.after_dot(dot, &mut list);
             // O ponto ficou em uma linha pela metade: aqui pode começar outra coisa
@@ -1240,6 +1253,24 @@ procedure TLista.Faz(Param: TRec); var Local: Byte; begin ";
         assert_eq!(reason("Nada.|"), "Não encontrei o que é \"Nada\" aqui.");
         assert_eq!(reason("Zzz|"), "Nenhum nome daqui contém \"Zzz\".");
         assert!(reason("// O.|\n").starts_with("Em comentários") && reason("O.|").is_empty());
+    }
+
+    #[test]
+    fn completes_a_unit_with_dots_in_uses() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes/CraftDAC");
+        let mut library = Library::new(&[folder], Path::new(""), Vec::new());
+        let mut ask = |line: &str| {
+            let text = format!("unit U;\ninterface\n{line}");
+            let done = Analysis::new(&mut library, Path::new("u.pas"), &text).complete(Pos::new(2, line.len()));
+            (done.items.into_iter().map(|i| i.name).collect::<Vec<_>>(), done.start.byte, done.reason)
+        };
+        for line in ["uses CraftDAC.", "uses Classes, craftdac.Mem"] {
+            let (names, start, reason) = ask(line);
+            assert!(names.contains(&"DB".to_owned()) && names.contains(&"MemTable".to_owned()), "{names:?}");
+            assert_eq!((start, reason.as_str()), (line.rfind('.').unwrap() + 1, ""));
+        }
+        assert!(ask("uses Craft").0.contains(&"CraftDAC.DB".to_owned()));
+        assert_eq!(ask("uses Nada.").2, "Nenhuma unit começa com \"Nada.\".");
     }
 
     #[test]

@@ -16,7 +16,7 @@ pub type PackageRef = (String, Option<PathBuf>);
 const BUILT_IN: &[&str] = &["buildintf", "fcl", "freetypelaz", "ideintf", "lazutils", "lcl", "lclbase"];
 
 /// O pacote de banco de dados que vem com a IDE.
-pub const DATABASE: &str = "PasCraftDatabase";
+pub const DATABASE: &str = "CraftDAC";
 
 /// Os pacotes da própria IDE: na pasta `componentes` ao lado dela ou, ao desenvolvê-la, na do
 /// repositório.
@@ -24,7 +24,12 @@ pub fn own_packages() -> Option<PathBuf> {
     let beside = std::env::current_exe().ok()?.with_file_name("componentes");
     let source =
         cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes"));
-    [Some(beside), source].into_iter().flatten().find(|f| f.join("banco").is_dir())
+    [Some(beside), source].into_iter().flatten().find(|f| f.join("CraftDAC").is_dir())
+}
+
+/// O pacote do CraftDAC, os componentes de banco de dados.
+pub fn database_package(own: &Path) -> PathBuf {
+    own.join("CraftDAC").join(format!("{DATABASE}.lpk"))
 }
 
 /// Um pacote que pode ser instalado.
@@ -100,7 +105,7 @@ impl PackageFinder {
             finder.links.entry("lmx".into()).or_insert(file);
         }
         // O projeto guarda o caminho do pacote de banco, e a IDE pode ter mudado de pasta
-        let database = own_packages().map(|own| own.join("banco").join(format!("{DATABASE}.lpk")));
+        let database = own_packages().as_deref().map(database_package);
         if let Some(file) = database.filter(|f| f.is_file()) {
             finder.links.entry(DATABASE.to_lowercase()).or_insert(file);
         }

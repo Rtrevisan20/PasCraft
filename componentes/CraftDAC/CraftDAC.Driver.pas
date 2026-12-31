@@ -1,11 +1,11 @@
-unit PasCraftDBDriver;
+unit CraftDAC.Driver;
 
 {$mode objfpc}{$H+}
 
 {
   Model: o que muda de um banco para outro.
 
-  Os componentes só conhecem TPcDriver. Hoje cada driver usa um conector do SQLdb, que vem com o
+  Os componentes só conhecem TCDDriver. Hoje cada driver usa um conector do SQLdb, que vem com o
   Free Pascal; se um banco precisar de mais, troca-se só o driver dele.
 
   Nada aqui depende da LCL.
@@ -17,7 +17,7 @@ uses
   Classes, SysUtils, DB, sqldb;
 
 type
-  TPcErrorKind = (
+  TCDErrorKind = (
     ekUnknown,
     ekLibrary,      // a DLL do banco não foi encontrada
     ekConnection,   // não abriu, ou o arquivo não é um banco
@@ -32,21 +32,21 @@ type
     ekTransaction,
     ekConflict);    // outra pessoa mudou o registro
 
-  { EPcDatabaseError }
+  { ECDDatabaseError }
 
-  EPcDatabaseError = class(EDatabaseError)
+  ECDDatabaseError = class(EDatabaseError)
   private
-    FKind: TPcErrorKind;
+    FKind: TCDErrorKind;
     FNativeCode: Integer;
     FNativeMessage: String;
     FSQL: String;
     FSQLState: String;
   public
-    constructor Create(AKind: TPcErrorKind; const AMessage: String; ANativeCode: Integer = 0;
+    constructor Create(AKind: TCDErrorKind; const AMessage: String; ANativeCode: Integer = 0;
       const ANativeMessage: String = ''; const ASQL: String = ''; const ASQLState: String = '');
     // Para gerar o mesmo erro de novo, fora do lugar onde ele aconteceu
-    function Copy: EPcDatabaseError; virtual;
-    property Kind: TPcErrorKind read FKind;
+    function Copy: ECDDatabaseError; virtual;
+    property Kind: TCDErrorKind read FKind;
     // O código e a mensagem do próprio banco. O código é 0 quando o erro não veio dele.
     property NativeCode: Integer read FNativeCode;
     property NativeMessage: String read FNativeMessage;
@@ -56,39 +56,39 @@ type
   end;
 
   // Um campo que outra pessoa mudou: o que eu li, o que eu quero gravar e o que está no banco
-  TPcFieldConflict = record
+  TCDFieldConflict = record
     FieldName: String;
     Original, Mine, Theirs: Variant;
   end;
 
-  TPcFieldConflicts = array of TPcFieldConflict;
+  TCDFieldConflicts = array of TCDFieldConflict;
 
-  { EPcConflictError }
+  { ECDConflictError }
 
-  EPcConflictError = class(EPcDatabaseError)
+  ECDConflictError = class(ECDDatabaseError)
   private
-    FFields: TPcFieldConflicts;
+    FFields: TCDFieldConflicts;
     FRecordDeleted: Boolean;
   public
-    constructor Create(const ATable: String; const AFields: TPcFieldConflicts;
+    constructor Create(const ATable: String; const AFields: TCDFieldConflicts;
       ARecordDeleted: Boolean);
-    function Copy: EPcDatabaseError; override;
-    property Fields: TPcFieldConflicts read FFields;
+    function Copy: ECDDatabaseError; override;
+    property Fields: TCDFieldConflicts read FFields;
     property RecordDeleted: Boolean read FRecordDeleted;
   end;
 
-  TPcSettings = record
+  TCDSettings = record
     DatabaseName, HostName, UserName, Password: String;
     Port: Integer;
   end;
 
-  { TPcDriver }
+  { TCDDriver }
 
-  TPcDriver = class
+  TCDDriver = class
   public
     function CreateNative(AOwner: TComponent): TSQLConnection; virtual; abstract;
     // Antes de abrir: acha a DLL, confere as opções e as passa ao conector.
-    procedure Prepare(ANative: TSQLConnection; const ASettings: TPcSettings); virtual; abstract;
+    procedure Prepare(ANative: TSQLConnection; const ASettings: TCDSettings); virtual; abstract;
     procedure PrepareTransaction(ATransaction: TSQLTransaction); virtual;
     // Depois de abrir: confirma que há mesmo um banco do outro lado.
     procedure Opened(ANative: TSQLConnection); virtual;
@@ -102,19 +102,19 @@ type
     function BackslashEscapes: Boolean; virtual;
     // O que vai no fim de um SELECT para segurar o registro até o Commit
     function LockClause: String; virtual;
-    function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): EPcDatabaseError;
+    function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): ECDDatabaseError;
       virtual; abstract;
   end;
 
 // O erro nas palavras de quem usa o programa
-function PcExplain(AKind: TPcErrorKind): String;
+function CDExplain(AKind: TCDErrorKind): String;
 
 // Se o servidor respondeu, mas não aceitou o usuário ou a senha
-function PcPasswordRefused(E: EPcDatabaseError): Boolean;
+function CDPasswordRefused(E: ECDDatabaseError): Boolean;
 
 // Diz se há outro comando depois do primeiro. O SQLdb só executaria o primeiro, sem avisar.
 // ABackslash: a barra invertida protege uma aspa dentro do texto, como no MySQL.
-function PcHasSecondCommand(const ASQL: String; ABackslash: Boolean = False): Boolean;
+function CDHasSecondCommand(const ASQL: String; ABackslash: Boolean = False): Boolean;
 
 implementation
 
@@ -122,7 +122,7 @@ implementation
 // Um método que outra classe ou um evento define nem sempre usa todos os parâmetros
 {$WARN 5024 OFF}
 
-function PcExplain(AKind: TPcErrorKind): String;
+function CDExplain(AKind: TCDErrorKind): String;
 begin
   case AKind of
     ekConnection: Result := 'Não foi possível falar com o banco';
@@ -139,7 +139,7 @@ begin
   end;
 end;
 
-function PcPasswordRefused(E: EPcDatabaseError): Boolean;
+function CDPasswordRefused(E: ECDDatabaseError): Boolean;
 begin
   // Ao conectar, o SQLdb nem sempre passa o código adiante, e só sobra o texto
   Result := (Copy(E.SQLState, 1, 2) = '28') or (E.NativeCode = 1045) or (E.NativeCode = 335544472)
@@ -156,7 +156,7 @@ begin
         or (Pos(' EVENT ', AStart) > 0)));
 end;
 
-function PcHasSecondCommand(const ASQL: String; ABackslash: Boolean): Boolean;
+function CDHasSecondCommand(const ASQL: String; ABackslash: Boolean): Boolean;
 var
   I, J, N: Integer;
   Ended: Boolean;
@@ -240,9 +240,9 @@ begin
   end;
 end;
 
-{ EPcDatabaseError }
+{ ECDDatabaseError }
 
-constructor EPcDatabaseError.Create(AKind: TPcErrorKind; const AMessage: String;
+constructor ECDDatabaseError.Create(AKind: TCDErrorKind; const AMessage: String;
   ANativeCode: Integer; const ANativeMessage: String; const ASQL: String; const ASQLState: String);
 begin
   inherited Create(AMessage);
@@ -253,21 +253,21 @@ begin
   FSQLState := ASQLState;
 end;
 
-function EPcDatabaseError.Copy: EPcDatabaseError;
+function ECDDatabaseError.Copy: ECDDatabaseError;
 begin
-  Result := EPcDatabaseError.Create(FKind, Message, FNativeCode, FNativeMessage, FSQL,
+  Result := ECDDatabaseError.Create(FKind, Message, FNativeCode, FNativeMessage, FSQL,
     FSQLState);
 end;
 
-{ EPcConflictError }
+{ ECDConflictError }
 
-function EPcConflictError.Copy: EPcDatabaseError;
+function ECDConflictError.Copy: ECDDatabaseError;
 begin
-  Result := EPcConflictError.Create('', FFields, FRecordDeleted);
+  Result := ECDConflictError.Create('', FFields, FRecordDeleted);
   Result.Message := Message;
 end;
 
-constructor EPcConflictError.Create(const ATable: String; const AFields: TPcFieldConflicts;
+constructor ECDConflictError.Create(const ATable: String; const AFields: TCDFieldConflicts;
   ARecordDeleted: Boolean);
 var
   I: Integer;
@@ -288,37 +288,37 @@ begin
   FRecordDeleted := ARecordDeleted;
 end;
 
-{ TPcDriver }
+{ TCDDriver }
 
-procedure TPcDriver.PrepareTransaction(ATransaction: TSQLTransaction);
+procedure TCDDriver.PrepareTransaction(ATransaction: TSQLTransaction);
 begin
   ATransaction.Params.Clear;
 end;
 
-procedure TPcDriver.Opened(ANative: TSQLConnection);
+procedure TCDDriver.Opened(ANative: TSQLConnection);
 begin
 end;
 
-function TPcDriver.OpenSQL: String;
+function TCDDriver.OpenSQL: String;
 begin
   Result := '';
 end;
 
-function TPcDriver.PingSQL: String;
+function TCDDriver.PingSQL: String;
 begin
   Result := 'select 1';
 end;
 
-procedure TPcDriver.Release(ANative: TSQLConnection; ACursor: TSQLCursor);
+procedure TCDDriver.Release(ANative: TSQLConnection; ACursor: TSQLCursor);
 begin
 end;
 
-function TPcDriver.BackslashEscapes: Boolean;
+function TCDDriver.BackslashEscapes: Boolean;
 begin
   Result := False;
 end;
 
-function TPcDriver.LockClause: String;
+function TCDDriver.LockClause: String;
 begin
   Result := '';
 end;

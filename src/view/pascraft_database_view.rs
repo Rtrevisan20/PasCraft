@@ -16,9 +16,9 @@ use crate::model::pascraft_design::Design;
 use crate::model::pascraft_packages::DATABASE;
 use crate::model::pascraft_sql::tokens;
 
-const CONNECTION: &str = "TPcConnection";
-const QUERY: &str = "TPcQuery";
-const TABLE: &str = "TPcMemTable";
+const CONNECTION: &str = "TCDConnection";
+const QUERY: &str = "TCDQuery";
+const TABLE: &str = "TCDMemTable";
 const SQLITE: &str = "dkSQLite";
 const FIREBIRD: &str = "dkFirebird";
 /// O valor de Database, o nome e a porta usual.
@@ -53,7 +53,7 @@ struct ConnectionEdit {
 struct SqlEdit {
     component: String,
     key: String,
-    /// O TPcConnection no texto do .lfm, ou por que não há um.
+    /// O TCDConnection no texto do .lfm, ou por que não há um.
     connection: Result<String, String>,
     needs_password: bool,
     sql: String,

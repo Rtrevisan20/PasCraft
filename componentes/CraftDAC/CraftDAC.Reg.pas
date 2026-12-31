@@ -1,4 +1,4 @@
-unit PasCraftDBReg;
+unit CraftDAC.Reg;
 
 {$mode objfpc}{$H+}
 
@@ -11,11 +11,11 @@ procedure Register;
 implementation
 
 uses
-  Classes, PasCraftDB, PasCraftMemTable;
+  Classes, CraftDAC.DB, CraftDAC.MemTable;
 
 procedure Register;
 begin
-  RegisterComponents('PasCraft Banco', [TPcConnection, TPcQuery, TPcMemTable]);
+  RegisterComponents('CraftDAC', [TCDConnection, TCDQuery, TCDMemTable]);
 end;
 
 end.

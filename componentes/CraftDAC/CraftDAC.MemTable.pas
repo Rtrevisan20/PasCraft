@@ -1,8 +1,8 @@
-unit PasCraftMemTable;
+unit CraftDAC.MemTable;
 
 {$mode objfpc}{$H+}
 
-{ TPcMemTable: uma tabela na memória, sem banco.
+{ TCDMemTable: uma tabela na memória, sem banco.
 
   Os campos são os de FieldDefs, ou os de quem foi copiado com CopyFrom. Fechar a tabela esvazia, a
   menos que FileName diga onde guardar os registros. }
@@ -10,29 +10,29 @@ unit PasCraftMemTable;
 interface
 
 uses
-  Classes, SysUtils, DB, BufDataset, bufdataset_parser, dbf_prsdef, PasCraftDBDriver;
+  Classes, SysUtils, DB, BufDataset, bufdataset_parser, dbf_prsdef, CraftDAC.Driver;
 
 type
-  { TPcFieldDef }
+  { TCDFieldDef }
 
   // O texto é sempre UTF-8, e Size conta letras em vez de bytes
-  TPcFieldDef = class(TFieldDef)
+  TCDFieldDef = class(TFieldDef)
   public
     constructor Create(ACollection: TCollection); override;
   end;
 
-  { TPcFieldDefs }
+  { TCDFieldDefs }
 
-  TPcFieldDefs = class(TFieldDefs)
+  TCDFieldDefs = class(TFieldDefs)
   protected
     class function FieldDefClass: TFieldDefClass; override;
     procedure Update(AItem: TCollectionItem); override; overload;
   end;
 
-  { TPcFilter }
+  { TCDFilter }
 
   // O filtro do FPC, que sozinho não conhece moeda nem texto com acento
-  TPcFilter = class(TBufDatasetParser)
+  TCDFilter = class(TBufDatasetParser)
   private
     FValues: TList;
   protected
@@ -44,12 +44,12 @@ type
     function Accepts: Boolean;
   end;
 
-  { TPcMemTable }
+  { TCDMemTable }
 
-  TPcMemTable = class(TBufDataset)
+  TCDMemTable = class(TBufDataset)
   private
     FDeleted: TFPList;
-    FFilter: TPcFilter;
+    FFilter: TCDFilter;
     FFilterText: String;
     FCopied: Boolean;       // os campos vieram de um CopyFrom, e o próximo pode trocá-los
     FCopying: Boolean;
@@ -161,7 +161,7 @@ const
 
 procedure Refuse(const AMessage: String);
 begin
-  raise EPcDatabaseError.Create(ekOption, AMessage);
+  raise ECDDatabaseError.Create(ekOption, AMessage);
 end;
 
 // AddFieldDef cria o campo sem a página de código
@@ -319,9 +319,9 @@ begin
   end;
 end;
 
-{ TPcFieldDef }
+{ TCDFieldDef }
 
-constructor TPcFieldDef.Create(ACollection: TCollection);
+constructor TCDFieldDef.Create(ACollection: TCollection);
 var
   N: Integer;
   Owner: TPersistent;
@@ -330,8 +330,8 @@ begin
   inherited Create(TFieldDefs(ACollection), '', ftString, 0, False, ACollection.Count + 1, CP_UTF8);
   Precision := 0;
   Owner := (ACollection as TFieldDefs).DataSet;
-  if (Owner is TPcMemTable) and ([csDesigning, csLoading] * TPcMemTable(Owner).ComponentState = [csDesigning])
-    and not TPcMemTable(Owner).FSettingFields then
+  if (Owner is TCDMemTable) and ([csDesigning, csLoading] * TCDMemTable(Owner).ComponentState = [csDesigning])
+    and not TCDMemTable(Owner).FSettingFields then
   begin
     // Um campo novo no Inspetor já nasce pronto
     Size := 50;
@@ -344,19 +344,19 @@ begin
     DataType := ftUnknown;
 end;
 
-{ TPcFieldDefs }
+{ TCDFieldDefs }
 
-class function TPcFieldDefs.FieldDefClass: TFieldDefClass;
+class function TCDFieldDefs.FieldDefClass: TFieldDefClass;
 begin
-  Result := TPcFieldDef;
+  Result := TCDFieldDef;
 end;
 
-procedure TPcFieldDefs.Update(AItem: TCollectionItem);
+procedure TCDFieldDefs.Update(AItem: TCollectionItem);
 var
   Def: TFieldDef;
 begin
   inherited Update(AItem);
-  if not (DataSet is TPcMemTable) or (csLoading in DataSet.ComponentState) then
+  if not (DataSet is TCDMemTable) or (csLoading in DataSet.ComponentState) then
     Exit;
   // Trocar um texto por um número não pode deixar o tamanho do texto, que o número não aceita
   if AItem is TFieldDef then
@@ -368,14 +368,14 @@ begin
       Exit;
     end;
   end;
-  TPcMemTable(DataSet).FieldsChanged;
+  TCDMemTable(DataSet).FieldsChanged;
 end;
 
 { TStore }
 
 class function TStore.FieldDefsClass: TFieldDefsClass;
 begin
-  Result := TPcFieldDefs;
+  Result := TCDFieldDefs;
 end;
 
 procedure TStore.DoAfterPost;
@@ -413,9 +413,9 @@ begin
   end;
 end;
 
-{ TPcFilter }
+{ TCDFilter }
 
-constructor TPcFilter.Create(ADataSet: TDataSet; const AText: String);
+constructor TCDFilter.Create(ADataSet: TDataSet; const AText: String);
 begin
   FValues := TList.Create;
   inherited Create(ADataSet);
@@ -427,7 +427,7 @@ begin
     Refuse('O filtro precisa comparar valores, como em valor > 10');
 end;
 
-destructor TPcFilter.Destroy;
+destructor TCDFilter.Destroy;
 var
   I: Integer;
 begin
@@ -437,7 +437,7 @@ begin
   FValues.Free;
 end;
 
-procedure TPcFilter.HandleUnknownVariable(VarName: String);
+procedure TCDFilter.HandleUnknownVariable(VarName: String);
 var
   Field: TField;
   Value: TFilterValue;
@@ -462,7 +462,7 @@ begin
   end;
 end;
 
-function TPcFilter.Accepts: Boolean;
+function TCDFilter.Accepts: Boolean;
 var
   I: Integer;
 begin
@@ -487,16 +487,16 @@ begin
   end;
 end;
 
-{ TPcMemTable }
+{ TCDMemTable }
 
-constructor TPcMemTable.Create(AOwner: TComponent);
+constructor TCDMemTable.Create(AOwner: TComponent);
 begin
   FDeleted := TFPList.Create;
   FFormFields := TStringList.Create;
   inherited Create(AOwner);
 end;
 
-destructor TPcMemTable.Destroy;
+destructor TCDMemTable.Destroy;
 begin
   // Aqui um erro ao gravar o arquivo deixaria o objeto pela metade
   try
@@ -514,22 +514,22 @@ begin
   inherited Destroy;
 end;
 
-class function TPcMemTable.FieldDefsClass: TFieldDefsClass;
+class function TCDMemTable.FieldDefsClass: TFieldDefsClass;
 begin
-  Result := TPcFieldDefs;
+  Result := TCDFieldDefs;
 end;
 
-procedure TPcMemTable.CreateFields;
+procedure TCDMemTable.CreateFields;
 begin
   CountLetters(FieldDefs);
   inherited CreateFields;
 end;
 
-procedure TPcMemTable.LoadBlobIntoBuffer(FieldDef: TFieldDef; ABlobBuf: PBufBlobField);
+procedure TCDMemTable.LoadBlobIntoBuffer(FieldDef: TFieldDef; ABlobBuf: PBufBlobField);
 begin
 end;
 
-procedure TPcMemTable.CheckFields;
+procedure TCDMemTable.CheckFields;
 var
   I: Integer;
 begin
@@ -547,7 +547,7 @@ begin
   end;
 end;
 
-procedure TPcMemTable.SetActive(Value: Boolean);
+procedure TCDMemTable.SetActive(Value: Boolean);
 begin
   if Value and (State = dsInactive) and not (csLoading in ComponentState) then
   begin
@@ -588,7 +588,7 @@ begin
   inherited SetActive(Value);
 end;
 
-procedure TPcMemTable.InternalClose;
+procedure TCDMemTable.InternalClose;
 var
   I: Integer;
 begin
@@ -610,11 +610,11 @@ begin
 end;
 
 // Não há de onde ler de novo, e o TBufDataset perderia os registros
-procedure TPcMemTable.InternalRefresh;
+procedure TCDMemTable.InternalRefresh;
 begin
 end;
 
-procedure TPcMemTable.DoAfterOpen;
+procedure TCDMemTable.DoAfterOpen;
 var
   Source: TBufDataset;
 begin
@@ -638,7 +638,7 @@ begin
     inherited DoAfterOpen;
 end;
 
-procedure TPcMemTable.DoBeforeClose;
+procedure TCDMemTable.DoBeforeClose;
 begin
   if FKeepFields then
     Exit;
@@ -649,32 +649,32 @@ begin
     SaveToFile(FFileName);
 end;
 
-procedure TPcMemTable.DoBeforeInsert;
+procedure TCDMemTable.DoBeforeInsert;
 begin
   if not FCopying then
     inherited DoBeforeInsert;
 end;
 
-procedure TPcMemTable.DoFilterRecord(out Acceptable: Boolean);
+procedure TCDMemTable.DoFilterRecord(out Acceptable: Boolean);
 begin
   inherited DoFilterRecord(Acceptable);
   if not Acceptable or (FFilterText = '') then
     Exit;
   if FFilter = nil then
-    FFilter := TPcFilter.Create(Self, FFilterText);
+    FFilter := TCDFilter.Create(Self, FFilterText);
   Acceptable := FFilter.Accepts;
 end;
 
-procedure TPcMemTable.SetFilter(const AValue: String);
+procedure TCDMemTable.SetFilter(const AValue: String);
 var
-  New: TPcFilter;
+  New: TCDFilter;
 begin
   if AValue = FFilterText then
     Exit;
   New := nil;
   // Um filtro errado não pode tirar o que estava valendo
   if (State <> dsInactive) and (AValue <> '') then
-    New := TPcFilter.Create(Self, AValue);
+    New := TCDFilter.Create(Self, AValue);
   FFilter.Free;
   FFilter := New;
   FFilterText := AValue;
@@ -685,13 +685,13 @@ begin
   end;
 end;
 
-procedure TPcMemTable.DoAfterInsert;
+procedure TCDMemTable.DoAfterInsert;
 begin
   if not FCopying then
     inherited DoAfterInsert;
 end;
 
-procedure TPcMemTable.DoAfterPost;
+procedure TCDMemTable.DoAfterPost;
 begin
   MergeChangeLog;
   if not FCopying then
@@ -701,7 +701,7 @@ end;
 { O histórico para ApplyUpdates não serve aqui, e o TBufDataset o percorre inteiro a cada registro.
   Ao esquecê-lo, ele perde a memória dos apagados: ela fica em FDeleted e é devolvida ao fechar,
   porque um marcador de uma grade ainda pode apontar para lá. }
-procedure TPcMemTable.InternalDelete;
+procedure TCDMemTable.InternalDelete;
 var
   Place: TBookmark;
 begin
@@ -712,19 +712,19 @@ begin
   MergeChangeLog;
 end;
 
-procedure TPcMemTable.DoBeforeScroll;
+procedure TCDMemTable.DoBeforeScroll;
 begin
   if not FCopying then
     inherited DoBeforeScroll;
 end;
 
-procedure TPcMemTable.DoAfterScroll;
+procedure TCDMemTable.DoAfterScroll;
 begin
   if not FCopying then
     inherited DoAfterScroll;
 end;
 
-procedure TPcMemTable.DoOnNewRecord;
+procedure TCDMemTable.DoOnNewRecord;
 var
   I: Integer;
 begin
@@ -735,7 +735,7 @@ begin
     inherited DoOnNewRecord;
 end;
 
-procedure TPcMemTable.DoBeforePost;
+procedure TCDMemTable.DoBeforePost;
 var
   I: Integer;
 begin
@@ -747,7 +747,7 @@ begin
 end;
 
 { Os registros entram sem os eventos, que são de quem digita }
-procedure TPcMemTable.Append(ASource: TDataSet);
+procedure TCDMemTable.Append(ASource: TDataSet);
 var
   WasFiltered: Boolean;
 begin
@@ -773,7 +773,7 @@ end;
 
 { Cada campo do formulário é uma coluna, junto com as que só estão em FieldDefs. Vale o que está
   no campo, e a definição dele só existe com a tabela aberta. }
-procedure TPcMemTable.TakeFormFields;
+procedure TCDMemTable.TakeFormFields;
 var
   At, I: Integer;
   Def: TFieldDef;
@@ -816,7 +816,7 @@ begin
 end;
 
 // Assim um campo apagado ou com outro nome não deixa a coluna antiga
-procedure TPcMemTable.DropFormFields;
+procedure TCDMemTable.DropFormFields;
 var
   At, I: Integer;
   Setting: Boolean;
@@ -837,7 +837,7 @@ begin
 end;
 
 // O que já está nos campos do formulário não precisa ir para ele de novo
-function TPcMemTable.StoreFieldDefs: Boolean;
+function TCDMemTable.StoreFieldDefs: Boolean;
 var
   I: Integer;
 begin
@@ -847,7 +847,7 @@ begin
   Result := False;
 end;
 
-procedure TPcMemTable.TakeFields(ASource: TDataSet);
+procedure TCDMemTable.TakeFields(ASource: TDataSet);
 begin
   FSettingFields := True;
   try
@@ -858,7 +858,7 @@ begin
   FCopied := True;
 end;
 
-procedure TPcMemTable.CopyFrom(ASource: TDataSet; AAppend: Boolean);
+procedure TCDMemTable.CopyFrom(ASource: TDataSet; AAppend: Boolean);
 begin
   if (ASource = nil) or (ASource = Self) or not ASource.Active then
     Refuse('CopyFrom precisa de outra tabela ou consulta, já aberta');
@@ -906,7 +906,7 @@ begin
   end;
 end;
 
-procedure TPcMemTable.EmptyTable;
+procedure TCDMemTable.EmptyTable;
 begin
   DisableControls;
   try
@@ -926,7 +926,7 @@ begin
   end;
 end;
 
-procedure TPcMemTable.LoadFromFile(const AFileName: String);
+procedure TCDMemTable.LoadFromFile(const AFileName: String);
 var
   Source: TStore;
 begin
@@ -938,7 +938,7 @@ begin
   end;
 end;
 
-procedure TPcMemTable.SaveToFile(const AFileName: String);
+procedure TCDMemTable.SaveToFile(const AFileName: String);
 var
   Provisional: String;
   Store: TStore;
@@ -975,7 +975,7 @@ begin
 end;
 
 { O FPC 3.2.2 põe todos os campos do maior para o menor se um deles for assim }
-procedure TPcMemTable.CheckOrder(const AOrder: String);
+procedure TCDMemTable.CheckOrder(const AOrder: String);
 {$IF FPC_FULLVERSION < 30204}
 var
   Falling, Total: Integer;
@@ -998,7 +998,7 @@ begin
 end;
 {$ENDIF}
 
-procedure TPcMemTable.SetOrder(const AValue: String);
+procedure TCDMemTable.SetOrder(const AValue: String);
 var
   Item, Text: String;
 begin
@@ -1026,7 +1026,7 @@ begin
     Resync([]);
 end;
 
-function TPcMemTable.GetActive: Boolean;
+function TCDMemTable.GetActive: Boolean;
 begin
   if csDesigning in ComponentState then
     Result := FWantActive
@@ -1034,7 +1034,7 @@ begin
     Result := inherited Active;
 end;
 
-procedure TPcMemTable.ChooseActive(AValue: Boolean);
+procedure TCDMemTable.ChooseActive(AValue: Boolean);
 begin
   if not (csDesigning in ComponentState) then
   begin
@@ -1046,7 +1046,7 @@ begin
   FWantActive := AValue;
 end;
 
-procedure TPcMemTable.Loaded;
+procedure TCDMemTable.Loaded;
 var
   I: Integer;
 begin
@@ -1062,7 +1062,7 @@ begin
     Preview;
 end;
 
-procedure TPcMemTable.FieldsChanged;
+procedure TCDMemTable.FieldsChanged;
 begin
   if FSettingFields then
     Exit;
@@ -1072,7 +1072,7 @@ begin
 end;
 
 { No designer, a tabela aberta mostra as colunas na grade enquanto os campos mudam }
-procedure TPcMemTable.Preview;
+procedure TCDMemTable.Preview;
 begin
   if State <> dsInactive then
     SetActive(False);

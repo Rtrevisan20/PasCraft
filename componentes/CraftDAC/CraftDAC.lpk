@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <CONFIG>
   <Package Version="5">
-    <Name Value="PasCraftDatabase"/>
+    <Name Value="CraftDAC"/>
     <Type Value="RunAndDesignTime"/>
     <Author Value="PasCraft"/>
     <CompilerOptions>
@@ -10,34 +10,34 @@
         <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
       </SearchPaths>
     </CompilerOptions>
-    <Description Value="Conexão e consulta para SQLite, PostgreSQL, Firebird e MySQL/MariaDB, e tabela na memória."/>
+    <Description Value="CraftDAC: conexão e consulta para SQLite, PostgreSQL, Firebird e MySQL/MariaDB, e tabela na memória."/>
     <License Value="MIT"/>
     <Version Minor="1"/>
     <Files>
       <Item>
-        <Filename Value="PasCraftDBDriver.pas"/>
-        <UnitName Value="PasCraftDBDriver"/>
+        <Filename Value="CraftDAC.Driver.pas"/>
+        <UnitName Value="CraftDAC.Driver"/>
       </Item>
       <Item>
-        <Filename Value="PasCraftDBSQLite.pas"/>
-        <UnitName Value="PasCraftDBSQLite"/>
+        <Filename Value="CraftDAC.SQLite.pas"/>
+        <UnitName Value="CraftDAC.SQLite"/>
       </Item>
       <Item>
-        <Filename Value="PasCraftDBServers.pas"/>
-        <UnitName Value="PasCraftDBServers"/>
+        <Filename Value="CraftDAC.Servers.pas"/>
+        <UnitName Value="CraftDAC.Servers"/>
       </Item>
       <Item>
-        <Filename Value="PasCraftDB.pas"/>
-        <UnitName Value="PasCraftDB"/>
+        <Filename Value="CraftDAC.DB.pas"/>
+        <UnitName Value="CraftDAC.DB"/>
       </Item>
       <Item>
-        <Filename Value="PasCraftMemTable.pas"/>
-        <UnitName Value="PasCraftMemTable"/>
+        <Filename Value="CraftDAC.MemTable.pas"/>
+        <UnitName Value="CraftDAC.MemTable"/>
       </Item>
       <Item>
-        <Filename Value="PasCraftDBReg.pas"/>
+        <Filename Value="CraftDAC.Reg.pas"/>
         <HasRegisterProc Value="True"/>
-        <UnitName Value="PasCraftDBReg"/>
+        <UnitName Value="CraftDAC.Reg"/>
       </Item>
     </Files>
     <RequiredPkgs>

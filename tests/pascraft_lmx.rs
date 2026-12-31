@@ -159,26 +159,26 @@ fn queries_a_database_without_the_lcl() {
     assert_eq!(window.designer().load_error, None);
     let mut shown = pages(&window);
     shown.sort_unstable();
-    assert_eq!(shown, ["LMX", "PasCraft Banco"]);
+    assert_eq!(shown, ["CraftDAC", "LMX"]);
 
     window.add("TLmxEdit", 40.0, 100.0);
-    window.add("TPcConnection", 40.0, 40.0);
+    window.add("TCDConnection", 40.0, 40.0);
     window.set("DatabaseName", "ação.db");
-    window.add("TPcQuery", 120.0, 40.0);
-    window.set("Connection", "PcConnection1");
+    window.add("TCDQuery", 120.0, 40.0);
+    window.set("Connection", "CDConnection1");
     window.set("SQL", "select 'água ' || count(*) as nome from cliente");
     window.set("Active", "True");
-    window.add("TPcMemTable", 200.0, 40.0);
+    window.add("TCDMemTable", 200.0, 40.0);
     let field = pascraft::model::pascraft_fields::NewField {
         field: "nome".into(),
-        component: "PcMemTable1nome".into(),
+        component: "CDMemTable1nome".into(),
         data_type: "ftString".into(),
         size: 40,
         kind: "fkData".into(),
         ..Default::default()
     };
     use pascraft::controller::pascraft_designer::Action;
-    window.run(Command::Design(Action::AddFields { table: "PcMemTable1".into(), items: vec![field] }));
+    window.run(Command::Design(Action::AddFields { table: "CDMemTable1".into(), items: vec![field] }));
     window.settle();
     assert_eq!(window.designer().message, "");
     compile(&mut window);
@@ -187,15 +187,15 @@ fn queries_a_database_without_the_lcl() {
     let project = window.view.workspace.project.as_ref().unwrap();
     let (lpi, exe) = (project.file.clone(), project.executable.clone());
     let text = std::fs::read_to_string(&lpi).unwrap();
-    assert!(text.contains("PasCraftDatabase") && !text.contains("\"LCL\""), "{text}");
+    assert!(text.contains("CraftDAC") && !text.contains("\"LCL\""), "{text}");
     let lpr = lpi.with_extension("lpr");
     let source = std::fs::read_to_string(&lpr).unwrap();
     let begin = source.rfind("begin").unwrap();
     let source = source[..begin].replacen("LmxForms,", "Classes, SysUtils, LmxForms,", 1)
         + "var\n  Answer: TStringList;\nbegin\n  Answer := TStringList.Create;\n  try\n    \
            Application.Initialize;\n    Application.CreateForm(TForm1, Form1);\n    \
-           Form1.PcMemTable1.CopyFrom(Form1.PcQuery1);\n    Form1.PcQuery1.Close;\n    \
-           Form1.LmxEdit1.Text := Form1.PcMemTable1nome.AsString;\n    \
+           Form1.CDMemTable1.CopyFrom(Form1.CDQuery1);\n    Form1.CDQuery1.Close;\n    \
+           Form1.LmxEdit1.Text := Form1.CDMemTable1nome.AsString;\n    \
            Answer.Text := Form1.LmxEdit1.Text;\n  except\n    on E: Exception do\n      \
            Answer.Text := E.ClassName + ': ' + E.Message;\n  end;\n  \
            Answer.SaveToFile('resposta.txt');\nend.\n";

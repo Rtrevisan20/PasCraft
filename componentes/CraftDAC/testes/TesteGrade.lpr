@@ -6,8 +6,8 @@ program TesteGrade;
 
 uses
   Interfaces, Classes, SysUtils, Forms, Controls, StdCtrls, Grids, DB, DBGrids, DBCtrls, LCLType,
-  fpcunit, testregistry, consoletestrunner, PasCraftDBDriver, PasCraftDB,
-  PasCraftMemTable;
+  fpcunit, testregistry, consoletestrunner, CraftDAC.Driver, CraftDAC.DB,
+  CraftDAC.MemTable;
 
 type
   TGridAccess = class(TDBGrid);
@@ -16,14 +16,14 @@ type
 
   TGridTest = class(TTestCase)
   private
-    C: TPcConnection;
+    C: TCDConnection;
     Form: TForm;
     Edit: TDBEdit;
     Grid: TGridAccess;
-    Q: TPcQuery;
+    Q: TCDQuery;
     Source: TDataSource;
     FConflicts: Integer;
-    procedure Conflict(Sender: TObject; Error: EPcConflictError; var Action: TPcConflictAction);
+    procedure Conflict(Sender: TObject; Error: ECDConflictError; var Action: TCDConflictAction);
     function Value(const ASQL: String): String;
   protected
     procedure SetUp; override;
@@ -42,12 +42,12 @@ procedure TGridTest.SetUp;
 var
   I: Integer;
 begin
-  C := TPcConnection.Create(nil);
+  C := TCDConnection.Create(nil);
   C.DatabaseName := ':memory:';
   C.Execute('create table cliente (id integer primary key, nome varchar(40) not null, saldo numeric(10,2))');
   for I := 1 to 50 do
     C.Execute('insert into cliente (nome, saldo) values (''João ' + IntToStr(I) + ''', ' + IntToStr(I) + '.5)');
-  Q := TPcQuery.Create(nil);
+  Q := TCDQuery.Create(nil);
   Q.Connection := C;
   Q.SQL.Text := 'select * from cliente order by id';
   Form := TForm.CreateNew(nil);
@@ -76,9 +76,9 @@ end;
 
 function TGridTest.Value(const ASQL: String): String;
 var
-  V: TPcQuery;
+  V: TCDQuery;
 begin
-  V := TPcQuery.Create(nil);
+  V := TCDQuery.Create(nil);
   try
     V.Connection := C;
     V.SQL.Text := ASQL;
@@ -89,7 +89,7 @@ begin
   end;
 end;
 
-procedure TGridTest.Conflict(Sender: TObject; Error: EPcConflictError; var Action: TPcConflictAction);
+procedure TGridTest.Conflict(Sender: TObject; Error: ECDConflictError; var Action: TCDConflictAction);
 begin
   Inc(FConflicts);
   Action := caKeepTheirs;
@@ -177,9 +177,9 @@ end;
 
 procedure TGridTest.AMemTableWorksInTheGrid;
 var
-  T: TPcMemTable;
+  T: TCDMemTable;
 begin
-  T := TPcMemTable.Create(Form);
+  T := TCDMemTable.Create(Form);
   T.CopyFrom(Q);
   Source.DataSet := T;
   Application.ProcessMessages;

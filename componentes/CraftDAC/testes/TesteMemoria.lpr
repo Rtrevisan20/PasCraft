@@ -6,7 +6,7 @@ program TesteMemoria;
 
 uses
   Classes, SysUtils, DB, fpcunit, testregistry, consoletestrunner,
-  PasCraftDBDriver, PasCraftDB, PasCraftMemTable;
+  CraftDAC.Driver, CraftDAC.DB, CraftDAC.MemTable;
 
 type
   { TMemTest }
@@ -15,12 +15,12 @@ type
   private
     FEvents: Integer;
     FFile: String;
-    T, Other: TPcMemTable;
+    T, Other: TCDMemTable;
     procedure Add(const AName: String; AValue: Currency);
     procedure Count(DataSet: TDataSet);
     procedure Calculate(DataSet: TDataSet);
-    function NewField(ATable: TPcMemTable; AClass: TFieldClass; const AName: String; ASize: Integer = 0): TField;
-    procedure Define(ATable: TPcMemTable);
+    function NewField(ATable: TCDMemTable; AClass: TFieldClass; const AName: String; ASize: Integer = 0): TField;
+    procedure Define(ATable: TCDMemTable);
     procedure Refused(const AText: String; AMethod: TRunMethod);
     procedure BadFilter;
     procedure MixedOrder;
@@ -61,9 +61,9 @@ begin
   FEvents := 0;
   FFile := GetTempDir + 'memória ação ' + IntToStr(GetProcessID) + '.dat';
   DeleteFile(FFile);
-  T := TPcMemTable.Create(nil);
+  T := TCDMemTable.Create(nil);
   T.Name := 'Itens';
-  Other := TPcMemTable.Create(nil);
+  Other := TCDMemTable.Create(nil);
 end;
 
 procedure TMemTest.TearDown;
@@ -73,7 +73,7 @@ begin
   DeleteFile(FFile);
 end;
 
-procedure TMemTest.Define(ATable: TPcMemTable);
+procedure TMemTest.Define(ATable: TCDMemTable);
 begin
   ATable.FieldDefs.Add('id', ftAutoInc);
   ATable.FieldDefs.Add('nome', ftString, 5);
@@ -110,7 +110,7 @@ begin
   try
     AMethod();
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
     begin
       AssertTrue(E.Message, Pos(AText, E.Message) > 0);
       Exit;
@@ -329,11 +329,11 @@ end;
 
 procedure TMemTest.CopiesAQuery;
 var
-  C: TPcConnection;
-  Q: TPcQuery;
+  C: TCDConnection;
+  Q: TCDQuery;
 begin
-  C := TPcConnection.Create(nil);
-  Q := TPcQuery.Create(nil);
+  C := TCDConnection.Create(nil);
+  Q := TCDQuery.Create(nil);
   try
     C.DatabaseName := ':memory:';
     C.Execute('create table p (id integer primary key, nome varchar(5) not null, preco numeric(10,2), obs text)');
@@ -511,7 +511,7 @@ begin
   AssertTrue(T.FieldByName('novo').IsNull);
 end;
 
-function TMemTest.NewField(ATable: TPcMemTable; AClass: TFieldClass; const AName: String;
+function TMemTest.NewField(ATable: TCDMemTable; AClass: TFieldClass; const AName: String;
   ASize: Integer): TField;
 begin
   Result := AClass.Create(ATable.Owner);
@@ -564,7 +564,7 @@ end;
 
 procedure TMemTest.CalculatesAndLooksUp;
 var
-  Source: TPcMemTable;
+  Source: TCDMemTable;
   Look: TField;
   Name: String;
 begin
@@ -603,7 +603,7 @@ begin
   AssertEquals('São Paulo', Look.AsString);
   T.IndexFieldNames := '';
   Name := GetTempFileName('', 'pc' + IntToStr(GetProcessID));
-  Source := TPcMemTable.Create(nil);
+  Source := TCDMemTable.Create(nil);
   try
     T.SaveToFile(Name);
     T.EmptyTable;
@@ -628,11 +628,11 @@ var
 begin
   Form := TDataModule.CreateNew(nil);
   FreeAndNil(T);
-  T := TPcMemTable.Create(Form);
+  T := TCDMemTable.Create(Form);
   T.Name := 'Itens';
   NewField(T, TStringField, 'Nome', 5);
   NewField(T, TBCDField, 'Valor').Size := 2;
-  RegisterClasses([TStringField, TBCDField, TPcMemTable]);
+  RegisterClasses([TStringField, TBCDField, TCDMemTable]);
   // Na segunda volta há também uma definição solta, e todas vão para o arquivo
   for Pass := 1 to 2 do
   begin
@@ -643,7 +643,7 @@ begin
       Stream.WriteComponent(Form);
       Stream.Position := 0;
       Stream.ReadComponent(Copy);
-      with Copy.FindComponent('Itens') as TPcMemTable do
+      with Copy.FindComponent('Itens') as TCDMemTable do
       begin
         AssertTrue(Active);
         AssertEquals(2, Fields.Count);
@@ -677,7 +677,7 @@ begin
   Copy := TDataModule.CreateNew(nil);
   FreeAndNil(T);
   FreeAndNil(Other);
-  T := TPcMemTable.Create(Form);
+  T := TCDMemTable.Create(Form);
   T.Name := 'Itens';
   Define(T);
   T.IndexFieldNames := 'nome desc';
@@ -690,7 +690,7 @@ begin
   finally
     Stream.Free;
   end;
-  Other := Copy.FindComponent('Itens') as TPcMemTable;
+  Other := Copy.FindComponent('Itens') as TCDMemTable;
   AssertTrue(Other.Active);
   AssertEquals(3, Other.Fields.Count);
   AssertEquals(5, Other.FieldByName('nome').Size);
@@ -758,7 +758,7 @@ begin
   // Como em um programa da LCL: textos em UTF-8
   SetMultiByteConversionCodePage(CP_UTF8);
   SetMultiByteRTLFileSystemCodePage(CP_UTF8);
-  RegisterClass(TPcMemTable);
+  RegisterClass(TCDMemTable);
   RegisterTest(TMemTest);
   Runner := TTestRunner.Create(nil);
   Runner.Initialize;

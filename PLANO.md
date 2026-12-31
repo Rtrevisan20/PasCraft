@@ -32,21 +32,21 @@
 12. **Painéis encaixáveis. Pronta, na versão 0.2.0.** Arrastar, agrupar em abas, esconder na borda e soltar em janela própria, com o comportamento do HDDock.
 13. **Atualizador da IDE.** Consultar as releases do GitHub, avisar quando houver uma versão mais nova, mostrar as novidades, baixar o instalador, conferir com o `SHA256.txt` e instalar, sem perder opções nem arquivos abertos. Quem usa o `.zip` recebe o link para baixar. A consulta ao iniciar pode ser desligada nas opções.
 14. **Acertos do componente de banco. Feitos.**
-    - **Unit sem uso:** a IDE não avisava que a `PasCraftDB` e a `DB` sobravam no `uses`, porque elas trazem units que executam código ao iniciar. Agora avisa e deixa tirar, menos a `PasCraftDB` quando o programa usa o SQLdb por conta própria.
+    - **Unit sem uso:** a IDE não avisava que a `CraftDAC.DB` e a `DB` sobravam no `uses`, porque elas trazem units que executam código ao iniciar. Agora avisa e deixa tirar, menos a `CraftDAC.DB` quando o programa usa o SQLdb por conta própria.
     - **Hints dos componentes:** os sete hints de parâmetro não usado não aparecem mais, no FPC 3.2.2 e no 3.2.4.
     - **Pacote que faltava:** apagar o componente antes de salvar deixava a unit no `uses` sem o pacote no projeto, e ele não compilava.
-15. **Mais componentes de banco.** Nesta ordem, todos para projetos da LCL e do LMX:
-    1. **`TPcMemTable`. Feito.** Tabela na memória sobre o `TBufDataset`, com uma janela de campos como a do Delphi, que abre com um duplo clique, `CopyFrom` de uma consulta, filtro e ordem por texto, gravar e abrir em arquivo.
-    2. **`TPcScript`:** vários comandos de um arquivo `.sql`.
-    3. **`TPcTable`:** abre uma tabela pelo nome, sem SQL.
-    4. **Parâmetros no `Execute`** do `TPcConnection`.
-    5. **Janela de campos no `TPcQuery`**, igual à do `TPcMemTable`.
-    6. **Gravar só o que mudou:** o `TPcMemTable` guarda as mudanças e as envia ao banco de uma vez, em uma transação.
-    7. **Valor inicial de um campo** no Inspetor, como a data de hoje, no `TPcMemTable` e no `TPcQuery`.
-    8. **`TPcMonitor`:** os comandos enviados e o tempo de cada um, a partir do `OnLog`.
-    - **Para o futuro:** `TPcStoredProc`, SQL Server e Oracle.
+15. **CraftDAC, os componentes de banco.** Ficam em `componentes/CraftDAC`, com units `CraftDAC.DB`, `CraftDAC.MemTable` e assim por diante, e as classes começam com `TCD`, como `TCDQuery`. Nesta ordem, todos para projetos da LCL e do LMX:
+    1. **`TCDMemTable`. Feito.** Tabela na memória sobre o `TBufDataset`, com uma janela de campos como a do Delphi, que abre com um duplo clique, `CopyFrom` de uma consulta, filtro e ordem por texto, gravar e abrir em arquivo.
+    2. **`TCDScript`:** vários comandos de um arquivo `.sql`.
+    3. **`TCDTable`:** abre uma tabela pelo nome, sem SQL.
+    4. **Parâmetros no `Execute`** do `TCDConnection`.
+    5. **Janela de campos no `TCDQuery`**, igual à do `TCDMemTable`.
+    6. **Gravar só o que mudou:** o `TCDMemTable` guarda as mudanças e as envia ao banco de uma vez, em uma transação.
+    7. **Valor inicial de um campo** no Inspetor, como a data de hoje, no `TCDMemTable` e no `TCDQuery`.
+    8. **`TCDMonitor`:** os comandos enviados e o tempo de cada um, a partir do `OnLog`.
+    - **Para o futuro:** `TCDStoredProc`, SQL Server e Oracle.
 16. **Componentes nativos do LMX.** Hoje há painel, rótulo, campo de texto e botão. A ordem depois da grade ainda pode mudar:
-    1. **Grade ligada a dados**, testada com o `TPcMemTable`. As colunas são escolhidas no designer: campo, título, largura e só leitura.
+    1. **Grade ligada a dados**, testada com o `TCDMemTable`. As colunas são escolhidas no designer: campo, título, largura e só leitura.
     2. **Campo de texto completo:** o que faltar ao atual, como máscara, texto de ajuda e várias linhas, e a ligação com um campo da tabela.
     3. **Caixa de número:** inteiro, decimal e dinheiro. Põe os pontos enquanto a pessoa digita, aceita limites e nunca arredonda nem corta sem avisar.
     4. **Caixa de data, lista, caixa de combinação e caixa de marcar**, também ligadas à tabela.

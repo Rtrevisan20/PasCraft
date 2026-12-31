@@ -1,4 +1,4 @@
-unit PasCraftDBServers;
+unit CraftDAC.Servers;
 
 {$mode objfpc}{$H+}
 
@@ -8,13 +8,13 @@ interface
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF} Classes, SysUtils, DB, sqldb, pqconnection, ibconnection,
-  mysql57conn, postgres3dyn, ibase60dyn, mysql57dyn, PasCraftDBDriver;
+  mysql57conn, postgres3dyn, ibase60dyn, mysql57dyn, CraftDAC.Driver;
 
 type
 
-  { TPcServerOptions }
+  { TCDServerOptions }
 
-  TPcServerOptions = class(TPersistent)
+  TCDServerOptions = class(TPersistent)
   private
     FConnectTimeout, FLockTimeout: Integer;
     FLibraryFile: String;
@@ -30,14 +30,14 @@ type
     property LibraryFile: String read FLibraryFile write FLibraryFile;
   end;
 
-  { TPcServerDriver }
+  { TCDServerDriver }
 
-  TPcServerDriver = class(TPcDriver)
+  TCDServerDriver = class(TCDDriver)
   protected
-    FOptions: TPcServerOptions;
-    procedure CheckOptions(const ASettings: TPcSettings);
+    FOptions: TCDServerOptions;
+    procedure CheckOptions(const ASettings: TCDSettings);
     procedure FindLibrary;
-    function KindOf(ACode: Integer; const AState: String): TPcErrorKind; virtual; abstract;
+    function KindOf(ACode: Integer; const AState: String): TCDErrorKind; virtual; abstract;
     // As DLLs que servem, da preferida para a outra
     function LibraryNames: TStringArray; virtual; abstract;
     // De quem é a DLL, para a mensagem de erro
@@ -45,57 +45,57 @@ type
     function LoadedLibrary: String; virtual; abstract;
     procedure LoadLibrary(const AFile: String); virtual; abstract;
   public
-    constructor Create(AOptions: TPcServerOptions);
+    constructor Create(AOptions: TCDServerOptions);
     function LockClause: String; override;
-    function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): EPcDatabaseError;
+    function Translate(ANative: TSQLConnection; E: Exception; const ASQL: String): ECDDatabaseError;
       override;
   end;
 
-  { TPcPostgreSQLDriver }
+  { TCDPostgreSQLDriver }
 
-  TPcPostgreSQLDriver = class(TPcServerDriver)
+  TCDPostgreSQLDriver = class(TCDServerDriver)
   protected
-    function KindOf(ACode: Integer; const AState: String): TPcErrorKind; override;
+    function KindOf(ACode: Integer; const AState: String): TCDErrorKind; override;
     function LibraryNames: TStringArray; override;
     function ProductName: String; override;
     function LoadedLibrary: String; override;
     procedure LoadLibrary(const AFile: String); override;
   public
     function CreateNative(AOwner: TComponent): TSQLConnection; override;
-    procedure Prepare(ANative: TSQLConnection; const ASettings: TPcSettings); override;
+    procedure Prepare(ANative: TSQLConnection; const ASettings: TCDSettings); override;
     // O conector gasta uma conexão do servidor por comando preparado
     procedure Release(ANative: TSQLConnection; ACursor: TSQLCursor); override;
   end;
 
-  { TPcFirebirdDriver }
+  { TCDFirebirdDriver }
 
-  TPcFirebirdDriver = class(TPcServerDriver)
+  TCDFirebirdDriver = class(TCDServerDriver)
   protected
-    function KindOf(ACode: Integer; const AState: String): TPcErrorKind; override;
+    function KindOf(ACode: Integer; const AState: String): TCDErrorKind; override;
     function LibraryNames: TStringArray; override;
     function ProductName: String; override;
     function LoadedLibrary: String; override;
     procedure LoadLibrary(const AFile: String); override;
   public
     function CreateNative(AOwner: TComponent): TSQLConnection; override;
-    procedure Prepare(ANative: TSQLConnection; const ASettings: TPcSettings); override;
+    procedure Prepare(ANative: TSQLConnection; const ASettings: TCDSettings); override;
     procedure PrepareTransaction(ATransaction: TSQLTransaction); override;
     function LockClause: String; override;
     function PingSQL: String; override;
   end;
 
-  { TPcMySQLDriver }
+  { TCDMySQLDriver }
 
-  TPcMySQLDriver = class(TPcServerDriver)
+  TCDMySQLDriver = class(TCDServerDriver)
   protected
-    function KindOf(ACode: Integer; const AState: String): TPcErrorKind; override;
+    function KindOf(ACode: Integer; const AState: String): TCDErrorKind; override;
     function LibraryNames: TStringArray; override;
     function ProductName: String; override;
     function LoadedLibrary: String; override;
     procedure LoadLibrary(const AFile: String); override;
   public
     function CreateNative(AOwner: TComponent): TSQLConnection; override;
-    procedure Prepare(ANative: TSQLConnection; const ASettings: TPcSettings); override;
+    procedure Prepare(ANative: TSQLConnection; const ASettings: TCDSettings); override;
     function BackslashEscapes: Boolean; override;
     function OpenSQL: String; override;
   end;
@@ -111,7 +111,7 @@ type
   // não deixam uma consulta continuar aberta. Nestes dois bancos ele continua valendo.
   // O FPC 3.2.2 ainda não tem essas opções.
 
-  TPcNativePostgreSQL = class(TPQConnection)
+  TCDNativePostgreSQL = class(TPQConnection)
   {$IF FPC_FULLVERSION < 30204}
   protected
     function RollBack(ATransaction: TSQLHandle): Boolean; override;
@@ -122,12 +122,12 @@ type
     procedure Release(ACursor: TSQLCursor);
   end;
 
-  TPcNativeFirebird = class(TIBConnection)
+  TCDNativeFirebird = class(TIBConnection)
   public
     constructor Create(AOwner: TComponent); override;
   end;
 
-constructor TPcNativePostgreSQL.Create(AOwner: TComponent);
+constructor TCDNativePostgreSQL.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   {$IF FPC_FULLVERSION >= 30204}
@@ -142,7 +142,7 @@ type
   TCursorAccess = class(TPQCursor);
   TTransactionAccess = class(TPQTrans);
 
-procedure TPcNativePostgreSQL.UnPrepareStatement(ACursor: TSQLCursor);
+procedure TCDNativePostgreSQL.UnPrepareStatement(ACursor: TSQLCursor);
 var
   C: TCursorAccess;
 begin
@@ -157,7 +157,7 @@ begin
   C.FPrepared := False;
 end;
 
-function TPcNativePostgreSQL.RollBack(ATransaction: TSQLHandle): Boolean;
+function TCDNativePostgreSQL.RollBack(ATransaction: TSQLHandle): Boolean;
 var
   Cursors: TList;
   I: Integer;
@@ -182,12 +182,12 @@ begin
 end;
 {$ENDIF}
 
-procedure TPcNativePostgreSQL.Release(ACursor: TSQLCursor);
+procedure TCDNativePostgreSQL.Release(ACursor: TSQLCursor);
 begin
   UnPrepareStatement(ACursor);
 end;
 
-constructor TPcNativeFirebird.Create(AOwner: TComponent);
+constructor TCDNativeFirebird.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   {$IF FPC_FULLVERSION >= 30204}
@@ -195,46 +195,46 @@ begin
   {$ENDIF}
 end;
 
-{ TPcServerOptions }
+{ TCDServerOptions }
 
-constructor TPcServerOptions.Create;
+constructor TCDServerOptions.Create;
 begin
   inherited Create;
   FConnectTimeout := 15;
   FLockTimeout := 10;
 end;
 
-procedure TPcServerOptions.Assign(Source: TPersistent);
+procedure TCDServerOptions.Assign(Source: TPersistent);
 begin
-  if Source is TPcServerOptions then
+  if Source is TCDServerOptions then
   begin
-    FConnectTimeout := TPcServerOptions(Source).FConnectTimeout;
-    FLockTimeout := TPcServerOptions(Source).FLockTimeout;
-    FLibraryFile := TPcServerOptions(Source).FLibraryFile;
+    FConnectTimeout := TCDServerOptions(Source).FConnectTimeout;
+    FLockTimeout := TCDServerOptions(Source).FLockTimeout;
+    FLibraryFile := TCDServerOptions(Source).FLibraryFile;
   end
   else
     inherited Assign(Source);
 end;
 
-{ TPcServerDriver }
+{ TCDServerDriver }
 
-constructor TPcServerDriver.Create(AOptions: TPcServerOptions);
+constructor TCDServerDriver.Create(AOptions: TCDServerOptions);
 begin
   inherited Create;
   FOptions := AOptions;
 end;
 
-procedure TPcServerDriver.CheckOptions(const ASettings: TPcSettings);
+procedure TCDServerDriver.CheckOptions(const ASettings: TCDSettings);
 begin
   if Trim(ASettings.DatabaseName) = '' then
-    raise EPcDatabaseError.Create(ekOption, 'Informe o nome do banco em DatabaseName');
+    raise ECDDatabaseError.Create(ekOption, 'Informe o nome do banco em DatabaseName');
   if (FOptions.ConnectTimeout < 1) or (FOptions.LockTimeout < 1) then
-    raise EPcDatabaseError.Create(ekOption, 'ConnectTimeout e LockTimeout precisam ser de 1 segundo ou mais');
+    raise ECDDatabaseError.Create(ekOption, 'ConnectTimeout e LockTimeout precisam ser de 1 segundo ou mais');
   if (ASettings.Port < 0) or (ASettings.Port > 65535) then
-    raise EPcDatabaseError.Create(ekOption, 'A porta vai de 1 a 65535, ou 0 para a usual');
+    raise ECDDatabaseError.Create(ekOption, 'A porta vai de 1 a 65535, ou 0 para a usual');
 end;
 
-procedure TPcServerDriver.FindLibrary;
+procedure TCDServerDriver.FindLibrary;
 var
   Chosen, Name, Tried: String;
 
@@ -266,7 +266,7 @@ begin
   if LoadedLibrary <> '' then
   begin
     if (Chosen <> '') and not SameText(Chosen, LoadedLibrary) then
-      raise EPcDatabaseError.Create(ekLibrary, 'O programa já está usando outra DLL deste banco: '
+      raise ECDDatabaseError.Create(ekLibrary, 'O programa já está usando outra DLL deste banco: '
         + LoadedLibrary);
     Exit;
   end;
@@ -285,22 +285,22 @@ begin
       if Works(Name) then
         Exit;
   end;
-  raise EPcDatabaseError.Create(ekLibrary, 'Não consegui abrir a ' + LibraryNames[0] + ' de '
+  raise ECDDatabaseError.Create(ekLibrary, 'Não consegui abrir a ' + LibraryNames[0] + ' de '
     + {$IFDEF CPU64}'64'{$ELSE}'32'{$ENDIF} + ' bits, que vem com o ' + ProductName + '.' + LineEnding
     + 'Escolha o arquivo em Server.LibraryFile (na IDE, o campo DLL da conexão), ou deixe-o ao lado '
     + 'do programa com as DLLs que ele usa. Procurei em:' + Tried);
 end;
 
-function TPcServerDriver.LockClause: String;
+function TCDServerDriver.LockClause: String;
 begin
   Result := ' for update';
 end;
 
-function TPcServerDriver.Translate(ANative: TSQLConnection; E: Exception;
-  const ASQL: String): EPcDatabaseError;
+function TCDServerDriver.Translate(ANative: TSQLConnection; E: Exception;
+  const ASQL: String): ECDDatabaseError;
 var
   Code: Integer;
-  Kind: TPcErrorKind;
+  Kind: TCDErrorKind;
   State, Text: String;
 begin
   Code := 0;
@@ -323,37 +323,37 @@ begin
     Kind := ekConnection
   else
     Kind := KindOf(Code, State);
-  Result := EPcDatabaseError.Create(Kind, PcExplain(Kind) + ': ' + Text, Code, Text, ASQL, State);
+  Result := ECDDatabaseError.Create(Kind, CDExplain(Kind) + ': ' + Text, Code, Text, ASQL, State);
 end;
 
-{ TPcPostgreSQLDriver }
+{ TCDPostgreSQLDriver }
 
-function TPcPostgreSQLDriver.CreateNative(AOwner: TComponent): TSQLConnection;
+function TCDPostgreSQLDriver.CreateNative(AOwner: TComponent): TSQLConnection;
 begin
-  Result := TPcNativePostgreSQL.Create(AOwner);
+  Result := TCDNativePostgreSQL.Create(AOwner);
 end;
 
-function TPcPostgreSQLDriver.LibraryNames: TStringArray;
+function TCDPostgreSQLDriver.LibraryNames: TStringArray;
 begin
   Result := TStringArray.Create({$IFDEF WINDOWS}'libpq.dll'{$ELSE}'libpq.so.5'{$ENDIF});
 end;
 
-function TPcPostgreSQLDriver.ProductName: String;
+function TCDPostgreSQLDriver.ProductName: String;
 begin
   Result := 'PostgreSQL';
 end;
 
-function TPcPostgreSQLDriver.LoadedLibrary: String;
+function TCDPostgreSQLDriver.LoadedLibrary: String;
 begin
   Result := Postgres3LoadedLibrary;
 end;
 
-procedure TPcPostgreSQLDriver.LoadLibrary(const AFile: String);
+procedure TCDPostgreSQLDriver.LoadLibrary(const AFile: String);
 begin
   InitialisePostgres3(AFile);
 end;
 
-procedure TPcPostgreSQLDriver.Prepare(ANative: TSQLConnection; const ASettings: TPcSettings);
+procedure TCDPostgreSQLDriver.Prepare(ANative: TSQLConnection; const ASettings: TCDSettings);
 
   // O conector junta tudo em um texto só, sem proteger as aspas
   function Quoted(const AValue: String): String;
@@ -378,12 +378,12 @@ begin
     ANative.Params.Add('port=' + IntToStr(ASettings.Port));
 end;
 
-procedure TPcPostgreSQLDriver.Release(ANative: TSQLConnection; ACursor: TSQLCursor);
+procedure TCDPostgreSQLDriver.Release(ANative: TSQLConnection; ACursor: TSQLCursor);
 begin
-  TPcNativePostgreSQL(ANative).Release(ACursor);
+  TCDNativePostgreSQL(ANative).Release(ACursor);
 end;
 
-function TPcPostgreSQLDriver.KindOf(ACode: Integer; const AState: String): TPcErrorKind;
+function TCDPostgreSQLDriver.KindOf(ACode: Integer; const AState: String): TCDErrorKind;
 begin
   case AState of
     '23505': Exit(ekUniqueKey);
@@ -404,34 +404,34 @@ begin
   end;
 end;
 
-{ TPcFirebirdDriver }
+{ TCDFirebirdDriver }
 
-function TPcFirebirdDriver.CreateNative(AOwner: TComponent): TSQLConnection;
+function TCDFirebirdDriver.CreateNative(AOwner: TComponent): TSQLConnection;
 begin
-  Result := TPcNativeFirebird.Create(AOwner);
+  Result := TCDNativeFirebird.Create(AOwner);
 end;
 
-function TPcFirebirdDriver.LibraryNames: TStringArray;
+function TCDFirebirdDriver.LibraryNames: TStringArray;
 begin
   Result := TStringArray.Create({$IFDEF WINDOWS}'fbclient.dll'{$ELSE}'libfbclient.so.2'{$ENDIF});
 end;
 
-function TPcFirebirdDriver.ProductName: String;
+function TCDFirebirdDriver.ProductName: String;
 begin
   Result := 'Firebird';
 end;
 
-function TPcFirebirdDriver.LoadedLibrary: String;
+function TCDFirebirdDriver.LoadedLibrary: String;
 begin
   Result := IBaseLoadedLibrary;
 end;
 
-procedure TPcFirebirdDriver.LoadLibrary(const AFile: String);
+procedure TCDFirebirdDriver.LoadLibrary(const AFile: String);
 begin
   InitialiseIBase60(AFile);
 end;
 
-procedure TPcFirebirdDriver.Prepare(ANative: TSQLConnection; const ASettings: TPcSettings);
+procedure TCDFirebirdDriver.Prepare(ANative: TSQLConnection; const ASettings: TCDSettings);
 begin
   CheckOptions(ASettings);
   FindLibrary;
@@ -445,7 +445,7 @@ begin
   TIBConnection(ANative).Port := ASettings.Port;
 end;
 
-procedure TPcFirebirdDriver.PrepareTransaction(ATransaction: TSQLTransaction);
+procedure TCDFirebirdDriver.PrepareTransaction(ATransaction: TSQLTransaction);
 begin
   ATransaction.Params.Clear;
   // O padrão dele não mostra o que os outros confirmaram depois de a transação começar
@@ -455,17 +455,17 @@ begin
   ATransaction.Params.Add('isc_tpb_lock_timeout=' + IntToStr(FOptions.LockTimeout));
 end;
 
-function TPcFirebirdDriver.LockClause: String;
+function TCDFirebirdDriver.LockClause: String;
 begin
   Result := ' with lock';
 end;
 
-function TPcFirebirdDriver.PingSQL: String;
+function TCDFirebirdDriver.PingSQL: String;
 begin
   Result := 'select 1 from rdb$database';
 end;
 
-function TPcFirebirdDriver.KindOf(ACode: Integer; const AState: String): TPcErrorKind;
+function TCDFirebirdDriver.KindOf(ACode: Integer; const AState: String): TCDErrorKind;
 begin
   case ACode of
     335544349, 335544665: Exit(ekUniqueKey);
@@ -487,37 +487,37 @@ begin
   end;
 end;
 
-{ TPcMySQLDriver }
+{ TCDMySQLDriver }
 
-function TPcMySQLDriver.CreateNative(AOwner: TComponent): TSQLConnection;
+function TCDMySQLDriver.CreateNative(AOwner: TComponent): TSQLConnection;
 begin
   Result := TMySQL57Connection.Create(AOwner);
   // A DLL do MariaDB diz uma versão só dela, que o conector não conhece
   TMySQL57Connection(Result).SkipLibraryVersionCheck := True;
 end;
 
-function TPcMySQLDriver.LibraryNames: TStringArray;
+function TCDMySQLDriver.LibraryNames: TStringArray;
 begin
   Result := {$IFDEF WINDOWS}TStringArray.Create('libmariadb.dll', 'libmysql.dll')
     {$ELSE}TStringArray.Create('libmariadb.so.3', 'libmysqlclient.so.21'){$ENDIF};
 end;
 
-function TPcMySQLDriver.ProductName: String;
+function TCDMySQLDriver.ProductName: String;
 begin
   Result := 'MariaDB';
 end;
 
-function TPcMySQLDriver.LoadedLibrary: String;
+function TCDMySQLDriver.LoadedLibrary: String;
 begin
   Result := MysqlLoadedLibrary;
 end;
 
-procedure TPcMySQLDriver.LoadLibrary(const AFile: String);
+procedure TCDMySQLDriver.LoadLibrary(const AFile: String);
 begin
   InitialiseMysql(AFile);
 end;
 
-procedure TPcMySQLDriver.Prepare(ANative: TSQLConnection; const ASettings: TPcSettings);
+procedure TCDMySQLDriver.Prepare(ANative: TSQLConnection; const ASettings: TCDSettings);
 begin
   CheckOptions(ASettings);
   FindLibrary;
@@ -532,17 +532,17 @@ begin
     ANative.Params.Add('Port=' + IntToStr(ASettings.Port));
 end;
 
-function TPcMySQLDriver.BackslashEscapes: Boolean;
+function TCDMySQLDriver.BackslashEscapes: Boolean;
 begin
   Result := True;
 end;
 
-function TPcMySQLDriver.OpenSQL: String;
+function TCDMySQLDriver.OpenSQL: String;
 begin
   Result := 'set session innodb_lock_wait_timeout = ' + IntToStr(FOptions.LockTimeout);
 end;
 
-function TPcMySQLDriver.KindOf(ACode: Integer; const AState: String): TPcErrorKind;
+function TCDMySQLDriver.KindOf(ACode: Integer; const AState: String): TCDErrorKind;
 begin
   case ACode of
     1062, 1586: Exit(ekUniqueKey);

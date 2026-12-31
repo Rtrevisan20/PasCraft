@@ -11,7 +11,7 @@ use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_project::Project;
 
-/// O valor de TPcConnection.Database e a pasta das DLLs dele.
+/// O valor de TCDConnection.Database e a pasta das DLLs dele.
 const DATABASES: [(&str, &str); 3] =
     [("dkPostgreSQL", "postgresql"), ("dkFirebird", "firebird"), ("dkMySQL", "mariadb")];
 
@@ -43,7 +43,7 @@ fn used(project: &Project) -> Vec<&'static str> {
 /// Copia para o lado do programa as DLLs dos bancos que ele usa. Uma que já está lá fica como está.
 pub fn copy_beside(project: &Project, folder: &Path) -> Vec<Message> {
     let Some(target) = project.executable.parent() else { return Vec::new() };
-    if !project.packages.iter().any(|(name, _)| name.eq_ignore_ascii_case("PasCraftDatabase")) {
+    if !project.packages.iter().any(|(name, _)| name.eq_ignore_ascii_case("CraftDAC")) {
         return Vec::new();
     }
     let mut messages = Vec::new();

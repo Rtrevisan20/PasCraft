@@ -11,8 +11,8 @@ program TesteServidores;
 }
 
 uses
-  Classes, SysUtils, Variants, DB, fpcunit, testregistry, consoletestrunner, PasCraftDBDriver,
-  PasCraftDB;
+  Classes, SysUtils, Variants, DB, fpcunit, testregistry, consoletestrunner, CraftDAC.Driver,
+  CraftDAC.DB;
 
 type
 
@@ -21,17 +21,17 @@ type
   TServerTest = class(TTestCase)
   private
     FLost: Integer;
-    C, Other: TPcConnection;
-    Q: TPcQuery;
+    C, Other: TCDConnection;
+    Q: TCDQuery;
     procedure Drop(const ATable: String);
-    procedure Fails(AKind: TPcErrorKind; const ASQL: String);
+    procedure Fails(AKind: TCDErrorKind; const ASQL: String);
     procedure Lost(Sender: TObject);
     procedure OpenCities;
-    procedure Setup(AConnection: TPcConnection);
+    procedure Setup(AConnection: TCDConnection);
     function Value(const ASQL: String): String;
   protected
     class function Variable: String; virtual; abstract;
-    class function Kind: TPcDatabaseKind; virtual; abstract;
+    class function Kind: TCDDatabaseKind; virtual; abstract;
     class function KeyType: String; virtual; abstract;
     class function MixedColumns: String; virtual; abstract;
     // Derruba a conexão de C, visto de fora
@@ -66,7 +66,7 @@ type
   TPostgreSQLTest = class(TServerTest)
   protected
     class function Variable: String; override;
-    class function Kind: TPcDatabaseKind; override;
+    class function Kind: TCDDatabaseKind; override;
     class function KeyType: String; override;
     class function MixedColumns: String; override;
     procedure Kill; override;
@@ -79,7 +79,7 @@ type
   TFirebirdTest = class(TServerTest)
   protected
     class function Variable: String; override;
-    class function Kind: TPcDatabaseKind; override;
+    class function Kind: TCDDatabaseKind; override;
     class function KeyType: String; override;
     class function MixedColumns: String; override;
     procedure Kill; override;
@@ -90,7 +90,7 @@ type
   TMySQLTest = class(TServerTest)
   protected
     class function Variable: String; override;
-    class function Kind: TPcDatabaseKind; override;
+    class function Kind: TCDDatabaseKind; override;
     class function KeyType: String; override;
     class function MixedColumns: String; override;
     procedure Kill; override;
@@ -98,7 +98,7 @@ type
 
 { TServerTest }
 
-procedure TServerTest.Setup(AConnection: TPcConnection);
+procedure TServerTest.Setup(AConnection: TCDConnection);
 var
   Parts: TStringArray;
 begin
@@ -118,7 +118,7 @@ begin
   try
     C.Execute('drop table ' + ATable);
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       if E.Kind <> ekSQL then
         raise;
   end;
@@ -127,11 +127,11 @@ end;
 procedure TServerTest.SetUp;
 begin
   FLost := 0;
-  C := TPcConnection.Create(nil);
+  C := TCDConnection.Create(nil);
   Setup(C);
-  Other := TPcConnection.Create(nil);
+  Other := TCDConnection.Create(nil);
   Setup(Other);
-  Q := TPcQuery.Create(nil);
+  Q := TCDQuery.Create(nil);
   Q.Connection := C;
   Drop('pc_pessoa');
   Drop('pc_misto');
@@ -153,9 +153,9 @@ end;
 
 function TServerTest.Value(const ASQL: String): String;
 var
-  V: TPcQuery;
+  V: TCDQuery;
 begin
-  V := TPcQuery.Create(nil);
+  V := TCDQuery.Create(nil);
   try
     V.Connection := C;
     V.SQL.Text := ASQL;
@@ -166,12 +166,12 @@ begin
   end;
 end;
 
-procedure TServerTest.Fails(AKind: TPcErrorKind; const ASQL: String);
+procedure TServerTest.Fails(AKind: TCDErrorKind; const ASQL: String);
 begin
   try
     C.Execute(ASQL);
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
     begin
       AssertEquals(ASQL + ' -> ' + IntToStr(E.NativeCode) + ' ' + E.SQLState + ' ' + E.Message,
         Ord(AKind), Ord(E.Kind));
@@ -207,7 +207,7 @@ begin
     Other.Open;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
     begin
       AssertEquals(E.Message, Ord(ekConnection), Ord(E.Kind));
       AssertEquals('a senha apareceu', 0, Pos('errada', E.Message));
@@ -221,7 +221,7 @@ begin
     Other.Open;
     Fail('devia falhar sem senha');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(E.Message + ' ' + E.SQLState, 1, Pos('Falta a senha', E.Message));
   end;
 end;
@@ -246,7 +246,7 @@ begin
     try
       C.Execute('create user pc_teste');
     except
-      on EPcDatabaseError do ;
+      on ECDDatabaseError do ;
     end;
     C.Execute('alter user pc_teste password ''' + Text + '''');
   end;
@@ -264,7 +264,7 @@ begin
     Other.Open;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(E.Message, Ord(ekConnection), Ord(E.Kind));
   end;
 end;
@@ -363,7 +363,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(E.Message, Ord(ekUniqueKey), Ord(E.Kind));
   end;
   AssertEquals(3, Q.ChangeCount);
@@ -392,7 +392,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on E: EPcConflictError do
+    on E: ECDConflictError do
     begin
       AssertEquals(1, Length(E.Fields));
       AssertEquals('Natal', E.Fields[0].Original);
@@ -412,7 +412,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on E: EPcConflictError do
+    on E: ECDConflictError do
       AssertTrue(E.RecordDeleted);
   end;
 end;
@@ -482,7 +482,7 @@ begin
     Q.ApplyUpdates;
     Fail('devia falhar');
   except
-    on E: EPcDatabaseError do
+    on E: ECDDatabaseError do
       AssertEquals(IntToStr(E.NativeCode) + ' ' + E.Message, Ord(ekBusy), Ord(E.Kind));
   end;
   AssertEquals(1, Q.ChangeCount);
@@ -537,14 +537,14 @@ end;
 
 procedure TServerTest.MasterAndDetail;
 var
-  Detail: TPcQuery;
+  Detail: TCDQuery;
   Source: TDataSource;
 begin
   C.Execute('insert into pc_pessoa values (1, 30, 1)');
   C.Execute('insert into pc_pessoa values (2, 31, 2)');
   C.Execute('insert into pc_pessoa values (3, 32, 2)');
   Source := TDataSource.Create(nil);
-  Detail := TPcQuery.Create(nil);
+  Detail := TCDQuery.Create(nil);
   try
     Q.SQL.Text := 'select * from pc_cidade order by id';
     Q.Open;
@@ -610,7 +610,7 @@ begin
   Result := 'PASCRAFT_PG';
 end;
 
-class function TPostgreSQLTest.Kind: TPcDatabaseKind;
+class function TPostgreSQLTest.Kind: TCDDatabaseKind;
 begin
   Result := dkPostgreSQL;
 end;
@@ -634,12 +634,12 @@ end;
 procedure TPostgreSQLTest.OpenQueriesShareOneConnection;
 var
   I: Integer;
-  Queries: array[1..5] of TPcQuery;
+  Queries: array[1..5] of TCDQuery;
 begin
   Other.Open;
   for I := 1 to 5 do
   begin
-    Queries[I] := TPcQuery.Create(nil);
+    Queries[I] := TCDQuery.Create(nil);
     Queries[I].Connection := C;
     Queries[I].SQL.Text := 'select * from pc_cidade';
     Queries[I].Open;
@@ -660,7 +660,7 @@ begin
   Result := 'PASCRAFT_FB';
 end;
 
-class function TFirebirdTest.Kind: TPcDatabaseKind;
+class function TFirebirdTest.Kind: TCDDatabaseKind;
 begin
   Result := dkFirebird;
 end;
@@ -689,7 +689,7 @@ begin
   Result := 'PASCRAFT_MY';
 end;
 
-class function TMySQLTest.Kind: TPcDatabaseKind;
+class function TMySQLTest.Kind: TCDDatabaseKind;
 begin
   Result := dkMySQL;
 end;

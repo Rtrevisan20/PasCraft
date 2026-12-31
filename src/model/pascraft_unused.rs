@@ -25,7 +25,7 @@ const QUIET: &str = "fmtbcd";
 
 /// A unit dos componentes de banco. Ela traz os conectores do SQLdb, que se registram ao iniciar, mas
 /// só um programa que usa o SQLdb por conta própria sentiria falta deles.
-const DATABASE: [&str; 2] = ["pascraftdb", "pascraftmemtable"];
+const DATABASE: [&str; 2] = ["craftdac.db", "craftdac.memtable"];
 
 pub struct Around<'a> {
     pub index: &'a UnitIndex,
@@ -243,7 +243,7 @@ mod tests {
             "Classe" => "type T = class class constructor Create; end; end.",
             "Pronta" | "Forms" | "Muda" => "procedure X; begin end; initialization X; end.",
             "Propria" => "type T = class class constructor Create; end; end.",
-            "PasCraftDB" => "uses PQConnection; end.",
+            "CraftDAC.DB" => "uses PQConnection; end.",
             "PQConnection" => "uses SQLdb; initialization Registra; end.",
             "Dados" => "uses FmtBCD; end.",
             "SQLdb" | "FmtBCD" => "initialization Prepara; end.",
@@ -259,7 +259,7 @@ mod tests {
         let mut list: Vec<_> = units.iter().map(|u| (index::unit(u, &[], &[]), Origin::Project)).collect();
         list.push((index::unit("Contas", &[], &["RSoma"]), Origin::Project));
         list.push((index::unit("Usa", &["motor"], &[]), Origin::Project));
-        list.push((index::unit("PasCraftDB", &["pqconnection"], &[]), Origin::Project));
+        list.push((index::unit("CraftDAC.DB", &["pqconnection"], &[]), Origin::Project));
         let index = index::index(&list);
         let ignored: Vec<String> = ignored.iter().map(|i| i.to_string()).collect();
         let around = Around { index: &index, ignored: &ignored, program, read: &read };
@@ -284,9 +284,9 @@ mod tests {
         // O Motor entra por outro caminho: a Drivers não faz falta
         assert_eq!(check(&unit("Drivers, Usa", ""), "", &[]), ["Drivers"]);
         assert_eq!(check(&unit("Drivers, Icones", ""), "program P; uses Motor, Icones; begin end.", &[]), ["Drivers", "Icones"]);
-        assert_eq!(check(&unit("PasCraftDB, Dados", ""), "", &[]), ["PasCraftDB", "Dados"]);
+        assert_eq!(check(&unit("CraftDAC.DB, Dados", ""), "", &[]), ["CraftDAC.DB", "Dados"]);
         // O TSQLConnector acha os conectores pelo nome: ali eles podem fazer falta
-        assert_eq!(check(&unit("PasCraftDB", ""), "program P; uses SQLdb; begin end.", &[]), [""; 0]);
+        assert_eq!(check(&unit("CraftDAC.DB", ""), "program P; uses SQLdb; begin end.", &[]), [""; 0]);
         assert_eq!(check(&unit("Limpa, Tela, Desconhecida", ""), "", &["limpa"]), ["Tela"]);
     }
 

@@ -446,8 +446,8 @@ begin
     Component.Name := UniqueName(AClass);
     // Os de banco não usam nenhuma das duas bibliotecas de janelas
     if (FBase <> nil) and not Designed(Component, Foreign)
-      and not SameText(Component.UnitName, 'PasCraftDB')
-      and not SameText(Component.UnitName, 'PasCraftMemTable') then
+      and not SameText(Component.UnitName, 'CraftDAC.DB')
+      and not SameText(Component.UnitName, 'CraftDAC.MemTable') then
       raise EPasCraftHost.CreateFmt('%s é da LCL, e este projeto é só do LMX.', [AClass])
     else if AddItem(Component, Parent) then
       // já está no lugar
@@ -1793,12 +1793,12 @@ begin
       Info := List^[I];
       if (Info^.GetProc = nil) or ((APath <> '') and (Info^.PropType^.Kind = tkMethod)) then
         Continue;
-      // No TPcQuery, Connection e MasterSource fazem o papel destas
+      // No TCDQuery, Connection e MasterSource fazem o papel destas
       if (AInstance is TComponent) and IsPublishedProp(AInstance, 'MasterSource') and
          ((Info^.Name = 'DataSource') or (Info^.Name = 'Database') or (Info^.Name = 'Transaction')) then
         Continue;
-      // No TPcMemTable, os índices são criados sozinhos a partir de IndexFieldNames
-      if AInstance.ClassNameIs('TPcMemTable') and ((Info^.Name = 'IndexDefs') or (Info^.Name = 'IndexName')
+      // No TCDMemTable, os índices são criados sozinhos a partir de IndexFieldNames
+      if AInstance.ClassNameIs('TCDMemTable') and ((Info^.Name = 'IndexDefs') or (Info^.Name = 'IndexName')
          or (Info^.Name = 'MaxIndexesCount') or (Info^.Name = 'PacketRecords')) then
         Continue;
       if (AInstance = FForm) and (FBase <> nil)
