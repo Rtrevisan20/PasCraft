@@ -11,16 +11,16 @@ use super::pascraft_fields_view::{PasCraftFieldsView, cancelled};
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::primary_button;
 use crate::controller::pascraft_database_tool::{Question, Reply, Table};
-use crate::controller::pascraft_designer::PasCraftDesigner;
+use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
 use crate::model::pascraft_design::Design;
 use crate::model::pascraft_files::read_text;
 use crate::model::pascraft_packages::DATABASE;
 use crate::model::pascraft_sql::tokens;
 
 const CONNECTION: &str = "TCDConnection";
-const QUERY: &str = "TCDQuery";
+pub(super) const QUERY: &str = "TCDQuery";
 const MEMORY: &str = "TCDMemTable";
-const TABLE: &str = "TCDTable";
+pub(super) const TABLE: &str = "TCDTable";
 const SCRIPT: &str = "TCDScript";
 const SQLITE: &str = "dkSQLite";
 const FIREBIRD: &str = "dkFirebird";
@@ -94,14 +94,14 @@ pub struct PasCraftDatabaseView {
 }
 
 /// Uma pergunta ao banco, com a conexão que os dois tipos de janela usam.
-struct Asker<'a> {
+pub(super) struct Asker<'a> {
     ctx: &'a egui::Context,
     package: &'a Path,
     folder: &'a Path,
 }
 
 impl Asker<'_> {
-    fn ask(&self, request: Value) -> Question {
+    pub(super) fn ask(&self, request: Value) -> Question {
         let ctx = self.ctx.clone();
         let wake = move || ctx.request_repaint();
         Question::ask(self.package.to_owned(), self.folder.to_owned(), request, wake)
@@ -119,7 +119,32 @@ pub fn editor_name(class: &str) -> Option<&'static str> {
     }
 }
 
-fn value(design: &Design, name: &str) -> String {
+/// Se ele tem também a janela dos campos, além da janela dele.
+pub fn has_fields_window(class: &str) -> bool {
+    [QUERY, TABLE].contains(&class)
+}
+
+/// O TCDConnection no texto do .lfm, ou por que não há um.
+pub(super) fn connection_text(controller: &PasCraftDesigner, used: &str) -> Result<String, String> {
+    match controller.component_text(used) {
+        Some(text) => Ok(text),
+        None if used.is_empty() => Err("Escolha a conexão em Connection primeiro.".to_owned()),
+        None => Err(format!("{used} não está neste formulário: daqui não dá para usá-la.")),
+    }
+}
+
+pub(super) fn needs_password(connection: &str) -> bool {
+    let has = |start: &str| connection.lines().any(|l| l.trim_start().starts_with(start));
+    // Sem Database no texto, é o padrão: SQLite
+    has("Database =") && !has("Password =")
+}
+
+/// O SQL da consulta ou o nome da tabela.
+pub(super) fn source_text(design: &Design, class: &str) -> String {
+    value(design, if class == TABLE { "TableName" } else { "SQL" }).replace('\r', "").trim_end_matches('\n').to_owned()
+}
+
+pub(super) fn value(design: &Design, name: &str) -> String {
     design.props.iter().find(|p| p.name == name).map(|p| p.value.clone()).unwrap_or_default()
 }
 
@@ -157,18 +182,8 @@ impl PasCraftDatabaseView {
             });
         } else if [QUERY, SCRIPT, TABLE].contains(&component.class.as_str()) {
             let used = value(design, "Connection");
-            let connection = match controller.component_text(&used) {
-                Some(text) => Ok(text),
-                None if used.is_empty() => {
-                    Err("Escolha a conexão em Connection primeiro.".to_owned())
-                }
-                None => Err(format!("{used} não está neste formulário: daqui não dá para usá-la.")),
-            };
-            let has = |start: &str| {
-                connection.as_ref().is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with(start)))
-            };
-            // Sem Database no texto, é o padrão: SQLite
-            let needs_password = has("Database =") && !has("Password =");
+            let connection = connection_text(controller, &used);
+            let needs_password = connection.as_ref().is_ok_and(|text| needs_password(text));
             self.sql = Some(SqlEdit {
                 component: component.name.clone(),
                 key: key(&used),
@@ -176,7 +191,7 @@ impl PasCraftDatabaseView {
                 needs_password,
                 script: component.class == SCRIPT,
                 table: component.class == TABLE,
-                sql: value(design, if component.class == TABLE { "TableName" } else { "SQL" }).replace('\r', "").trim_end_matches('\n').to_owned(),
+                sql: source_text(design, &component.class),
                 params: Vec::new(),
                 tables: Vec::new(),
                 loading: None,
@@ -185,6 +200,17 @@ impl PasCraftDatabaseView {
             });
             self.load_tables = true;
         }
+    }
+
+    /// Abre os campos do componente selecionado.
+    pub fn open_fields(&mut self, controller: &PasCraftDesigner) {
+        self.fields.open(&controller.design.form, &controller.design.selected);
+    }
+
+    pub fn show_fields(&mut self, ctx: &egui::Context, controller: &PasCraftDesigner, actions: &mut Vec<Action>) {
+        let package = controller.package_file(DATABASE).unwrap_or(Path::new(""));
+        let asker = Asker { ctx, package, folder: &self.folder };
+        self.fields.show(ctx, controller, &asker, &mut self.passwords, actions);
     }
 
     /// Mostra a janela aberta. Devolve o que mudar, quando a pessoa confirma.

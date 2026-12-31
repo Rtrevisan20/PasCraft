@@ -1,10 +1,17 @@
 //! View: os campos de uma tabela, com a janela que cria um campo.
 
+use std::collections::HashMap;
+
 use eframe::egui::{self, Align2, Event, EventFilter, Id, Key, Modifiers, RichText, ScrollArea, Sense, TextEdit, Ui, vec2};
 
-use super::pascraft_database_view::error_label;
+use serde_json::{Value, json};
+
+use super::pascraft_database_view::{
+    Asker, TABLE, connection_text, error_label, has_fields_window, needs_password, source_text, value,
+};
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::{primary_button, section};
+use crate::controller::pascraft_database_tool::Question;
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
 use crate::model::pascraft_design::{Component, Design};
 use crate::model::pascraft_fields::{
@@ -38,8 +45,118 @@ enum Ask {
     Close,
 }
 
+/// Os campos que o banco diz que a consulta tem: no designer ela nunca abre.
+#[derive(Default)]
+struct Remote {
+    /// O nome da conexão e o SQL, ou o nome da tabela, de quando a consulta estava selecionada.
+    connection: String,
+    source: String,
+    /// O último pedido, sem a senha.
+    asked: Option<Value>,
+    needs_password: bool,
+    question: Option<Question>,
+    found: Vec<FieldInfo>,
+    /// O que falta preencher, ou o que o banco respondeu.
+    missing: Option<String>,
+    error: Option<String>,
+}
+
+impl Remote {
+    /// Pergunta de novo quando a conexão ou o SQL muda, ou se `again`.
+    fn update(
+        &mut self, controller: &PasCraftDesigner, table: &Component, asker: &Asker, passwords: &mut HashMap<String, String>, again: bool,
+    ) {
+        if let Some(result) = self.question.as_ref().and_then(Question::poll) {
+            self.question = None;
+            match result {
+                Ok(reply) => self.found = reply.fields,
+                Err(error) => self.error = Some(error),
+            }
+        }
+        if controller.busy() {
+            return;
+        }
+        let design = &controller.design;
+        // Com um campo selecionado, as propriedades são as dele
+        if design.selection.len() == 1 && design.selected == table.name {
+            self.connection = value(design, "Connection");
+            self.source = source_text(design, &table.class);
+        }
+        let is_table = table.class == TABLE;
+        let text = match connection_text(controller, &self.connection) {
+            Ok(_) if self.source.trim().is_empty() => {
+                Err(if is_table { "Escolha a tabela primeiro." } else { "Escreva o SQL primeiro." }.to_owned())
+            }
+            other => other,
+        };
+        let text = match text {
+            Ok(text) => text,
+            Err(missing) => {
+                *self = Self {
+                    connection: std::mem::take(&mut self.connection),
+                    source: std::mem::take(&mut self.source),
+                    missing: Some(missing),
+                    ..Default::default()
+                };
+                return;
+            }
+        };
+        self.missing = None;
+        self.needs_password = needs_password(&text);
+        let mut request = json!({"cmd": "fields", "connection": text});
+        request[if is_table { "table" } else { "sql" }] = self.source.clone().into();
+        if !again && self.asked.as_ref() == Some(&request) {
+            return;
+        }
+        self.asked = Some(request.clone());
+        (self.question, self.error) = (None, None);
+        self.found.clear();
+        if self.needs_password {
+            let password = passwords.entry(format!("{}.{}", design.form, self.connection)).or_default();
+            // Tentar sem a senha só mostraria um erro
+            if password.is_empty() {
+                return;
+            }
+            request["set"] = json!({"Password": password});
+        }
+        self.question = Some(asker.ask(request));
+    }
+
+    /// Verdadeiro se a pessoa pediu para buscar de novo.
+    fn show(&self, ui: &mut Ui, form: &str, passwords: &mut HashMap<String, String>) -> bool {
+        if let Some(missing) = &self.missing {
+            ui.label(RichText::new(missing).color(theme::warning()));
+            return false;
+        }
+        let mut again = false;
+        if self.needs_password {
+            ui.horizontal(|ui| {
+                ui.label("Senha do banco");
+                let password = passwords.entry(format!("{form}.{}", self.connection)).or_default();
+                ui.add(TextEdit::singleline(password).password(true).desired_width(120.0));
+            });
+        }
+        ui.horizontal(|ui| {
+            if self.question.is_some() {
+                ui.spinner();
+                ui.label(RichText::new("Buscando os campos no banco...").color(theme::weak_text()));
+            } else {
+                again = ui.button("Buscar no banco").on_hover_text("Busca de novo os campos que ele tem").clicked();
+            }
+        });
+        if let Some(error) = &self.error {
+            error_label(ui, error);
+        }
+        again
+    }
+}
+
 #[derive(Default)]
 pub struct PasCraftFieldsView {
+    /// Só em uma consulta.
+    remote: Option<Remote>,
+    /// Buscar os campos de novo.
+    again: bool,
     /// O formulário e a tabela.
     table: Option<(String, String)>,
     draft: Option<Draft>,
@@ -312,7 +429,12 @@ impl PasCraftFieldsView {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(4.0)));
         ScrollArea::vertical().auto_shrink(false).show(&mut inside, |ui| {
             if fields.is_empty() {
-                ui.label(RichText::new("Nenhum campo. Clique em \"Novo campo\".").color(theme::weak_text()));
+                let text = if self.remote.is_some() {
+                    "Nenhum campo criado: a consulta usa todos os que o banco devolver."
+                } else {
+                    "Nenhum campo. Clique em \"Novo campo\"."
+                };
+                ui.label(RichText::new(text).color(theme::weak_text()));
             }
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
@@ -423,7 +545,10 @@ impl PasCraftFieldsView {
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, controller: &PasCraftDesigner, actions: &mut Vec<Action>) {
+    pub(super) fn show(
+        &mut self, ctx: &egui::Context, controller: &PasCraftDesigner, asker: &Asker, passwords: &mut HashMap<String, String>,
+        actions: &mut Vec<Action>,
+    ) {
         let design = &controller.design;
         // Em outro formulário, ou enquanto ele carrega, ela espera
         let Some((form, name)) = self.table.clone().filter(|(form, _)| *form == design.form) else { return };
@@ -435,6 +560,17 @@ impl PasCraftFieldsView {
         if table.name != name {
             self.table = Some((form.clone(), table.name.clone())); // só mudou de nome
         }
+        let mut known = table.clone();
+        if has_fields_window(&table.class) {
+            let remote = self.remote.get_or_insert_default();
+            remote.update(controller, table, asker, passwords, std::mem::take(&mut self.again));
+            let fields = known.fields.get_or_insert_default();
+            fields.retain(|f| !f.component.is_empty());
+            let new = |f: &&FieldInfo| !fields.iter().any(|own| own.field.to_lowercase() == f.field.to_lowercase());
+            let new: Vec<_> = remote.found.iter().filter(new).cloned().collect();
+            fields.extend(new);
+        }
+        let table = &known;
         if !controller.busy() {
             self.answer(ctx, controller, table, actions);
         }
@@ -468,9 +604,13 @@ impl PasCraftFieldsView {
                         self.focus = true;
                     }
                 });
+                if let Some(remote) = &self.remote {
+                    self.again |= remote.show(ui, &form, passwords);
+                }
                 if !definitions.is_empty() {
                     let count = definitions.len();
-                    let text = if count == 1 { "1 campo só em FieldDefs".into() } else { format!("{count} campos só em FieldDefs") };
+                    let place = if self.remote.is_some() { "no banco" } else { "em FieldDefs" };
+                    let text = if count == 1 { format!("1 campo só {place}") } else { format!("{count} campos só {place}") };
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(text).color(theme::weak_text()));
                         if ui.button("Adicionar todos").clicked() {

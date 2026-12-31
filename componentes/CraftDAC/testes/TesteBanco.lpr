@@ -23,6 +23,7 @@ type
     procedure EditCities;
     procedure Log(Sender: TObject; const ASQL: String);
     function Value(const ASQL: String): String;
+    procedure CalcDouble(ADataSet: TDataSet);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -66,6 +67,8 @@ type
     procedure ValuesInTheCall;
     procedure ValuesOfEachType;
     procedure SaysHowManyValues;
+    procedure FieldsOfTheForm;
+    procedure FieldsThatDoNotMatch;
   end;
 
 procedure TSQLiteTest.SetUp;
@@ -965,6 +968,99 @@ begin
   Check('delete from cidade', 'O SQL não tem parâmetros, como :id, e recebeu 2', [1, 2]);
   Q.Open('select count(*) from cidade');
   AssertEquals(1, Q.Fields[0].AsInteger);
+end;
+
+// Um campo como os que a janela Campos cria
+function FormField(ADataSet: TDataSet; const AName: String; AType: TFieldType; ASize: Integer = 0): TField;
+begin
+  Result := DefaultFieldClasses[AType].Create(ADataSet);
+  Result.FieldName := AName;
+  if ASize > 0 then
+    Result.Size := ASize;
+  Result.DataSet := ADataSet;
+end;
+
+procedure TSQLiteTest.FieldsOfTheForm;
+var
+  Double: TField;
+begin
+  C.Execute('create table item (id integer primary key autoincrement, nome varchar(20), preco double, cidade integer)');
+  C.Execute('insert into item values (:i, :n, :p, :c)', [1, 'Pão de açúcar', 2.5, 1]);
+  Q.SQL.Text := 'select * from item order by id';
+  FormField(Q, 'nome', ftString, 20);
+  FormField(Q, 'preco', ftCurrency);
+  FormField(Q, 'id', ftAutoInc);
+  Double := FormField(Q, 'dobro', ftFloat);
+  Double.FieldKind := fkCalculated;
+  Q.OnCalcFields := @CalcDouble;
+  Q.Open;
+  AssertEquals('Só os do formulário', 4, Q.Fields.Count);
+  AssertEquals('Pão de açúcar', Q.FieldByName('nome').AsString);
+  AssertEquals(2.5, Q.FieldByName('preco').AsFloat);
+  AssertEquals(5.0, Double.AsFloat);
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'Café';
+  Q.Post;
+  Q.Append;
+  Q.FieldByName('nome').AsString := 'Chá';
+  Q.FieldByName('preco').AsFloat := 1.25;
+  Q.Post;
+  AssertEquals(2, Q.FieldByName('id').AsInteger);
+  Q.Close;
+  Q.Open;
+  AssertEquals('Café', Q.FieldByName('nome').AsString);
+  Q.Last;
+  AssertEquals('Chá', Q.FieldByName('nome').AsString);
+  AssertEquals(2.5, Double.AsFloat);
+end;
+
+procedure TSQLiteTest.CalcDouble(ADataSet: TDataSet);
+begin
+  ADataSet.FieldByName('dobro').AsFloat := ADataSet.FieldByName('preco').AsFloat * 2;
+end;
+
+procedure TSQLiteTest.FieldsThatDoNotMatch;
+
+  procedure DoesNotOpen(const AText: String);
+  begin
+    try
+      Q.Open;
+      Fail('Abriu sem ' + AText);
+    except
+      on E: ECDDatabaseError do
+        AssertTrue(E.Message, Pos(AText, E.Message) > 0);
+    end;
+    AssertFalse(Q.Active);
+  end;
+
+begin
+  Q.Name := 'Consulta';
+  Q.SQL.Text := 'select id from cidade';
+  FormField(Q, 'id', ftInteger);
+  FormField(Q, 'nome', ftString, 5);
+  DoesNotOpen('Consulta tem o campo nome, que o SQL não devolve');
+  Q.SQL.Text := 'select id, 1.5 as nome from cidade';
+  DoesNotOpen('TStringField');
+  // Um texto menor que o do banco pode
+  Q.SQL.Text := 'select id, nome from cidade';
+  Q.Open;
+  AssertEquals(1, Q.FieldByName('id').AsInteger);
+  AssertEquals('Natal', Q.FieldByName('nome').AsString);
+  // Uma chave de duas colunas, com uma só no formulário, não serve para gravar
+  Q.Close;
+  C.Execute('create table par (id integer, outro integer, nome varchar(9), primary key (id, outro))');
+  C.Execute('insert into par values (1, 1, ''a'')');
+  Q.SQL.Text := 'select * from par';
+  Q.Open;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'b';
+  try
+    Q.Post;
+    Fail('Gravou sem a chave inteira');
+  except
+    on E: ECDDatabaseError do
+      AssertTrue(E.Message, Pos('adicione o dela', E.Message) > 0);
+  end;
 end;
 
 var

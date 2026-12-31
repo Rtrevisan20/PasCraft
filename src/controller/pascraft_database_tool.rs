@@ -20,6 +20,7 @@ use serde_json::Value;
 use super::pascraft_client_libraries as client_libraries;
 use super::pascraft_host_build::{CREATE_NO_WINDOW, compile_apart, data_dir, find_fpc, run_fpc};
 use super::pascraft_lazarus::lazarus_dir;
+use crate::model::pascraft_fields::FieldInfo;
 
 const SOURCE: &[u8] = include_bytes!("../../host/PasCraftDBTool.lpr");
 
@@ -35,6 +36,8 @@ pub struct Reply {
     error: Option<String>,
     pub ms: u64,
     pub tables: Vec<Table>,
+    /// Os campos que um SELECT ou uma tabela tem.
+    pub fields: Vec<FieldInfo>,
     /// Parâmetros sem valor: o comando ainda não foi executado.
     pub missing: Vec<String>,
     /// Quantos registros o comando mudaria.

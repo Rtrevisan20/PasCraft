@@ -71,6 +71,7 @@ type
     procedure ATableWithMixedCase;
     procedure MasterAndDetailTables;
     procedure ValuesInTheCall;
+    procedure FieldsOfTheForm;
   end;
 
   { TPostgreSQLTest }
@@ -386,6 +387,55 @@ begin
   AssertEquals(3.0, Q.FieldByName('n').AsFloat);
   AssertEquals(2, Q.ExecSQL('update pc_misto set f = :f', [1.25]));
   AssertEquals(1, Q.ExecSQL('delete from pc_misto where id = :id', [2]));
+end;
+
+// Os campos criados pela janela Campos, com os tipos que o banco disse
+procedure TServerTest.FieldsOfTheForm;
+var
+  Defs: TFieldDefs;
+  F: TField;
+  I: Integer;
+begin
+  C.Execute('create table pc_misto (id integer not null primary key, ' + MixedColumns + ')');
+  Q.Open('select * from pc_misto');
+  Defs := TFieldDefs.Create(nil);
+  try
+    Defs.Assign(Q.FieldDefs);
+    Q.Close;
+    for I := 0 to Defs.Count - 1 do
+    begin
+      F := DefaultFieldClasses[Defs[I].DataType].Create(Q);
+      F.FieldName := Defs[I].Name;
+      if Defs[I].Size > 0 then
+        F.Size := Defs[I].Size;
+      F.DataSet := Q;
+    end;
+  finally
+    Defs.Free;
+  end;
+  Q.Open;
+  Q.Append;
+  Q.FieldByName('id').AsInteger := 1;
+  Q.FieldByName('g').AsLargeInt := 9007199254740993;
+  Q.FieldByName('n').AsFloat := 12.5;
+  Q.FieldByName('d').AsDateTime := EncodeDate(2026, 12, 31);
+  Q.FieldByName('v').AsString := 'água';
+  Q.Post;
+  Q.Close;
+  Q.Open;
+  AssertEquals(9007199254740993, Q.FieldByName('g').AsLargeInt);
+  AssertEquals(12.5, Q.FieldByName('n').AsFloat);
+  AssertEquals(EncodeDate(2026, 12, 31), Trunc(Q.FieldByName('d').AsDateTime));
+  AssertEquals('água', Q.FieldByName('v').AsString);
+  // A chave primária também vale com os campos do formulário
+  Q.Edit;
+  Q.FieldByName('v').AsString := 'fogo';
+  Q.Post;
+  Q.Close;
+  Q.Open;
+  AssertEquals('fogo', Q.FieldByName('v').AsString);
+  Q.Delete;
+  AssertTrue(Q.IsEmpty);
 end;
 
 procedure TServerTest.OpenCities;

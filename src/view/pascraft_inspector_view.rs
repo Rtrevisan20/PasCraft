@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use eframe::egui::{self, Key, TextEdit, Ui, vec2};
 
-use super::pascraft_database_view::{PasCraftDatabaseView, editor_name};
+use super::pascraft_database_view::{PasCraftDatabaseView, editor_name, has_fields_window};
 use super::pascraft_font_view::{Answer, PasCraftFontView};
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::tab;
@@ -147,10 +147,15 @@ impl PasCraftInspectorView {
         let selected = design.find(&design.selected);
         let alone = selected.filter(|_| design.selection.len() == 1);
         let items = alone.map(new_items).unwrap_or_default();
-        if let Some(text) = alone.and_then(|c| editor_name(&c.class))
-            && ui.button(text).clicked()
-        {
-            self.database.open(controller);
+        if let Some((class, text)) = alone.and_then(|c| Some((&c.class, editor_name(&c.class)?))) {
+            ui.horizontal(|ui| {
+                if ui.button(text).clicked() {
+                    self.database.open(controller);
+                }
+                if has_fields_window(class) && ui.button("Campos...").clicked() {
+                    self.database.open_fields(controller);
+                }
+            });
         }
         if let Some(alone) = alone.filter(|c| editor_name(&c.class).is_some()) {
             let list = missing_passwords(controller.shown_lfm());
@@ -527,7 +532,7 @@ impl PasCraftInspectorView {
         controller: &PasCraftDesigner,
         actions: &mut Vec<Action>,
     ) {
-        self.database.fields.show(ctx, controller, actions);
+        self.database.show_fields(ctx, controller, actions);
         let changes = self.database.show(ctx, controller);
         if !changes.is_empty() {
             self.gestures += 1;

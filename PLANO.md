@@ -42,7 +42,8 @@
     3. **`TCDTable`. Feito.** Abre uma tabela pelo nome, sem SQL, e liga a principal com o detalhe.
     4. **Parâmetros na chamada. Feito.** `Execute` do `TCDConnection`, e `Open` e `ExecSQL` do
        `TCDQuery`: `Execute('delete from x where id = :id', [3])`.
-    5. **Janela de campos no `TCDQuery`**, igual à do `TCDMemTable`.
+    5. **Janela de campos no `TCDQuery` e no `TCDTable`. Feito.** Igual à do `TCDMemTable`, com os campos
+       que o banco diz que o SQL tem. A chave primária e os campos calculados funcionam ao gravar.
     6. **Gravar só o que mudou:** o `TCDMemTable` guarda as mudanças e as envia ao banco de uma vez, em uma transação.
     7. **Valor inicial de um campo** no Inspetor, como a data de hoje, no `TCDMemTable` e no `TCDQuery`.
     8. **`TCDMonitor`:** os comandos enviados e o tempo de cada um, a partir do `OnLog`.

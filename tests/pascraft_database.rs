@@ -464,6 +464,74 @@ fn chooses_a_table_in_the_ide() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Os campos de uma consulta vêm do banco, mesmo com parâmetros, e o programa a abre com eles.
+#[test]
+fn takes_the_fields_of_a_query_from_the_database() {
+    let (mut window, dir) = project("banco campos");
+    let file = dir.join("ação.db");
+    std::fs::copy(database_with_a_table(), &file).unwrap();
+    window.add("TCDQuery", 50.0, 10.0);
+    press(&mut window, "Campos...");
+    assert!(shows(&mut window, "Escolha a conexão em Connection primeiro."));
+    window.add("TCDConnection", 10.0, 10.0);
+    window.set("DatabaseName", &file.to_string_lossy());
+    window.run(Command::Design(Action::Select("CDQuery1".into())));
+    window.settle();
+    window.set("Connection", "CDConnection1");
+    assert!(shows(&mut window, "Escreva o SQL primeiro."));
+    let wait = |window: &mut Window, text: &str| {
+        let start = Instant::now();
+        while !shows(window, text) {
+            assert!(start.elapsed() < Duration::from_secs(50), "{text} não apareceu");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // Um erro do banco aparece, e outro SQL busca de novo
+    window.set("SQL", "select * from nada");
+    wait(&mut window, "no such table");
+    window.set("SQL", "select c.*, 'a:b' as fixo from cliente c where c.nome <> :nome or :nome is null limit :max");
+    wait(&mut window, "campos só no banco");
+    assert!(!shows(&mut window, "no such table"));
+    let lfm = window.lfm();
+    assert!(!lfm.contains("object CDQuery1nome") && !lfm.contains("Active"), "{lfm}");
+    press(&mut window, "Adicionar todos");
+    window.settle();
+    assert_eq!(window.designer().message, "");
+    let lfm = window.lfm();
+    assert!(lfm.contains("object CDQuery1nome: TMemoField") && lfm.contains("object CDQuery1fixo: "), "{lfm}");
+    assert!(!shows(&mut window, "campos só no banco"));
+    assert!(window.code().contains("CDQuery1nome: TMemoField;"), "{}", window.code());
+
+    // Um campo apagado volta a ser oferecido
+    window.run(Command::Design(Action::Delete("CDQuery1fixo".into())));
+    window.settle();
+    assert!(shows(&mut window, "1 campo só no banco"));
+    window.run(Command::Design(Action::Select("CDQuery1".into())));
+    window.settle();
+    window.set("SQL", "select * from cliente");
+    window.set("Active", "True");
+    window.add("TDataSource", 90.0, 10.0);
+    window.set("DataSet", "CDQuery1");
+    window.add("TDBGrid", 40.0, 100.0);
+    window.set("DataSource", "DataSource1");
+    // Uma tabela tem a mesma janela
+    window.add("TCDTable", 10.0, 60.0);
+    window.set("Connection", "CDConnection1");
+    window.set("TableName", "cliente");
+    press(&mut window, "Campos...");
+    wait(&mut window, "só no banco");
+    press(&mut window, "Adicionar todos");
+    window.settle();
+    assert!(window.lfm().contains("object CDTable1nome: TMemoField"), "{}", window.lfm());
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().all(|m| m.severity == Severity::Info), "{messages:#?}");
+    opens_and_stays(&window);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Passar valores na chamada não enche as mensagens de avisos, e a lista mostra cada forma de chamar.
 #[test]
 fn values_in_the_call_compile_without_notes() {

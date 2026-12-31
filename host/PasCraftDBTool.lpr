@@ -8,15 +8,16 @@ program PasCraftDBTool;
 
     connection  o TCDConnection, no texto do .lfm
     set         propriedades a trocar antes de abrir: nome e texto
-    cmd         "test", "tables" ou "query"
+    cmd         "test", "tables", "query" ou "fields"
     sql, params, limit  só em "query"
+    sql ou table        só em "fields": os campos que viriam, sem pedir os parâmetros
 
   Nada do que um comando muda fica no banco: tudo é desfeito no fim.
 }
 
 uses
   Classes, SysUtils, StrUtils, TypInfo, DB, sqldb, fpjson, jsonparser, CraftDAC.Driver,
-  CraftDAC.SQLite, CraftDAC.DB;
+  CraftDAC.SQLite, CraftDAC.DB, CraftDAC.Table;
 
 const
   MaxText = 200;
@@ -254,6 +255,93 @@ begin
   end;
 end;
 
+{ O SQL com AValue no lugar de cada parâmetro. Um NULL serve para qualquer tipo de coluna }
+function WithoutParams(AQuery: TCDQuery; const AValue: String): String;
+var
+  Binding: TParamBinding;
+  I: Integer;
+  Mark: String;
+  Params: TParams;
+begin
+  Params := TParams.Create(nil);
+  try
+    Result := Params.ParseSQL(AQuery.SQL.Text, True, AQuery.Connection.Database = dkMySQL, True,
+      psSimulated, Binding, Mark);
+    // De trás para a frente: o 1 também é o começo do 10
+    for I := Length(Binding) downto 1 do
+      Result := StringReplace(Result, Mark + IntToStr(I), AValue, [rfReplaceAll]);
+  finally
+    Params.Free;
+  end;
+end;
+
+procedure Fields(AConnection: TCDConnection; ARequest, AReply: TJSONObject);
+var
+  Def: TFieldDef;
+  Failure, SQL: String;
+  I: Integer;
+  List: TJSONArray;
+  Q: TCDQuery;
+  Value: String;
+begin
+  if ARequest.Get('table', '') <> '' then
+  begin
+    Q := TCDTable.Create(nil);
+    TCDTable(Q).TableName := ARequest.Get('table', '');
+  end
+  else
+    Q := TCDQuery.Create(nil);
+  try
+    Q.Connection := AConnection;
+    if not (Q is TCDTable) then
+    begin
+      Q.SQL.Text := ARequest.Get('sql', '');
+      if AnsiIndexStr(FirstWord(Q.SQL.Text), ['SELECT', 'WITH', 'VALUES', 'SHOW']) < 0 then
+        raise ECDDatabaseError.Create(ekSQL, 'Só um SELECT tem campos');
+    end;
+    Q.Options := Q.Options - [sqoKeepOpenOnCommit];
+    Q.PacketRecords := 1;
+    SQL := Q.SQL.Text;
+    Failure := '';
+    // O 0 é para onde um NULL não serve, como no LIMIT
+    for Value in TStringArray.Create('NULL', '0') do
+    begin
+      if not (Q is TCDTable) then
+      begin
+        Q.SQL.Text := SQL;
+        Q.SQL.Text := WithoutParams(Q, Value);
+      end;
+      AConnection.StartTransaction;
+      try
+        try
+          Q.Open;
+          List := TJSONArray.Create;
+          AReply.Add('fields', List);
+          for I := 0 to Q.FieldDefs.Count - 1 do
+          begin
+            Def := Q.FieldDefs[I];
+            // Um tipo que o FPC não conhece também não vira campo no programa
+            if (Def.DataType <> ftUnknown) and (Def.FieldClass <> nil) then
+              List.Add(TJSONObject.Create(['field', Def.Name, 'type',
+                GetEnumName(TypeInfo(TFieldType), Ord(Def.DataType)), 'size', Def.Size]));
+          end;
+          Exit;
+        except
+          on E: Exception do
+            if Failure = '' then
+              Failure := E.Message;
+        end;
+      finally
+        Q.Close;
+        AConnection.Rollback;
+      end;
+    end;
+    raise ECDDatabaseError.Create(ekSQL, Failure);
+  finally
+    Q.Free;
+  end;
+end;
+
 procedure Tables(AConnection: TCDConnection; AReply: TJSONObject);
 const
   Queries: array[TCDDatabaseKind] of String = (
@@ -340,6 +428,7 @@ begin
     case ARequest.Get('cmd', '') of
       'tables': Tables(Connection, AReply);
       'query': Query(Connection, ARequest, AReply);
+      'fields': Fields(Connection, ARequest, AReply);
     end;
     AReply.Add('ms', Int64(GetTickCount64 - Start));
   finally

@@ -39,6 +39,7 @@ type
   TCDQuery = class(TSQLQuery)
   private
     FCachedUpdates, FDetectConflicts, FSaved, FWantActive: Boolean;
+    FMarkedKey: TStringArray; // os campos do formulário que MarkKey pôs como chave
     {$IF FPC_FULLVERSION < 30204}
     FFailure: Exception;
     {$ENDIF}
@@ -55,6 +56,8 @@ type
     function IsInternal: Boolean;
     procedure TakeTheirs(ACurrent: TDataSet);
     procedure Bind;
+    procedure CheckFormFields;
+    procedure MarkKey;
     procedure Ready;
     procedure SetValues(const AValues: array of Variant);
     procedure SetConnection(AValue: TCDConnection);
@@ -338,6 +341,85 @@ begin
   end;
 end;
 
+// Os campos do formulário precisam ser os do SQL. O FPC não confere o tipo, e mostraria outro valor
+procedure TCDQuery.CheckFormFields;
+const
+  TextTypes = [ftString, ftFixedChar];
+  WholeTypes = [ftInteger, ftAutoInc];
+var
+  Def: TFieldDef;
+  Field: TField;
+  I: Integer;
+  Same: Boolean;
+begin
+  if DefaultFields then
+    Exit;
+  for I := 0 to Fields.Count - 1 do
+  begin
+    Field := Fields[I];
+    if not (Field.FieldKind in [fkData, fkInternalCalc]) then
+      Continue;
+    Def := nil;
+    if FieldDefs.IndexOf(Field.FieldName) >= 0 then
+      Def := FieldDefs[FieldDefs.IndexOf(Field.FieldName)];
+    if Def = nil then
+      raise ECDDatabaseError.Create(ekOption, Format('%s tem o campo %s, que o SQL não devolve. '
+        + 'Apague o campo na janela Campos, ou ponha a coluna no SQL', [Name, Field.FieldName]),
+        0, '', SQL.Text);
+    // Um valor com casas pode aparecer como dinheiro, e um número automático é um inteiro
+    Same := (Def.FieldClass = nil) or (Field.DataType = Def.DataType)
+      or (Field.DataType in TextTypes) and (Def.DataType in TextTypes)
+      or (Field.DataType = ftCurrency) and (Def.DataType = ftFloat)
+      or (Field.DataType in WholeTypes) and (Def.DataType in WholeTypes);
+    if not Same then
+      raise ECDDatabaseError.Create(ekOption, Format('O campo %s de %s é %s, e no banco ele é %s. '
+        + 'Apague o campo na janela Campos e adicione de novo', [Field.FieldName, Name,
+        Field.ClassName, Def.FieldClass.ClassName]), 0, '', SQL.Text);
+  end;
+end;
+
+// O SQLdb só procura a chave primária quando os campos não são do formulário
+procedure TCDQuery.MarkKey;
+var
+  F: TField;
+  I: Integer;
+  Key: String;
+begin
+  if DefaultFields then
+    Exit;
+  // Um campo calculado ou de outra tabela não é uma coluna a gravar
+  for I := 0 to Fields.Count - 1 do
+    if Fields[I].FieldKind <> fkData then
+      Fields[I].ProviderFlags := [];
+  // Outro SQL pode ser de outra tabela
+  for Key in FMarkedKey do
+  begin
+    F := FindField(Key);
+    if F <> nil then
+      F.ProviderFlags := F.ProviderFlags - [pfInKey];
+  end;
+  FMarkedKey := nil;
+  if (TableName = '') or not UsePrimaryKeyAsKey or UniDirectional or ReadOnly then
+    Exit;
+  // Quem escolheu a chave no Inspetor sabe o que quer
+  for I := 0 to Fields.Count - 1 do
+    if pfInKey in Fields[I].ProviderFlags then
+      Exit;
+  UpdateServerIndexDefs;
+  for I := 0 to ServerIndexDefs.Count - 1 do
+    if ixPrimary in ServerIndexDefs[I].Options then
+      FMarkedKey := ServerIndexDefs[I].Fields.Split([';']);
+  // Com uma parte da chave, a mudança atingiria outros registros
+  for Key in FMarkedKey do
+    if FindField(Key) = nil then
+      FMarkedKey := nil;
+  for Key in FMarkedKey do
+  begin
+    F := FieldByName(Key);
+    F.ProviderFlags := F.ProviderFlags + [pfInKey];
+  end;
+end;
+
 procedure TCDQuery.InternalOpen;
 begin
   if IsInternal then
@@ -347,9 +429,16 @@ begin
   end;
   try
     inherited InternalOpen;
+    CheckFormFields;
+    MarkKey;
   except
+    on E: ECDDatabaseError do
+      raise;
     on E: Exception do
+    begin
+      CheckFormFields;
       FConnection.Fail(E, SQL.Text);
+    end;
   end;
 end;
 
@@ -728,7 +817,8 @@ begin
     end;
   if Where = '' then
     raise ECDDatabaseError.Create(ekOption, 'A consulta não traz a chave primária de ' + TableName
-      + ', e sem ela a mudança poderia atingir outros registros');
+      + ', e sem ela a mudança poderia atingir outros registros. Ponha a chave no SQL e, se há '
+      + 'campos no formulário, adicione o dela');
 
   Current := TCDQuery.Create(nil);
   try
