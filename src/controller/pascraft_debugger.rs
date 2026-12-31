@@ -22,6 +22,7 @@ use super::pascraft_build::CREATE_NEW_CONSOLE;
 use super::pascraft_designer::Wake;
 use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, run_fpc};
 use super::pascraft_lazarus::lazarus_dir;
+use crate::model::pascraft_missing_password::explain_exception;
 use crate::model::pascraft_packages::PackageFinder;
 use crate::model::pascraft_project::Project;
 
@@ -302,7 +303,7 @@ impl PasCraftDebugger {
                 Event::Paused { reason, text, stack, frame, locals } => {
                     self.status = DebugStatus::Paused;
                     self.text = match reason.as_str() {
-                        "exception" => text,
+                        "exception" => explain_exception(text),
                         "pause" => "Pausado.".into(),
                         _ => String::new(),
                     };

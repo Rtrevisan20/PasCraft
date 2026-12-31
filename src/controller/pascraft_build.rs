@@ -15,6 +15,7 @@ use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc, fpc_command};
 use super::pascraft_lazarus::can_build;
 use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_messages::{Message, Severity};
+use crate::model::pascraft_missing_password::missing_passwords;
 use crate::model::pascraft_packages::{PackageFinder, copy_libraries};
 use crate::model::pascraft_project_list::same_path;
 use crate::model::pascraft_project::Project;
@@ -128,6 +129,13 @@ fn compile(
     let packages = PackageFinder::for_user(lazarus).for_platform(project.platform).resolve(&project.packages);
     for warning in &packages.warnings {
         send(BuildEvent::Message(Message::new(Severity::Warning, warning)));
+    }
+    for file in project.units.iter().map(|unit| unit.with_extension("lfm")) {
+        for missing in read_text(&file).map(|text| missing_passwords(&text)).unwrap_or_default() {
+            let mut message = Message::new(Severity::Warning, missing.text());
+            (message.file, message.line, message.column) = (Some(file.clone()), missing.line, 1);
+            send(BuildEvent::Message(message));
+        }
     }
 
     let folder = |path: &Path| {

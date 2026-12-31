@@ -215,6 +215,11 @@ impl PasCraftDesigner {
         }
     }
 
+    /// O texto do formulário na tela.
+    pub fn shown_lfm(&self) -> &str {
+        self.current.and_then(|id| self.forms.get(&id)).map_or("", |form| &form.lfm)
+    }
+
     pub fn form(&self, id: u64) -> Option<&Form> {
         self.forms.get(&id)
     }

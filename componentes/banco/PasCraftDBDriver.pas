@@ -109,6 +109,9 @@ type
 // O erro nas palavras de quem usa o programa
 function PcExplain(AKind: TPcErrorKind): String;
 
+// Se o servidor respondeu, mas não aceitou o usuário ou a senha
+function PcPasswordRefused(E: EPcDatabaseError): Boolean;
+
 // Diz se há outro comando depois do primeiro. O SQLdb só executaria o primeiro, sem avisar.
 // ABackslash: a barra invertida protege uma aspa dentro do texto, como no MySQL.
 function PcHasSecondCommand(const ASQL: String; ABackslash: Boolean = False): Boolean;
@@ -134,6 +137,13 @@ begin
   else
     Result := 'Erro no banco';
   end;
+end;
+
+function PcPasswordRefused(E: EPcDatabaseError): Boolean;
+begin
+  // Ao conectar, o SQLdb nem sempre passa o código adiante, e só sobra o texto
+  Result := (Copy(E.SQLState, 1, 2) = '28') or (E.NativeCode = 1045) or (E.NativeCode = 335544472)
+    or (Pos('fe_sendauth', E.NativeMessage) > 0) or (Pos('using password: NO', E.NativeMessage) > 0);
 end;
 
 // O corpo de um gatilho, procedimento ou bloco tem vários ";" e é um comando só

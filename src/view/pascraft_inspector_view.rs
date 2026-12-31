@@ -10,6 +10,7 @@ use super::pascraft_theme as theme;
 use super::pascraft_widgets::tab;
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
 use crate::model::pascraft_design::{Component, Design, Property};
+use crate::model::pascraft_missing_password::missing_passwords;
 
 /// Números de gesto daqui, longe dos que o formulário usa.
 const GESTURES: u64 = 1 << 32;
@@ -149,6 +150,12 @@ impl PasCraftInspectorView {
             && ui.button(text).clicked()
         {
             self.database.open(controller);
+        }
+        if let Some(alone) = alone.filter(|c| editor_name(&c.class).is_some()) {
+            let list = missing_passwords(controller.shown_lfm());
+            if let Some(missing) = list.iter().find(|m| m.opener == alone.name) {
+                ui.label(egui::RichText::new(missing.text()).color(theme::warning()));
+            }
         }
         if !items.is_empty() {
             ui.horizontal(|ui| {

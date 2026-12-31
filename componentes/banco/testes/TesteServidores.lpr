@@ -211,9 +211,19 @@ begin
     begin
       AssertEquals(E.Message, Ord(ekConnection), Ord(E.Kind));
       AssertEquals('a senha apareceu', 0, Pos('errada', E.Message));
+      AssertEquals('a senha foi informada', 0, Pos('Falta a senha', E.Message));
     end;
   end;
   AssertFalse(Other.Connected);
+  // Sem nenhuma, o erro diz o que fazer
+  Other.Password := '';
+  try
+    Other.Open;
+    Fail('devia falhar sem senha');
+  except
+    on E: EPcDatabaseError do
+      AssertEquals(E.Message + ' ' + E.SQLState, 1, Pos('Falta a senha', E.Message));
+  end;
 end;
 
 procedure TServerTest.PasswordWithQuotes;

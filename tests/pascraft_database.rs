@@ -340,3 +340,32 @@ fn the_inspector_hides_the_password() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// O formulário abre o banco antes de o código informar a senha: a IDE avisa antes de executar.
+#[test]
+fn warns_when_the_form_opens_without_the_password() {
+    let (mut window, dir) = project("falta a senha");
+    window.add("TPcConnection", 40.0, 40.0);
+    window.set("Database", "dkPostgreSQL");
+    window.set("HostName", "servidor");
+    window.add("TPcQuery", 120.0, 40.0);
+    window.set("Connection", "PcConnection1");
+    let warning = "PcQuery1 abre com o formulário";
+    assert!(!shows(&mut window, warning));
+    window.set("Active", "True");
+    assert!(shows(&mut window, warning));
+    window.set("Active", "False");
+    assert!(!shows(&mut window, warning));
+    window.set("Active", "True");
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    let found = messages.iter().find(|m| m.text.contains(warning)).expect("a compilação não avisou");
+    assert_eq!(found.severity, Severity::Warning);
+    let file = std::fs::read_to_string(found.file.as_ref().unwrap()).unwrap();
+    assert!(file.lines().nth(found.line - 1).unwrap().contains("PcQuery1: TPcQuery"));
+    // Só avisa: o servidor pode não pedir senha
+    assert!(messages.iter().all(|m| m.severity != Severity::Error), "{messages:#?}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

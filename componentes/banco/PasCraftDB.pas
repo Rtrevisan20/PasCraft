@@ -752,6 +752,9 @@ begin
     Translated := EPcDatabaseError(E).Copy
   else
     Translated := FDriver.Translate(FNative, E, ASQL);
+  if not FNative.Connected and (FSettings.Password = '') and PcPasswordRefused(Translated) then
+    Translated.Message := 'Falta a senha do banco: informe Password antes de abrir ou marque '
+      + '"Guardar a senha no formulário". O banco respondeu: ' + Translated.NativeMessage;
   try
     EndCommand(False);
   except
