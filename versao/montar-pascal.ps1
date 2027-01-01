@@ -1,5 +1,5 @@
 <#
-  Monta em target\pascal o compilador e as bibliotecas que vão junto com o PasCraft, para a IDE
+  Monta em target\release\pascal o compilador e as bibliotecas que vão junto com o PasCraft, para a IDE
   não precisar do Lazarus instalado.
   -Lazarus: um Lazarus já compilado com o Free Pascal que vai junto, com o código-fonte dos dois.
   -Fpc32: o Free Pascal de 32 bits, feito pelo montar-fpc32.ps1.
@@ -10,7 +10,7 @@ param(
     [string]$Versao = '3.2.4',
     [string]$Compilador = "C:\fpcbuild-$Versao\fpcsrc\compiler",
     [string]$Fpc32 = (Join-Path (Split-Path $PSScriptRoot) 'target\fpc32'),
-    [string]$Destino = (Join-Path (Split-Path $PSScriptRoot) 'target\pascal')
+    [string]$Destino = (Join-Path (Split-Path $PSScriptRoot) 'target\release\pascal')
 )
 $ErrorActionPreference = 'Stop'
 $alvo = 'x86_64-win64'

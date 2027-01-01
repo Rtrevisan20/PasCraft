@@ -19,10 +19,10 @@ try {
     $rustup = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { "$HOME\.rustup" }
     $flags = @("$cargo=cargo", "$rustup=rustup", "$root=pascraft") |
         ForEach-Object { "'--remap-path-prefix=$_'" }
-    cargo build --release --locked --target-dir target\publicar `
+    cargo build --release --locked --target-dir target\temp\publicar `
         --config "target.x86_64-pc-windows-msvc.rustflags=[$($flags -join ',')]"
     if ($LASTEXITCODE) { throw 'A compilação falhou.' }
-    $exe = Join-Path $root 'target\publicar\release\pascraft.exe'
+    $exe = Join-Path $root 'target\temp\publicar\release\pascraft.exe'
     $content = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($exe))
     if ($content.Contains($HOME, 'OrdinalIgnoreCase')) { throw 'O executável tem caminhos desta máquina.' }
     $meta = cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
