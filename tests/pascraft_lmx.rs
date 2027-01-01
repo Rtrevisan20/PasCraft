@@ -599,12 +599,25 @@ fn changes_the_look_of_lmx_controls() {
 
     window.add("TLMXDBGrid", 200.0, 180.0);
     assert_ne!(pixel(&window, 215, 185), [0, 0, 128]);
-    for (name, value) in [("FixedColor", "clNavy"), ("TitleFont.Color", "clWhite"), ("AlternateColor", "clMoneyGreen")] {
-        set(&mut window, name, value);
+    for (name, value) in [("FixedColor", "clNavy"), ("TitleFont.Color", "clWhite"), ("AlternateColor", "clMoneyGreen"), ("SelectedColor", "clRed")] {
+        set(&mut window, &format!("Appearance.{name}"), value);
     }
     assert_eq!(pixel(&window, 215, 185), [0, 0, 128], "os títulos mudam no designer");
-    assert_eq!(prop(&window, "AlternateRows").value, "True");
-    set(&mut window, "AlternateRows", "False");
+    assert_eq!(prop(&window, "Appearance.AlternateRows").value, "True");
+    set(&mut window, "Appearance.AlternateRows", "False");
+    let size = prop(&window, "Font.Size").value;
+    assert_eq!((size.as_str(), prop(&window, "Appearance.TitleFont.Size").value.as_str()), ("9", "9"));
+    assert!(!window.designer().design.props.iter().any(|p| p.name == "TitleFont"), "só em Appearance");
+    let lfm = window.lfm();
+    assert!(!lfm.contains("  TitleFont.") && lfm.contains("Appearance.TitleFont.Color = clWhite"), "{lfm}");
+    window.run(Command::Design(Action::Select(String::new())));
+    window.settle();
+    set(&mut window, "Font.Size", "14");
+    window.run(Command::Design(Action::Select("LMXButton1".into())));
+    window.settle();
+    assert_eq!(prop(&window, "Font.Size").value, "14", "o do formulário");
+    window.run(Command::Design(Action::Undo));
+    window.settle();
 
     // Um painel por cima do botão, e depois por trás
     window.add("TLMXPanel", 300.0, 60.0);

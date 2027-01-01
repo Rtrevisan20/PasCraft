@@ -247,6 +247,7 @@ begin
     if not FPaletteSent then
     begin
       Reply.Add('palette', PaletteToJSON);
+      Reply.Add('colors', ColorsToJSON);
       Reply.Add('packageErrors', PackageErrorsToJSON);
     end;
     FPaletteSent := True;

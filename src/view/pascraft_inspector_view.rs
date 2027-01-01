@@ -2,14 +2,16 @@
 
 use std::collections::HashSet;
 
-use eframe::egui::{self, Key, TextEdit, Ui, vec2};
+use eframe::egui::{
+    self, Align2, Color32, Key, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, vec2,
+};
 
 use super::pascraft_database_view::{PasCraftDatabaseView, editor_name, has_fields_window};
 use super::pascraft_font_view::{Answer, PasCraftFontView};
 use super::pascraft_theme as theme;
 use super::pascraft_widgets::tab;
 use crate::controller::pascraft_designer::{Action, PasCraftDesigner};
-use crate::model::pascraft_design::{Component, Design, Property};
+use crate::model::pascraft_design::{Component, Design, NamedColor, Property};
 use crate::model::pascraft_fields::is_field;
 use crate::model::pascraft_missing_password::missing_passwords;
 
@@ -310,7 +312,8 @@ impl PasCraftInspectorView {
             }
             "color" => {
                 self.color_button(ui, component, prop);
-                self.text(ui, component, prop, ui.available_width(), actions);
+                self.text(ui, component, prop, ui.available_width() - 30.0, actions);
+                color_list(ui, &controller.colors, &prop.value, |name| actions.push(set(name)));
             }
             "collection" => {
                 if ui.button("Novo item").clicked() {
@@ -583,6 +586,52 @@ impl PasCraftInspectorView {
 
 /// O selecionado e, ao abrir, todos os componentes: há os que não se alcança com o mouse,
 /// como itens de menu.
+/// As cores com nome, cada uma com um quadrado da cor dela.
+fn color_list(ui: &mut Ui, colors: &[NamedColor], current: &str, mut choose: impl FnMut(String)) {
+    const ROW: f32 = 22.0;
+    ui.menu_button("▼", |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // Na lista aberta, a atual começa à vista
+        let at = colors.iter().position(|c| c.name == current).unwrap_or(0) as f32;
+        let area = ScrollArea::vertical().id_salt("named colors").max_height(320.0);
+        let area = if ui.is_sizing_pass() { area } else { area.auto_shrink(false) };
+        let opened = ui.scope_id().with("opened");
+        let now = ui.ctx().cumulative_pass_nr();
+        let first = ui.data_mut(|d| {
+            let pass = d.get_temp::<u64>(opened);
+            d.insert_temp(opened, now);
+            pass.is_none_or(|last| now > last + 2)
+        });
+        let area = if first { area.vertical_scroll_offset((at - 4.0).max(0.0) * ROW) } else { area };
+        ui.set_width(220.0);
+        area.show(ui, |ui| {
+            for item in colors {
+                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+                if !ui.is_rect_visible(rect) {
+                    continue;
+                }
+                if response.hovered() || item.name == current {
+                    let strength = if response.hovered() { 0.35 } else { 0.2 };
+                    ui.painter().rect_filled(rect, 3.0, theme::accent().gamma_multiply(strength));
+                }
+                let square = Rect::from_min_size(rect.min + vec2(5.0, 4.0), vec2(22.0, ROW - 8.0));
+                if let Some([r, g, b]) = parse_color(&item.color) {
+                    ui.painter().rect_filled(square, 2.0, Color32::from_rgb(r, g, b));
+                }
+                ui.painter().rect_stroke(square, 2.0, Stroke::new(1.0, theme::weak_text()), StrokeKind::Inside);
+                let font = TextStyle::Button.resolve(ui.style());
+                ui.painter().text(rect.min + vec2(34.0, ROW / 2.0), Align2::LEFT_CENTER, &item.name, font, theme::text());
+                if response.clicked() {
+                    choose(item.name.clone());
+                    ui.close();
+                }
+            }
+        });
+    })
+    .response
+    .on_hover_text("Escolher pelo nome");
+}
+
 fn selector(ui: &mut Ui, design: &Design, actions: &mut Vec<Action>) {
     let form = format!("{}: {}", design.form, design.form_class);
     let title = |c: &Component| format!("{}: {}", c.name, c.class);

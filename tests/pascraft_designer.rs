@@ -689,6 +689,75 @@ fn the_inspector_keeps_its_width() {
     }
 }
 
+/// O texto que está na altura `y`.
+fn text_at_row(window: &mut Window, text: &str, y: f32) -> Pos2 {
+    let output = window.frame_output(vec![]);
+    let found = output.shapes.iter().find_map(|s| match &s.shape {
+        Shape::Text(shape) if shape.galley.text() == text => {
+            Some(shape.visual_bounding_rect().center()).filter(|at| (at.y - y).abs() < 10.0)
+        }
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("{text} não está nessa linha"))
+}
+
+#[test]
+fn chooses_a_color_by_name() {
+    let dir = temp_dir("inspector-colors");
+    let mut window = Window::new_project(&dir);
+    window.add("TLabel", 40.0, 48.0);
+    let colors = window.designer().colors.clone();
+    let hex = |name: &str| colors.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("sem {name}")).color.clone();
+    assert_eq!((colors[0].name.as_str(), hex("clNone").as_str()), ("clDefault", ""));
+    assert_eq!((hex("clRed"), hex("clNavy")), ("0000FF".into(), "800000".into()));
+    assert_eq!(hex("clBtnFace").len(), 6, "as do Windows também têm uma cor");
+
+    // A seta fica na mesma linha do valor, na beirada direita
+    let arrow = |window: &mut Window| {
+        let value = value(window, "Color");
+        // Só o que está à vista é desenhado
+        for _ in 0..20 {
+            if window.find_text(&value).is_some_and(|at| at.y < 600.0) {
+                break;
+            }
+            window.wheel(eframe::egui::pos2(150.0, 550.0), Event::MouseWheel {
+                source: eframe::egui::MouseWheelSource::Wheel,
+                unit: eframe::egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -60.0),
+                phase: eframe::egui::TouchPhase::Move,
+                modifiers: Default::default(),
+            });
+            for _ in 0..15 {
+                window.frame(vec![]);
+            }
+        }
+        let at = window.find_text(&value).expect("a linha de Color");
+        let right = text_at_row(window, "▼", at.y);
+        window.click(right);
+        window.settle();
+    };
+    arrow(&mut window);
+    let red = text_at(&mut window, "clRed");
+    let squares = window.frame_output(vec![]).shapes;
+    let painted = squares.iter().any(|s| match &s.shape {
+        Shape::Rect(r) => r.fill == eframe::egui::Color32::RED && r.rect.y_range().contains(red.y),
+        _ => false,
+    });
+    assert!(painted, "o quadrado da cor fica na linha dela");
+    window.click(red);
+    window.settle();
+    assert_eq!(value(&window, "Color"), "clRed");
+    assert!(window.lfm().contains("Color = clRed"), "{}", window.lfm());
+    assert_eq!(window.find_text("clMaroon"), None, "a lista fechou");
+
+    // Uma do fim da lista: ao abrir de novo, ela está à vista
+    window.set("Color", "clInfoBk");
+    window.settle();
+    arrow(&mut window);
+    assert!(window.find_text("clInfoText").is_some());
+    assert_eq!(window.find_text("clMaroon"), None, "o começo ficou para cima");
+}
+
 #[test]
 fn the_scroll_bar_does_not_cover_the_event_button() {
     let dir = temp_dir("inspector-scroll");

@@ -2278,6 +2278,9 @@ begin
       if AInstance.ClassNameIs('TCDMemTable') and ((Info^.Name = 'IndexDefs') or (Info^.Name = 'IndexName')
          or (Info^.Name = 'MaxIndexesCount') or (Info^.Name = 'PacketRecords')) then
         Continue;
+      // A grade do LMX a mostra em Appearance
+      if (Info^.Name = 'TitleFont') and IsPublishedProp(AInstance, 'Appearance') then
+        Continue;
       // O TCDTable escreve o próprio SQL
       if AInstance.ClassNameIs('TCDTable') and (AnsiIndexText(Info^.Name, ['SQL', 'InsertSQL',
          'UpdateSQL', 'DeleteSQL', 'RefreshSQL', 'Params', 'ParamCheck', 'Macros', 'MacroCheck',

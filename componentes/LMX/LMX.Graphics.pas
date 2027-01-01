@@ -85,6 +85,8 @@ const
   clBtnHiLight = TColor($80000000 or 20);
 
 type
+  TLMXFontBase = function: TLMXFontData of object;
+
   { TLMXFont }
 
   /// <summary>A fonte de um controle. O que não foi escolhido (Name em "default", Size em 0, Color em
@@ -96,6 +98,7 @@ type
     FColor: TColor;
     FStyle, FUsualStyle: TFontStyles;
     FOnChange: TNotifyEvent;
+    FBase: TLMXFontBase;
     function GetSize: Integer;
     procedure SetSize(AValue: Integer);
     procedure SetName(const AValue: String);
@@ -107,7 +110,8 @@ type
     procedure Changed;
   public
     // AStyle: o estilo de quem não escolheu outro
-    constructor Create(AOnChange: TNotifyEvent; AStyle: TFontStyles = []);
+    // ABase: a fonte que vale para o que não foi escolhido
+    constructor Create(AOnChange: TNotifyEvent; ABase: TLMXFontBase = nil; AStyle: TFontStyles = []);
     // ASource pode ser também o TFont da LCL
     procedure Assign(ASource: TPersistent); override;
     // Volta a não ter nada escolhido, sem avisar
@@ -121,7 +125,7 @@ type
     /// <summary>O tamanho em pixels, negativo como na LCL.</summary>
     property Height: Integer read FHeight write SetHeight default 0;
     property Name: String read FName write SetName stored IsNameStored;
-    /// <summary>O tamanho em pontos. Zero: o do pai.</summary>
+    /// <summary>O tamanho em pontos. Sem um escolhido, mostra o do pai. Zero volta para o dele.</summary>
     property Size: Integer read GetSize write SetSize stored False;
     property Style: TFontStyles read FStyle write SetStyle stored IsStyleStored;
   end;
@@ -134,6 +138,8 @@ function LMXColor(AColor: TColor; ADefault: TLMXColor): TLMXColor;
 { AColor com um tanto de AOther, de 0 a 1 }
 function LMXMix(AColor, AOther: TLMXColor; AAmount: Single): TLMXColor;
 function LMXStyles(const AFont: TLMXFontData): TFontStyles;
+// Falso: não há uma cor com este nome
+function IdentToColor(const AIdent: String; var AValue: LongInt): Boolean;
 
 implementation
 
@@ -277,9 +283,10 @@ end;
 
 { TLMXFont }
 
-constructor TLMXFont.Create(AOnChange: TNotifyEvent; AStyle: TFontStyles);
+constructor TLMXFont.Create(AOnChange: TNotifyEvent; ABase: TLMXFontBase; AStyle: TFontStyles);
 begin
   inherited Create;
+  FBase := ABase;
   FUsualStyle := AStyle;
   Reset;
   FOnChange := AOnChange;
@@ -351,7 +358,10 @@ end;
 
 function TLMXFont.GetSize: Integer;
 begin
-  Result := Round(-FHeight * 72 / 96);
+  if (FHeight = 0) and Assigned(FBase) then
+    Result := Round(FBase().Size * 72 / 96)
+  else
+    Result := Round(-FHeight * 72 / 96);
 end;
 
 procedure TLMXFont.SetSize(AValue: Integer);

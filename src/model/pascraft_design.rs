@@ -4,6 +4,15 @@ use serde::Deserialize;
 
 use super::pascraft_fields::{FieldInfo, is_field};
 
+/// Uma cor como clRed.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct NamedColor {
+    pub name: String,
+    /// Azul, verde e vermelho em hexadecimal. Vazia em clDefault e clNone.
+    pub color: String,
+}
+
 /// Um componente instalado, como a unit dele o registrou.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]

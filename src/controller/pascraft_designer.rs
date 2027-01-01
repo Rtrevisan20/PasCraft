@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::pascraft_host::{Host, HostEvent, Method, Reply};
 use super::pascraft_lazarus::lazarus_dir;
-use crate::model::pascraft_design::{Component, Design, PaletteItem, Placement};
+use crate::model::pascraft_design::{Component, Design, NamedColor, PaletteItem, Placement};
 use crate::model::pascraft_fields::NewField;
 use crate::model::pascraft_lfm;
 use crate::model::pascraft_packages::PackageRef;
@@ -148,6 +148,8 @@ pub struct PasCraftDesigner {
     pub design: Design,
     /// Só os que servem no projeto aberto.
     pub palette: Vec<PaletteItem>,
+    /// As que o inspetor oferece pelo nome.
+    pub colors: Vec<NamedColor>,
     /// O projeto é só do LMX.
     lmx: bool,
     /// Imagem do formulário em BGRA e um número que muda quando ela muda.
@@ -178,6 +180,7 @@ impl PasCraftDesigner {
         Self {
             design: Design::default(),
             palette: Vec::new(),
+            colors: Vec::new(),
             lmx: false,
             image: Vec::new(),
             image_version: 0,
@@ -550,6 +553,7 @@ impl PasCraftDesigner {
                 palette.sort_by_key(|item| !item.foreign);
             }
             self.palette = palette;
+            self.colors = reply.colors;
         }
         if reply.missing.is_some() {
             // A de um projeto que já fechou não interessa

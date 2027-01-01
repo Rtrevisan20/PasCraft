@@ -16,13 +16,15 @@ uses
 
 procedure RegisterInstalledComponents;
 function PaletteToJSON: TJSONArray;
+{ As cores com nome, e como cada uma é no Windows. clDefault e clNone não têm uma }
+function ColorsToJSON: TJSONArray;
 { O que os pacotes não conseguiram registrar }
 function PackageErrorsToJSON: TJSONArray;
 
 implementation
 
 uses
-  LazarusPackageIntf, ActnList, DB, RegisterLCL, PasCraftHostForeign, PasCraftHostPackages;
+  LazarusPackageIntf, ActnList, DB, Graphics, RegisterLCL, PasCraftHostForeign, PasCraftHostPackages;
 
 type
   // A LCL só aceita um método aqui
@@ -109,6 +111,38 @@ end;
 function PackageErrorsToJSON: TJSONArray;
 begin
   Result := TJSONArray(PackageErrors.Clone);
+end;
+
+type
+  // GetColorValues só entrega os nomes a um método
+  TColorNames = class
+    List: TJSONArray;
+    procedure Add(const AName: AnsiString);
+  end;
+
+procedure TColorNames.Add(const AName: AnsiString);
+var
+  Color: TColor;
+begin
+  Color := StringToColor(AName);
+  if (Color <> clDefault) and (Color <> clNone) then
+    List.Add(TJSONObject.Create(['name', AName, 'color', IntToHex(LongInt(ColorToRGB(Color)) and $FFFFFF, 6)]));
+end;
+
+function ColorsToJSON: TJSONArray;
+var
+  Names: TColorNames;
+begin
+  Names := TColorNames.Create;
+  try
+    // As mais usadas primeiro
+    Names.List := TJSONArray.Create([TJSONObject.Create(['name', 'clDefault', 'color', '']),
+      TJSONObject.Create(['name', 'clNone', 'color', ''])]);
+    GetColorValues(@Names.Add);
+    Result := Names.List;
+  finally
+    Names.Free;
+  end;
 end;
 
 initialization

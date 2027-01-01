@@ -15,7 +15,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::pascraft_host_build::{CREATE_NO_WINDOW, build_host};
-use crate::model::pascraft_design::{Component, PaletteItem, Property};
+use crate::model::pascraft_design::{Component, NamedColor, PaletteItem, Property};
 use crate::model::pascraft_packages::PackageRef;
 
 /// Nenhum formulário chega perto disso; protege de uma resposta corrompida.
@@ -52,6 +52,8 @@ pub struct Reply {
     pub method: Option<Method>,
     /// Os componentes instalados. Vem só na primeira resposta.
     pub palette: Option<Vec<PaletteItem>>,
+    /// As cores com nome. Vem com a paleta.
+    pub colors: Vec<NamedColor>,
     /// O que os pacotes não conseguiram registrar. Vem com a paleta.
     pub package_errors: Vec<String>,
     /// Os métodos que os eventos do formulário chamam.

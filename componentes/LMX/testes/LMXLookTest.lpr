@@ -182,7 +182,9 @@ var
   Font: TLMXFont;
   Style: TLMXFontData;
 begin
+  Check('sem escolher, Size é o de sempre', (Form.Font.Size = 9) and (Name.Font.Size = 9));
   Form.Font.Size := 15;
+  Check('e no controle é o do formulário', Name.Font.Size = 15, IntToStr(Name.Font.Size));
   Check('Size em pontos', Form.Font.Height = -20, IntToStr(Form.Font.Height));
   Check('o controle usa a fonte do formulário', Name.TextFont.Size = 20);
   Form.Font.Style := [LMX.Graphics.fsBold];

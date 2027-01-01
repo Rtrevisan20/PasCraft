@@ -389,6 +389,7 @@ procedure TestColors;
 var
   I, Before, First: Integer;
   Old: TDataSet;
+  Lfm: TStringStream;
   Stream: TMemoryStream;
   Other: TLMXDBGrid;
 begin
@@ -396,8 +397,8 @@ begin
   Source.DataSet := Query;
   Query.Open;
   Check('sem zebrado, as linhas são iguais', RowColor(1), RowColor(2));
-  Grid.AlternateColor := clYellow;
-  Check('escolher a cor liga o zebrado', Grid.AlternateRows);
+  Grid.Appearance.AlternateColor := clYellow;
+  Check('escolher a cor liga o zebrado', Grid.Appearance.AlternateRows);
   Check('a segunda linha', $FFFF00, RowColor(1));
   Check('e não a terceira', $FFFFFF, RowColor(2));
   // Desce bem além da tela e volta um pouco: as linhas pares continuam amarelas
@@ -418,28 +419,55 @@ begin
       else
         Inc(Before, Ord(RowColor(I) <> $FFFF00));
   Check('depois de rolar, as pares continuam com a cor', 0, Before);
-  Grid.AlternateRows := False;
+  Grid.Appearance.AlternateRows := False;
   Check('desligar o zebrado', $FFFFFF, RowColor(Ord(First = 0)));
   Query.First;
 
-  Grid.FixedColor := clNavy;
+  Grid.Appearance.FixedColor := clNavy;
   Check('o fundo dos títulos', $000080, RowColor(-1));
-  Grid.TitleFont.Color := clWhite;
-  Check('a fonte dos títulos continua em negrito', Grid.TitleFont.Style = [fsBold]);
+  Grid.Appearance.TitleFont.Color := clWhite;
+  Check('a fonte dos títulos continua em negrito', Grid.Appearance.TitleFont.Style = [fsBold]);
   SavePng('grade-cores.png');
 
   Stream := TMemoryStream.Create;
   Other := TLMXDBGrid.Create(nil);
-  Grid.TitleFont.Style := [];
+  Grid.Appearance.TitleFont.Style := [];
   Grid.DataSource := nil;
   Stream.WriteComponent(Grid);
   Grid.DataSource := Source;
   Stream.Position := 0;
   Stream.ReadComponent(Other);
-  Check('gravar e ler as cores', (Other.AlternateColor = clYellow) and not Other.AlternateRows
-    and (Other.FixedColor = clNavy) and (Other.TitleFont.Color = clWhite) and (Other.TitleFont.Style = []));
+  Check('gravar e ler as cores', (Other.Appearance.AlternateColor = clYellow) and not Other.Appearance.AlternateRows
+    and (Other.Appearance.FixedColor = clNavy) and (Other.Appearance.TitleFont.Color = clWhite) and (Other.Appearance.TitleFont.Style = []));
   Other.Free;
   Stream.Free;
+
+  Grid.Appearance.SelectedColor := clRed;
+  Check('a cor da seleção', $FF0000, RowColor(Source.DataSet.RecNo - 1));
+  SavePng('grade-selecao.png');
+  Form.FocusControl(nil);
+  Check('sem o foco, mais clara', $FF8080, RowColor(Source.DataSet.RecNo - 1));
+  Form.FocusControl(Grid);
+  Grid.Appearance.SelectedColor := clDefault;
+
+  // Um formulário gravado quando estas propriedades eram soltas
+  Lfm := TStringStream.Create('object TLMXDBGrid'#10'  AlternateRows = True'#10'  AlternateColor = clYellow'#10
+    + '  FixedColor = 8388608'#10'  TitleFont.Color = clWhite'#10'  TitleFont.Height = -20'#10
+    + '  TitleFont.Name = ''Arial'''#10'  TitleFont.Style = [fsItalic]'#10'end'#10);
+  Stream := TMemoryStream.Create;
+  ObjectTextToBinary(Lfm, Stream);
+  Stream.Position := 0;
+  Other := TLMXDBGrid.Create(nil);
+  Stream.ReadComponent(Other);
+  with Other.Appearance do
+    Check('lê as propriedades soltas de antes', AlternateRows and (AlternateColor = clYellow)
+      and (FixedColor = clNavy) and (TitleFont.Color = clWhite) and (TitleFont.Size = 15)
+      and (TitleFont.Name = 'Arial') and (TitleFont.Style = [fsItalic]));
+  Other.Free;
+  Stream.Free;
+  Lfm.Free;
+  Grid.Appearance.TitleFont.Reset;
+  Check('o tamanho dos títulos é o da grade', 9, Grid.Appearance.TitleFont.Size);
 
   Before := Grid.VisibleRows;
   Form.Font.Size := 18;
@@ -449,10 +477,10 @@ begin
   SavePng('grade-fonte.png');
   Form.Font.Size := 0;
   Check('e voltam com a de antes', Before, Grid.VisibleRows);
-  Grid.TitleFont.Reset;
-  Grid.FixedColor := clDefault;
-  Grid.AlternateColor := clDefault;
-  Grid.AlternateRows := False;
+  Grid.Appearance.TitleFont.Reset;
+  Grid.Appearance.FixedColor := clDefault;
+  Grid.Appearance.AlternateColor := clDefault;
+  Grid.Appearance.AlternateRows := False;
   Query.Close;
   Source.DataSet := Old;
 end;

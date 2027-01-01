@@ -156,6 +156,8 @@ type
     procedure SetFont(AValue: TLMXFont);
     procedure SetParentFont(AValue: Boolean);
     procedure FontChanged(ASender: TObject);
+    // A que o controle recebe do pai
+    function InheritedFont: TLMXFontData;
     procedure SetOpacity(AValue: Double);
     function IsOpacityStored: Boolean;
     procedure SetVisible(AValue: Boolean);
@@ -608,7 +610,7 @@ begin
   FConstraints := TLMXConstraints.Create(@ConstraintsChanged);
   FBaseWidth := -1;
   FColor := clDefault;
-  FFont := TLMXFont.Create(@FontChanged);
+  FFont := TLMXFont.Create(@FontChanged, @InheritedFont);
   FParentFont := True;
   FParentShowHint := True;
   FVisible := True;
@@ -1084,19 +1086,20 @@ begin
   Invalidate;
 end;
 
-function TLMXControl.TextFont: TLMXFontData;
+function TLMXControl.InheritedFont: TLMXFontData;
 begin
   Result := LMXTextFont;
   if FParent <> nil then
     Result := FParent.TextFont
-  else if csDesigning in ComponentState then
-  begin
-    if DesignFont <> nil then
-      Result := DesignFont.Over(Result);
-  end
-  else
-    Exit(FFont.Over(Result));
-  if not FParentFont then
+  else if (csDesigning in ComponentState) and (DesignFont <> nil) then
+    Result := DesignFont.Over(Result);
+end;
+
+function TLMXControl.TextFont: TLMXFontData;
+begin
+  Result := InheritedFont;
+  // Um formulário não tem de quem receber
+  if not FParentFont or (FParent = nil) and not (csDesigning in ComponentState) then
     Result := FFont.Over(Result);
 end;
 
