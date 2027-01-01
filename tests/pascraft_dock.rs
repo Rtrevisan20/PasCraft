@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{Window, temp_dir};
-use eframe::egui::{Key, Modifiers, Pos2, pos2};
+use eframe::egui::{self, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, pos2};
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_layout::{Panel, Place, Region};
 use pascraft::model::pascraft_messages::{Message, Severity};
@@ -586,6 +586,110 @@ fn only_the_editor_and_back() {
     window.key_with(Key::F12, keys);
     assert_eq!(titles(&mut window), ["Projeto"]);
     assert_eq!(window.view.workspace.options.options.layout, before);
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// Seleciona várias mensagens com o mouse e o teclado, e copia.
+#[test]
+fn copies_many_messages() {
+    let folder = temp_dir("copiar mensagens");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+    window.view.workspace.messages.clear();
+    for name in ["alfa", "beta", "gama"] {
+        window.view.workspace.messages.push(Message::new(Severity::Hint, format!("Hint: {name}")));
+    }
+    let copied = |window: &mut Window| {
+        let output = window.frame_output(vec![Event::Copy]);
+        output.platform_output.commands.iter().find_map(|c| match c {
+            OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+    };
+    let click = |window: &mut Window, text: &str, modifiers: Modifiers| {
+        let pos = window.find_text(text).unwrap();
+        for pressed in [true, false] {
+            let button = PointerButton::Primary;
+            let click = Event::PointerButton { pos, button, pressed, modifiers };
+            window.frame(vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(pos), click]);
+        }
+        window.frame(vec![]);
+    };
+    window.frame(vec![]);
+    click(&mut window, "Hint: alfa", Modifiers::NONE);
+    assert_eq!(copied(&mut window).as_deref(), Some("Hint: alfa"));
+    click(&mut window, "Hint: gama", Modifiers::COMMAND);
+    assert_eq!(copied(&mut window).as_deref(), Some("Hint: alfa\r\nHint: gama"));
+    click(&mut window, "Hint: beta", Modifiers::NONE);
+    click(&mut window, "Hint: gama", Modifiers::SHIFT);
+    assert_eq!(copied(&mut window).as_deref(), Some("Hint: beta\r\nHint: gama"));
+
+    // Arrastando, de baixo para cima
+    let (from, to) = (window.find_text("Hint: gama").unwrap(), window.find_text("Hint: alfa").unwrap());
+    window.button(from, true);
+    window.frame(vec![Event::PointerMoved(from.lerp(to, 0.5))]);
+    window.frame(vec![Event::PointerMoved(to)]);
+    window.button(to, false);
+    assert_eq!(copied(&mut window).as_deref(), Some("Hint: alfa\r\nHint: beta\r\nHint: gama"));
+
+    click(&mut window, "Hint: beta", Modifiers::NONE);
+    window.key_with(Key::A, Modifiers::COMMAND);
+    assert_eq!(copied(&mut window).unwrap().lines().count(), 3);
+
+    // Outra compilação: a seleção de antes não vale para as mensagens novas
+    window.view.workspace.messages = vec![Message::new(Severity::Hint, "Hint: outra")];
+    window.frame(vec![]);
+    assert_eq!(copied(&mut window), None);
+
+    let pos = window.find_text("Hint: outra").unwrap();
+    window.right_click(pos);
+    let button = window.find_text("Copiar todas").unwrap();
+    window.frame(vec![Event::PointerMoved(button)]);
+    let press = |pressed| Event::PointerButton { pos: button, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    window.frame(vec![press(true)]);
+    let output = window.frame_output(vec![press(false)]);
+    let text = output.platform_output.commands.iter().any(|c| matches!(c, OutputCommand::CopyText(t) if t == "Hint: outra"));
+    assert!(text, "pelo botão direito");
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// Arrasta sem ter clicado antes, começando no texto, ao lado dele ou abaixo da última mensagem.
+#[test]
+fn drags_over_messages_from_anywhere() {
+    let folder = temp_dir("arrastar mensagens");
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), ProjectKind::Window));
+    window.settle();
+    let unit = folder.join("unit1.pas");
+    let mut wrong = Vec::new();
+    for (case, right, rows) in [("texto", 0.0, 3), ("ao lado", 400.0, 3), ("abaixo", 400.0, 2)] {
+        // Mensagens novas: nada selecionado, e o teclado fora da lista
+        let message = |i| Message { file: Some(unit.clone()), line: i, column: 1, ..Message::new(Severity::Hint, format!("{case} {i}")) };
+        window.view.workspace.messages = (1..=rows).map(message).collect();
+        window.frame(vec![]);
+        window.frame(vec![]);
+        let row = |window: &mut Window, i: usize| window.find_text(&format!("unit1.pas({i},1) {case} {i}")).unwrap();
+        let below = if case == "abaixo" { 25.0 } else { 0.0 };
+        let from = row(&mut window, rows) + egui::vec2(right, below);
+        let to = row(&mut window, 1) + egui::vec2(right, 0.0);
+        window.button(from, true);
+        for step in 1..=5 {
+            window.frame(vec![Event::PointerMoved(from.lerp(to, step as f32 / 5.0))]);
+        }
+        window.button(to, false);
+        let output = window.frame_output(vec![Event::Copy]);
+        let copied = output.platform_output.commands.iter().find_map(|c| match c {
+            OutputCommand::CopyText(text) => Some(text.lines().count()),
+            _ => None,
+        });
+        if copied != Some(rows) {
+            wrong.push((case, copied));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
     drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }

@@ -9,6 +9,7 @@ use super::pascraft_palette_view::{PasCraftPaletteView, Placing};
 use super::pascraft_format_view::PasCraftFormatView;
 use super::pascraft_use_unit_view::PasCraftUseUnitView;
 use super::pascraft_debug_view::PasCraftDebugView;
+use super::pascraft_messages_view::PasCraftMessagesView;
 use super::pascraft_designer_view::{ICON_NAMES, PasCraftDesignerView};
 use super::pascraft_edit_menu::{missing, text_items};
 use super::pascraft_editor_view::{EditorMarks, PasCraftEditorView};
@@ -80,6 +81,7 @@ pub struct PasCraftMainView {
     inspector: PasCraftInspectorView,
     structure: PasCraftStructureView,
     debug: PasCraftDebugView,
+    messages: PasCraftMessagesView,
     pub packages: PasCraftPackagesView,
     pub options: PasCraftOptionsView,
     pub new_project: PasCraftNewProjectView,
@@ -174,6 +176,7 @@ impl PasCraftMainView {
             inspector: PasCraftInspectorView::default(),
             structure: PasCraftStructureView::default(),
             debug: PasCraftDebugView::default(),
+            messages: PasCraftMessagesView::default(),
             packages: PasCraftPackagesView::default(),
             new_project: PasCraftNewProjectView::default(),
             new_unit: PasCraftNewUnitView::default(),
@@ -1158,7 +1161,7 @@ impl PasCraftMainView {
                 commands.extend(actions.into_iter().map(Command::Design));
             }
             Panel::Palette => self.palette(ui, commands),
-            Panel::Messages => self.messages(ui, commands),
+            Panel::Messages => self.messages.show(ui, &self.workspace, commands),
             Panel::Search => {
                 if let Some(results) = &self.workspace.search.results {
                     show_results(ui, results, commands);
@@ -1178,6 +1181,7 @@ impl PasCraftMainView {
         if ctx.viewport_id() == egui::ViewportId::ROOT {
             return; // sem janelas de verdade, o painel solto fica dentro da principal
         }
+        self.messages.take_keys(ctx, &self.workspace.messages);
         let keys = pressed(ctx, &self.workspace.options.options.shortcuts);
         let mut loose = Vec::new();
         if ctx.memory(|m| m.focused().is_none()) && !egui::Popup::is_any_open(ctx) {
@@ -1235,45 +1239,6 @@ impl PasCraftMainView {
         egui::CentralPanel::default()
             .frame(card().fill(theme::background()).inner_margin(1))
             .show(ui, |ui| self.center(ui, commands));
-    }
-
-    fn messages(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
-        egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-            for message in &self.workspace.messages {
-                let place = message.file.as_ref().map(|file| {
-                    let name = file.file_name().unwrap_or_default().to_string_lossy();
-                    format!("{name}({},{}) ", message.line, message.column)
-                });
-                let text = format!("{}{}", place.unwrap_or_default(), message.text);
-                let text = RichText::new(text).color(theme::severity_color(message.severity));
-                match &message.file {
-                    Some(file) => {
-                        let row = |ui: &mut Ui| {
-                            if ui.selectable_label(false, text).clicked() {
-                                commands.push(Command::GoTo {
-                                    file: file.clone(),
-                                    line: message.line,
-                                    column: message.column,
-                                });
-                            }
-                        };
-                        match self.workspace.fix_of(message) {
-                            Some(fix) => {
-                                let chosen = ui.horizontal(|ui| {
-                                    row(ui);
-                                    missing(ui, fix)
-                                });
-                                commands.extend(chosen.inner);
-                            }
-                            None => row(ui),
-                        }
-                    }
-                    None => {
-                        ui.label(text);
-                    }
-                }
-            }
-        });
     }
 
     fn status(&self, ui: &mut Ui, commands: &mut Vec<Command>) {
@@ -1692,6 +1657,7 @@ impl PasCraftMainView {
         self.options.shortcuts.capture(ui.ctx(), shortcuts);
         self.escape(ui.ctx());
         self.inspector.database.fields.take_keys(ui.ctx());
+        self.messages.take_keys(ui.ctx(), &self.workspace.messages);
         let shortcuts = &self.workspace.options.options.shortcuts;
         self.keys = pressed(ui.ctx(), shortcuts);
         self.keys.append(&mut self.menu_keys);

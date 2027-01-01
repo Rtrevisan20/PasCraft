@@ -47,6 +47,7 @@ do `pascraft.exe`. A variável
 | Botão direito em uma unit da lista | Renomear o arquivo e a unit no projeto todo, tirar a unit do projeto |
 | Ctrl+Shift+A | Procurar a unit de uma classe, rotina ou constante e pôr no `uses` |
 | "Pôr ... no uses", ao lado do erro no próprio código, no botão direito sobre o nome ou nas mensagens | Resolver um "Identifier not found" com a unit que falta |
+| Ctrl+clique, Shift+clique ou arrastar nas mensagens, e Ctrl+C. Ctrl+A seleciona todas, e o botão direito também copia | Copiar várias mensagens do compilador |
 | Ctrl+Shift+U | Organizar o `uses`, sem mudar o sentido do código |
 | Ctrl+/ | Comentar ou descomentar a linha, ou as linhas selecionadas |
 | Ctrl+Shift+K | Recolher ou abrir a rotina, como a caixa ao lado dos números das linhas |

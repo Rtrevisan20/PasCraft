@@ -404,3 +404,23 @@ fn converts_a_project_with_the_old_names() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// O LMX é compilado com o projeto, mas as dicas sobre o código dele não interessam a quem o usa.
+#[test]
+fn shows_only_the_hints_of_the_project() {
+    let dir = temp_dir("lmx dicas");
+    let mut window = window(&dir, ProjectKind::Lmx);
+    window.add("TLMXEdit", 40.0, 40.0);
+    window.run(Command::SaveAll { overwrite: false });
+    let unit = window.view.workspace.project.as_ref().unwrap().main.with_file_name("unit1.pas");
+    let source = std::fs::read_to_string(&unit).unwrap();
+    let source = source.replacen("implementation", "implementation\n\nprocedure Extra(Unused: Integer);\nbegin\nend;", 1);
+    std::fs::write(&unit, source).unwrap();
+    window.settle();
+    compile(&mut window);
+    let hints = window.view.workspace.messages.iter().filter(|m| m.severity == Severity::Hint);
+    let files: Vec<_> = hints.map(|m| m.file.as_ref().and_then(|f| f.file_name()).unwrap_or_default().to_owned()).collect();
+    assert!(!files.is_empty() && files.iter().all(|f| f == "unit1.pas"), "{files:?}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -93,6 +93,17 @@ fn read_message(line: &[u8], folder: &Path) -> Option<Message> {
     read(CONSOLE).filter(found).or_else(|| read(ANSI))
 }
 
+/// Uma dica sobre o código de um pacote, compilado junto com o projeto. Quem usa o pacote não tem o
+/// que fazer com ela. Os erros e os avisos dele continuam.
+fn is_package_hint(message: &Message, project: &Project, packages: &[PathBuf]) -> bool {
+    let plain = |path: &Path| path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let Some(file) = message.file.as_deref().filter(|_| message.severity == Severity::Hint) else { return false };
+    let folder = file.parent().map(plain);
+    let file = plain(file);
+    let ours = folder == Some(plain(project.folder())) || project.units.iter().any(|u| plain(u) == file);
+    !ours && packages.iter().any(|p| folder.as_ref() == Some(&plain(p)))
+}
+
 /// O que o FPC começou a fazer. Um arquivo vem sem a pasta quando está na do projeto.
 fn read_step(line: &[u8], folders: &[&Path]) -> Option<Step> {
     let find = |page| match Step::parse(&decode(line, page))? {
@@ -228,7 +239,9 @@ fn compile(
     let mut line = Vec::new();
     while output.read_until(b'\n', &mut line).map_err(|e| e.to_string())? > 0 {
         if let Some(message) = read_message(&line, project.folder()) {
-            send(BuildEvent::Message(message));
+            if !is_package_hint(&message, project, &packages.sources) {
+                send(BuildEvent::Message(message));
+            }
         } else if let Some(step) = read_step(&line, &sources) {
             send(BuildEvent::Step(step));
         }
