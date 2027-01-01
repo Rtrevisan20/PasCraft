@@ -60,8 +60,10 @@ fn clean(text: &str) -> String {
 
 /// Os comentários em XML do Delphi, como `<summary>` e `<param name="X">`, em texto comum.
 fn without_tags(text: &str) -> String {
+    // Uma quebra de linha no meio do texto não quer dizer nada: só as marcas separam
+    let text = text.replace('\n', " ");
     let mut result = String::new();
-    let mut rest = text;
+    let mut rest = text.as_str();
     while let Some(at) = rest.find('<') {
         result.push_str(&rest[..at]);
         rest = &rest[at..];
@@ -79,18 +81,14 @@ fn without_tags(text: &str) -> String {
             "returns" => result += "\nRetorna: ",
             "exception" => result += &format!("\nErro {value}: "),
             "see" | "seealso" | "paramref" | "typeparamref" => result += value,
-            "remarks" | "para" | "br" | "example" => result.push('\n'),
+            "summary" | "remarks" | "para" | "br" | "example" => result.push('\n'),
             _ => {}
         }
         rest = &rest[end + 1..];
     }
     result.push_str(rest);
-    // O texto de um <param> ou <returns> pode começar na linha de baixo
-    let mut joined = String::new();
-    for line in result.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        joined.push_str(line);
-        joined.push(if line.ends_with(':') { ' ' } else { '\n' });
-    }
+    let lines = result.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "));
+    let joined = lines.collect::<Vec<_>>().join("\n");
     [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&amp;", "&")]
         .iter()
         .fold(joined, |text, (from, to)| text.replace(from, to))
@@ -131,6 +129,7 @@ mod tests {
         let text = "/// <summary>\n///   Soma <c>A</c> e <paramref name=\"B\"/>, se A &lt; B\n/// </summary>\n\
                     /// <param name=\"A\">O primeiro</param>\n/// <returns>\n///   O total\n/// </returns>\nfunction S;";
         assert_eq!(above(text), "Soma A e B, se A < B\nA: O primeiro\nRetorna: O total");
+        assert_eq!(above("/// <summary>Uma frase\n/// em duas linhas</summary>\nx;"), "Uma frase em duas linhas");
         assert_eq!(above("// se A < B e B > 0\nx"), "se A < B e B > 0");
     }
 }

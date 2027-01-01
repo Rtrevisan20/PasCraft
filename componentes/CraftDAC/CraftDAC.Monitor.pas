@@ -27,13 +27,18 @@ const
   mkInternal = CraftDAC.Trace.mkInternal;
 
 type
-  // Para o programa não precisar de CraftDAC.Trace no uses
+  /// <summary>Um comando que foi para o banco: o texto, os valores, o tempo e o erro.</summary>
   TCDMonitorCommand = CraftDAC.Trace.TCDMonitorCommand;
+  /// <summary>O que foi: um comando, o começo ou o fim de uma transação, ou uma pergunta do próprio
+  /// SQLdb.</summary>
   TCDMonitorKind = CraftDAC.Trace.TCDMonitorKind;
+  /// <summary>Recebe cada comando que o TCDMonitor mostra.</summary>
   TCDMonitorEvent = procedure(Sender: TObject; const ACommand: TCDMonitorCommand) of object;
 
   { TCDMonitor }
 
+  /// <summary>Mostra o que o programa manda para o banco, com os valores e o tempo de cada comando.
+  /// Para achar só o que está lento, use MinTime. Para olhar depois, informe FileName.</summary>
   TCDMonitor = class(TCDCommandListener)
   private
     FActive, FBusy, FShowInternal, FShowTransactions, FShowValues: Boolean;
@@ -56,22 +61,31 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    /// <summary>Esvazia Lines. O arquivo de FileName não muda.</summary>
     procedure Clear;
-    // Os últimos comandos, um por linha
+    /// <summary>Os últimos comandos, um por linha. MaxLines diz quantos ficam.</summary>
     property Lines: TStrings read GetLines;
   published
+    /// <summary>Liga e desliga o acompanhamento. No designer nada é executado.</summary>
     property Active: Boolean read FActive write SetActive default True;
+    /// <summary>A conexão que é acompanhada.</summary>
     property Connection: TCDConnection read FConnection write SetConnection;
-    // Junta os comandos no fim deste arquivo
+    /// <summary>Junta os comandos no fim deste arquivo. Vazio não grava.</summary>
     property FileName: String read FFileName write SetFileName;
-    // Quantos comandos ficam em Lines
+    /// <summary>Quantos comandos ficam em Lines. Os mais antigos saem.</summary>
     property MaxLines: Integer read FMaxLines write FMaxLines default 1000;
-    // Só os que demoram pelo menos este tempo, em milésimos de segundo. Um erro aparece sempre
+    /// <summary>Mostra só os que demoram pelo menos este tempo, em milésimos de segundo. Um erro
+    /// aparece sempre.</summary>
     property MinTime: Integer read FMinTime write FMinTime default 0;
-    // As perguntas que o SQLdb faz sozinho, como quais são as chaves de uma tabela
+    /// <summary>Mostra também as perguntas que o SQLdb faz sozinho, como quais são as chaves de uma
+    /// tabela.</summary>
     property ShowInternal: Boolean read FShowInternal write FShowInternal default False;
+    /// <summary>Mostra também o começo e o fim das transações.</summary>
     property ShowTransactions: Boolean read FShowTransactions write FShowTransactions default True;
+    /// <summary>Mostra os valores dos parâmetros. Eles podem ter dados das pessoas, como nomes e
+    /// senhas.</summary>
     property ShowValues: Boolean read FShowValues write FShowValues default True;
+    /// <summary>Chamado a cada comando mostrado. ACommand.Text traz tudo em uma linha.</summary>
     property OnCommand: TCDMonitorEvent read FOnCommand write FOnCommand;
   end;
 

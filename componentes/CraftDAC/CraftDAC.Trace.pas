@@ -15,6 +15,8 @@ uses
   Classes, SysUtils, DB, sqldb;
 
 type
+  /// <summary>O que foi: um comando, o começo ou o fim de uma transação, ou uma pergunta do próprio
+  /// SQLdb.</summary>
   TCDMonitorKind = (
     mkCommand,
     mkStart, mkCommit, mkRollback, // de uma transação que o programa abriu
@@ -22,19 +24,24 @@ type
 
   { TCDMonitorCommand }
 
+  /// <summary>Um comando que foi para o banco: o texto, os valores, o tempo e o erro.</summary>
   TCDMonitorCommand = record
+    /// <summary>O que foi: mkCommand, mkStart, mkCommit, mkRollback ou mkInternal.</summary>
     Kind: TCDMonitorKind;
+    /// <summary>O texto do comando.</summary>
     SQL: String;
-    // Os valores dos parâmetros: id=1, nome='Ana'
+    /// <summary>Os valores dos parâmetros: id=1, nome='Ana'.</summary>
     Values: String;
-    // Lidos ou mudados. -1 quando o banco não diz
+    /// <summary>Quantos registros foram lidos ou mudados. -1 quando o banco não diz.</summary>
     Rows: Int64;
-    // Em milésimos de segundo
+    /// <summary>O tempo, em milésimos de segundo. Soma enviar o comando e trazer os
+    /// registros.</summary>
     Elapsed: Double;
-    // A mensagem do banco, ou vazio
+    /// <summary>A mensagem do banco, ou vazio se deu certo.</summary>
     Error: String;
+    /// <summary>Quando foi.</summary>
     When: TDateTime;
-    // Tudo em uma linha
+    /// <summary>Tudo em uma linha, para mostrar ou gravar.</summary>
     function Text: String;
   end;
 

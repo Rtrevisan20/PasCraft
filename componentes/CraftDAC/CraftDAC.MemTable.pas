@@ -19,7 +19,8 @@ uses
 type
   { TCDFieldDef }
 
-  // O texto é sempre UTF-8, e Size conta letras em vez de bytes
+  /// <summary>A definição de um campo do TCDMemTable. O texto é sempre UTF-8, e Size conta letras
+  /// em vez de bytes.</summary>
   TCDFieldDef = class(TFieldDef)
   public
     constructor Create(ACollection: TCollection); override;
@@ -50,6 +51,9 @@ type
 
   { TCDMemTable }
 
+  /// <summary>Uma tabela na memória, sem banco. Fechar esvazia, a menos que FileName diga onde
+  /// guardar os registros. Ela anota o que muda: ApplyUpdates grava no banco só isso, e
+  /// CancelUpdates desfaz.</summary>
   TCDMemTable = class(TBufDataset)
   private
     FDeleted: TFPList;
@@ -149,44 +153,64 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    { Troca os registros pelos de outra tabela ou consulta aberta, do jeito que ela está filtrada e
-      ordenada. Sem campos próprios, copia também os campos; com eles, preenche os de mesmo nome.
-      AAppend: junta aos registros que já existem.
-      Os registros copiados são os que já estão no banco; com AAppend, são novos para ApplyUpdates. }
+    /// <summary>Troca os registros pelos de outra tabela ou consulta aberta, do jeito que ela está
+    /// filtrada e ordenada. Sem campos próprios, copia também os campos; com eles, preenche os de
+    /// mesmo nome.</summary>
+    /// <param name="ASource">de onde copiar</param>
+    /// <param name="AAppend">junta aos registros que já existem, e eles contam como novos para
+    /// ApplyUpdates; sem ele, contam como já gravados no banco</param>
     procedure CopyFrom(ASource: TDataSet; AAppend: Boolean = False);
-    { Grava no banco só o que foi incluído, alterado e apagado, na tabela de um TCDQuery ou TCDTable:
-      o de UpdateQuery, se ATarget não vier. As tabelas ligadas a esta por MasterSource vão junto, cada
-      uma pela sua UpdateQuery, e os itens recebem o número que o banco deu ao pedido novo.
-      É tudo ou nada: com um erro, as mudanças continuam aqui, com o registro do erro selecionado.
-      Quem mudou o mesmo registro no banco é avisado como no TCDQuery, com OnConflict. Depois,
-      cada registro fica como o banco o gravou, com o número que ele deu. }
+    /// <summary>Grava no banco só o que foi incluído, alterado e apagado. É tudo ou nada: com um
+    /// erro, as mudanças continuam aqui, com o registro do erro selecionado. As tabelas ligadas a
+    /// esta por MasterSource vão junto, cada uma pela sua UpdateQuery, e os itens recebem o número
+    /// que o banco deu ao pedido novo. Quem mudou o mesmo registro no banco é avisado por
+    /// OnConflict, do TCDQuery. Depois, cada registro fica como o banco o gravou.</summary>
+    /// <param name="ATarget">o TCDQuery ou TCDTable da tabela do banco; sem ele, vale o de
+    /// UpdateQuery</param>
     procedure ApplyUpdates(ATarget: TDataSet = nil); reintroduce;
-    // Volta ao que era no último CopyFrom ou ApplyUpdates, com as ligadas a esta. Um registro
-    // apagado volta no fim
+    /// <summary>Desfaz as mudanças desde o último CopyFrom ou ApplyUpdates, também nas tabelas
+    /// ligadas a esta. Um registro apagado volta no fim.</summary>
     procedure CancelUpdates; override;
-    // O que ApplyUpdates faria com o registro atual: usInserted, usModified ou usUnmodified
+    /// <summary>O que ApplyUpdates faria com o registro atual: usInserted, usModified ou
+    /// usUnmodified.</summary>
     function UpdateStatus: TUpdateStatus; override;
-    // Apaga todos os registros, sem chamar os eventos de cada um, e esquece as mudanças
+    /// <summary>Apaga todos os registros, sem chamar os eventos de cada um, e esquece as mudanças.
+    /// A tabela fica aberta.</summary>
     procedure EmptyTable;
+    /// <summary>Troca os registros pelos de um arquivo gravado com SaveToFile, como no
+    /// CopyFrom.</summary>
     procedure LoadFromFile(const AFileName: String);
+    /// <summary>Grava os registros em um arquivo, também os que o filtro esconde. A tabela precisa
+    /// estar aberta. Se algo falhar no meio da gravação, o arquivo de antes continua
+    /// inteiro.</summary>
     procedure SaveToFile(const AFileName: String);
   published
+    /// <summary>Se a tabela está aberta. Fechar esvazia, a menos que FileName esteja
+    /// preenchido.</summary>
     property Active: Boolean read GetActive write ChooseActive default False;
-    // Como em "valor > 10 and nome = 'Ana'". Vale com Filtered ligado.
+    /// <summary>Os campos da tabela. No designer, use a janela de campos.</summary>
     property FieldDefs stored StoreFieldDefs;
+    /// <summary>Quais registros aparecem, como em valor &gt; 10 and nome = 'Ana'. Vale com Filtered
+    /// ligado.</summary>
     property Filter: String read FFilterText write SetFilter;
+    /// <summary>Liga o filtro escrito em Filter.</summary>
     property Filtered: Boolean read FWantFiltered write SetFiltered default False;
-    { Para mostrar só os registros da tabela principal, como os itens de um pedido. MasterFields são os
-      campos dela, como id, e DetailFields os que combinam com eles aqui, como pedido_id. Um registro
-      novo já nasce ligado, e apagar o da principal apaga os dela. }
+    /// <summary>A tabela principal, para mostrar só os registros dela, como os itens de um pedido.
+    /// Um registro novo já nasce ligado, e apagar o da principal apaga os daqui.</summary>
     property MasterSource: TDataSource read GetMasterSource write SetMasterSource;
+    /// <summary>Os campos da tabela principal que fazem a ligação, como id. Mais de um se separa
+    /// com ponto e vírgula.</summary>
     property MasterFields: String read FMasterFields write SetMasterFields;
+    /// <summary>Os campos daqui que combinam com os de MasterFields, na mesma ordem, como
+    /// pedido_id.</summary>
     property DetailFields: String read FDetailFields write SetDetailFields;
-    // O TCDQuery ou TCDTable que ApplyUpdates usa
+    /// <summary>O TCDQuery ou TCDTable que ApplyUpdates usa para gravar no banco.</summary>
     property UpdateQuery: TDataSet read FUpdateQuery write SetUpdateQuery;
-    // Onde os registros ficam: lidos ao abrir, se o arquivo existir, e gravados ao fechar
+    /// <summary>Onde os registros ficam guardados: lidos ao abrir, se o arquivo existir, e gravados
+    /// ao fechar.</summary>
     property FileName: String read FFileName write FFileName;
-    // A ordem: nomes separados por ponto e vírgula, com DESC para o maior primeiro
+    /// <summary>A ordem dos registros: nomes de campos separados por ponto e vírgula, com DESC para
+    /// o maior primeiro, como em nome;valor DESC.</summary>
     property IndexFieldNames: String read FOrder write SetOrder;
     // Os índices internos, que a ordem cria ao abrir: no formulário, atrapalhariam a abertura
     property IndexDefs stored False;

@@ -23,6 +23,8 @@ type
 
   { TCDTable }
 
+  /// <summary>Abre uma tabela, ou uma view, pelo nome, sem escrever SQL. Traz a tabela inteira: em
+  /// uma grande, use ServerFilter com ServerFiltered, que roda no banco, ou um TCDQuery.</summary>
   TCDTable = class(TCDQuery)
   private
     FDetailFields, FMasterFields, FTable: String;
@@ -40,13 +42,20 @@ type
     procedure ReplaceSQL(const ASQL: String); override;
     procedure DoOnNewRecord; override;
   published
-    // Pode vir com o esquema na frente: vendas.pedido
+    /// <summary>O nome da tabela ou da view. Pode vir com o esquema na frente:
+    /// vendas.pedido.</summary>
     property TableName: String read FTable write SetTable;
-    // Mais de um campo se separa com ";"
+    /// <summary>Os campos daqui que combinam com os de MasterFields, na mesma ordem. Mais de um se
+    /// separa com ponto e vírgula.</summary>
     property DetailFields: String read FDetailFields write SetDetailFields;
+    /// <summary>Os campos da tabela principal, a de MasterSource, que fazem a ligação. Mais de um
+    /// se separa com ponto e vírgula.</summary>
     property MasterFields: String read FMasterFields write SetMasterFields;
-    // Montados aqui, a partir das outras. O designer não mostra, e o formulário não guarda.
+    /// <summary>Montados aqui, a partir das outras propriedades. O designer não mostra, e o
+    /// formulário não guarda.</summary>
     property Params stored False;
+    /// <summary>Montado aqui, a partir de TableName. O designer não mostra, e o formulário não
+    /// guarda.</summary>
     property SQL stored False;
   end;
 

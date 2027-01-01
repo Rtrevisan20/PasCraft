@@ -14,6 +14,7 @@ type
 
   { TCDServerOptions }
 
+  /// <summary>As opções do PostgreSQL, do Firebird e do MySQL.</summary>
   TCDServerOptions = class(TPersistent)
   private
     FConnectTimeout, FLockTimeout: Integer;
@@ -22,11 +23,13 @@ type
     constructor Create;
     procedure Assign(Source: TPersistent); override;
   published
-    // Em segundos. O Firebird não tem este limite.
+    /// <summary>Quanto esperar para conectar, em segundos. O Firebird não tem este
+    /// limite.</summary>
     property ConnectTimeout: Integer read FConnectTimeout write FConnectTimeout default 15;
-    // Quanto esperar, em segundos, por um registro que outro programa está mudando
+    /// <summary>Quanto esperar, em segundos, por um registro que outro programa está
+    /// mudando.</summary>
     property LockTimeout: Integer read FLockTimeout write FLockTimeout default 10;
-    // Vazio procura ao lado do programa e no PATH
+    /// <summary>Onde está a DLL do banco. Vazio procura ao lado do programa e no PATH.</summary>
     property LibraryFile: String read FLibraryFile write FLibraryFile;
   end;
 

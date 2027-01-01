@@ -241,6 +241,7 @@ impl<'a> Analysis<'a> {
         let start = self.chain_start(at + 1);
         let (value, found) = self.evaluate(start, at + 1);
         if let Some(found) = found {
+            let found = self.overload_at(at, found);
             return target(&found.unit, found.symbol.place);
         }
         if let Value::Unit(unit) = value {
@@ -268,7 +269,7 @@ impl<'a> Analysis<'a> {
             None => {
                 let start = self.chain_start(at + 1);
                 match self.evaluate(start, at + 1) {
-                    (_, Some(found)) => found,
+                    (_, Some(found)) => self.overload_at(at, found),
                     (Value::Unit(unit), None) => {
                         let file = self.unit_target(&unit.name).ok()?.file;
                         return Some(unit_info(&unit.name, file));
@@ -315,6 +316,61 @@ impl<'a> Analysis<'a> {
             file: Some(file),
             line: symbol.place.line + 1,
         })
+    }
+
+    /// De várias rotinas com o mesmo nome, a que combina com os valores passados em `at`.
+    fn overload_at(&mut self, at: usize, found: Found) -> Found {
+        if !found.symbol.overload {
+            return found;
+        }
+        let same_name = |list: &[Arc<Symbol>], unit: &Arc<Unit>| -> Vec<Found> {
+            let list = list.iter().filter(|s| s.kind.is_routine() && same(&s.name, &found.symbol.name));
+            list.map(|symbol| Found { unit: unit.clone(), symbol: symbol.clone() }).collect()
+        };
+        let all: Vec<Found> = match owner_of(&found.unit, found.symbol.place) {
+            Some(name) => {
+                let Some(ty) = class_named(&found.unit, &name).map(|(symbol, _)| symbol.ty.clone()) else {
+                    return found;
+                };
+                let ty = Type { unit: found.unit.clone(), expr: ty, name };
+                let classes = self.ancestors(&ty);
+                classes.iter().flat_map(|(owner, s)| same_name(&s.members, &owner.unit)).collect()
+            }
+            None => same_name(&found.unit.symbols, &found.unit),
+        };
+        let (count, list_first) = self.arguments(at + 1);
+        let accepts = |f: &&Found| f.symbol.params.len() == count;
+        // Open([1, 2]) e Open('select...') têm um valor cada
+        let fits = |f: &&Found| {
+            let first = f.symbol.params.first();
+            first.is_none_or(|p| matches!(p.ty, TypeExpr::Array(_)) == list_first)
+        };
+        let chosen = all.iter().filter(accepts).find(fits).or_else(|| all.iter().find(accepts));
+        // Com menos valores, os últimos têm um padrão
+        let chosen = chosen.or_else(|| all.iter().find(|f| f.symbol.params.len() > count));
+        chosen.cloned().unwrap_or(found)
+    }
+
+    /// Quantos valores há entre os parênteses que abrem em `open`, e se o primeiro é uma lista.
+    fn arguments(&self, open: usize) -> (usize, bool) {
+        let tokens = &self.tokens;
+        if !tokens.get(open).is_some_and(|t| t.is("(")) {
+            return (0, false);
+        }
+        let end = matching(tokens, open, tokens.len());
+        if end == open + 1 {
+            return (0, false);
+        }
+        let (mut count, mut at) = (1, open + 1);
+        while at < end {
+            if tokens[at].is_any(&["(", "["]) {
+                at = matching(tokens, at, end);
+            } else if tokens[at].is(",") {
+                count += 1;
+            }
+            at += 1;
+        }
+        (count, tokens[open + 1].is("["))
     }
 
     /// O que é declarado exatamente neste lugar do código.
@@ -1554,6 +1610,60 @@ implementation procedure P(N: TNovo; B: TBase); begin X.|";
         for (mark, offset) in [("begin", 1), ("Faz A", 1), (":= ''", 4)] {
             assert_eq!(info(mark, offset), Default::default(), "{mark}");
         }
+    }
+
+    #[test]
+    fn picks_the_overload_that_was_called() {
+        let text = "unit U; interface type TBase = class\n// Nenhum\nprocedure Open; end;\nTX = class(TBase)\n\
+                    // Texto\nprocedure Open(const S: string); overload;\n\
+                    // Texto e valores\nprocedure Open(const S: string; const V: array of Variant); overload;\n\
+                    // Valores\nprocedure Open(const V: array of Variant); overload; end;\n\
+                    // Byte\nfunction F(A: Byte): Byte; overload;\n// Dois\nfunction F(A, B: Byte; C: Byte = 0): Byte; overload;\n\
+                    var X: TX; implementation begin CODE end.";
+        let comment = |code: &str| {
+            let text = text.replace("CODE", code);
+            let mut library = Library::default();
+            let (line, code) = text.lines().enumerate().last().unwrap();
+            let at = code.find("begin ").unwrap() + 6 + usize::from(code.contains("X.")) * 2;
+            Analysis::new(&mut library, Path::new("u.pas"), &text).info(Pos::new(line, at)).unwrap().comment
+        };
+        for (code, expected) in [
+            ("X.Open;", "Nenhum"), ("X.Open()", "Nenhum"), ("X.Open('a')", "Texto"), ("X.Open('a', [1, F(2, 3)])", "Texto e valores"),
+            ("X.Open([1, 2])", "Valores"), ("F(1)", "Byte"), ("F((1), F(2, 3))", "Dois"), ("F(1, 2, 3)", "Dois"),
+        ] {
+            assert_eq!(comment(code), expected, "{code}");
+        }
+    }
+
+    /// Tudo o que aparece no Inspetor, e os métodos que o programa chama, têm um resumo.
+    #[test]
+    fn craftdac_explains_itself() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes/CraftDAC");
+        let mut missing = Vec::new();
+        for (unit, classes) in [
+            ("DB", &["TCDQuery", "TCDConnection"][..]), ("MemTable", &["TCDMemTable"]), ("Table", &["TCDTable"]),
+            ("Script", &["TCDScript"]), ("Monitor", &["TCDMonitor"]), ("SQLite", &["TCDSQLiteOptions"]),
+            ("Servers", &["TCDServerOptions"]), ("Driver", &["ECDDatabaseError", "ECDConflictError"]),
+        ] {
+            let path = folder.join(format!("CraftDAC.{unit}.pas"));
+            let text = super::super::pascraft_files::read_text(&path).unwrap();
+            let unit = Library::default().parse(&path, &text, true).0;
+            let lines: Vec<&str> = text.split('\n').collect();
+            for name in classes {
+                let (class, parts) = class_named(&unit, name).unwrap();
+                let public = parts.members.iter().filter(|m| m.visibility == Visibility::Public);
+                let own = public.filter(|m| {
+                    let internal = ["Create", "Destroy", "Copy", "Assign", "IndexDefs", "IndexName", "MaxIndexesCount"];
+                    !internal.contains(&m.name.as_str())
+                });
+                for symbol in [class].into_iter().chain(own) {
+                    if comment_above(&lines, symbol.place.line).is_empty() {
+                        missing.push(format!("{name}.{}", symbol.name));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
     }
 
     #[test]

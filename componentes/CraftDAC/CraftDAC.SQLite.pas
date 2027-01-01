@@ -10,11 +10,13 @@ uses
   Classes, SysUtils, DB, sqldb, sqlite3conn, sqlite3dyn, CraftDAC.Driver, CraftDAC.Trace;
 
 type
-  // O jeito como o SQLite guarda o que ainda não foi confirmado
+  /// <summary>O jeito como o SQLite guarda o que ainda não foi confirmado. sjKeep deixa como o
+  /// arquivo já está.</summary>
   TCDSQLiteJournal = (sjKeep, sjDelete, sjWAL);
 
   { TCDSQLiteOptions }
 
+  /// <summary>As opções que só o SQLite tem.</summary>
   TCDSQLiteOptions = class(TPersistent)
   private
     FBusyTimeout: Integer;
@@ -25,15 +27,21 @@ type
     constructor Create;
     procedure Assign(Source: TPersistent); override;
   published
-    // Quanto esperar, em milissegundos, quando outro programa está gravando
+    /// <summary>Quanto esperar, em milésimos de segundo, quando outro programa está
+    /// gravando.</summary>
     property BusyTimeout: Integer read FBusyTimeout write FBusyTimeout default 5000;
-    // Desligado, um caminho digitado errado dá erro em vez de criar um banco vazio
+    /// <summary>Cria o arquivo do banco, se ele não existir. Desligado, um caminho digitado errado
+    /// dá erro em vez de criar um banco vazio.</summary>
     property CreateIfMissing: Boolean read FCreateIfMissing write FCreateIfMissing default False;
+    /// <summary>Confere as chaves estrangeiras. O SQLite, sozinho, não confere.</summary>
     property ForeignKeys: Boolean read FForeignKeys write FForeignKeys default True;
-    // sjKeep deixa como o arquivo já está
+    /// <summary>Como o SQLite guarda o que ainda não foi confirmado. sjKeep deixa como o arquivo já
+    /// está.</summary>
     property Journal: TCDSQLiteJournal read FJournal write FJournal default sjKeep;
-    // Vazio procura ao lado do programa, no Windows e no PATH
+    /// <summary>Onde está a DLL do SQLite. Vazio procura ao lado do programa, no Windows e no
+    /// PATH.</summary>
     property LibraryFile: String read FLibraryFile write FLibraryFile;
+    /// <summary>Abre o banco só para leitura.</summary>
     property ReadOnly: Boolean read FReadOnly write FReadOnly default False;
   end;
 

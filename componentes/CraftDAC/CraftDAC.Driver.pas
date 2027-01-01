@@ -17,6 +17,7 @@ uses
   Classes, SysUtils, DB, sqldb, CraftDAC.Trace;
 
 type
+  /// <summary>O tipo de um erro do banco, o mesmo em todos os bancos.</summary>
   TCDErrorKind = (
     ekUnknown,
     ekLibrary,      // a DLL do banco não foi encontrada
@@ -34,6 +35,7 @@ type
 
   { ECDDatabaseError }
 
+  /// <summary>Um erro do banco, com a mensagem em português e o tipo dele em Kind.</summary>
   ECDDatabaseError = class(EDatabaseError)
   private
     FKind: TCDErrorKind;
@@ -46,16 +48,21 @@ type
       const ANativeMessage: String = ''; const ASQL: String = ''; const ASQLState: String = '');
     // Para gerar o mesmo erro de novo, fora do lugar onde ele aconteceu
     function Copy: ECDDatabaseError; virtual;
+    /// <summary>O tipo do erro, como ekUniqueKey ou ekConnection. É o mesmo em todos os
+    /// bancos.</summary>
     property Kind: TCDErrorKind read FKind;
-    // O código e a mensagem do próprio banco. O código é 0 quando o erro não veio dele.
+    /// <summary>O código do próprio banco. 0 quando o erro não veio dele.</summary>
     property NativeCode: Integer read FNativeCode;
+    /// <summary>A mensagem do próprio banco, sem tradução.</summary>
     property NativeMessage: String read FNativeMessage;
+    /// <summary>O comando que falhou, ou vazio.</summary>
     property SQL: String read FSQL;
-    // O código padronizado de 5 letras, nos bancos que têm
+    /// <summary>O código padronizado de 5 letras, nos bancos que têm.</summary>
     property SQLState: String read FSQLState;
   end;
 
-  // Um campo que outra pessoa mudou: o que eu li, o que eu quero gravar e o que está no banco
+  /// <summary>Um campo que outra pessoa mudou: Original é o que eu li, Mine o que quero gravar e
+  /// Theirs o que está no banco.</summary>
   TCDFieldConflict = record
     FieldName: String;
     Original, Mine, Theirs: Variant;
@@ -65,6 +72,7 @@ type
 
   { ECDConflictError }
 
+  /// <summary>Outra pessoa mudou ou apagou o registro depois que ele foi lido.</summary>
   ECDConflictError = class(ECDDatabaseError)
   private
     FFields: TCDFieldConflicts;
@@ -73,7 +81,9 @@ type
     constructor Create(const ATable: String; const AFields: TCDFieldConflicts;
       ARecordDeleted: Boolean);
     function Copy: ECDDatabaseError; override;
+    /// <summary>Os campos que outra pessoa mudou.</summary>
     property Fields: TCDFieldConflicts read FFields;
+    /// <summary>A outra pessoa apagou o registro.</summary>
     property RecordDeleted: Boolean read FRecordDeleted;
   end;
 
@@ -113,10 +123,10 @@ type
       virtual; abstract;
   end;
 
-// O erro nas palavras de quem usa o programa
+/// <summary>O que um tipo de erro quer dizer, nas palavras de quem usa o programa.</summary>
 function CDExplain(AKind: TCDErrorKind): String;
 
-// Se o servidor respondeu, mas não aceitou o usuário ou a senha
+/// <summary>Se o servidor respondeu, mas não aceitou o usuário ou a senha.</summary>
 function CDPasswordRefused(E: ECDDatabaseError): Boolean;
 
 // Diz se há outro comando depois do primeiro. O SQLdb só executaria o primeiro, sem avisar.
@@ -127,7 +137,7 @@ function CDHasSecondCommand(const ASQL: String; ABackslash: Boolean = False): Bo
 function CDStartsWith(const ASQL: String; const AWords: array of String): Boolean;
 
 type
-  // Um comando de um script, e a linha onde ele começa
+  /// <summary>Um comando de um script, e a linha onde ele começa.</summary>
   TCDCommand = record
     SQL: String;
     Line: Integer;
@@ -135,8 +145,10 @@ type
 
   TCDCommands = array of TCDCommand;
 
-// Separa os comandos de um script. O corpo de um gatilho ou procedimento fica inteiro, e vale trocar
-// o fim de comando com DELIMITER, do MySQL, ou SET TERM, do Firebird.
+/// <summary>Separa os comandos de um script. O corpo de um gatilho ou procedimento fica inteiro, e
+/// vale trocar o fim de comando com DELIMITER, do MySQL, ou SET TERM, do Firebird.</summary>
+/// <param name="ABackslash">a barra invertida protege uma aspa dentro do texto, como no
+/// MySQL</param>
 function CDSplitScript(const ASQL: String; ABackslash: Boolean = False): TCDCommands;
 
 implementation

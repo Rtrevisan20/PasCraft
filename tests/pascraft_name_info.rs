@@ -13,6 +13,29 @@ implementation\n\nfunction Soma(A, B: Integer): Integer;\nbegin\n  Result := A +
 const MAIN: &str = "program demo;\n{$mode objfpc}{$H+}\nuses SysUtils, Tools;\nvar\n  // O resultado\n  Total: Integer;\n\
 begin\n  Total := Soma(1, 2);\n  WriteLn(IntToStr(Dobro(Total)));\nend.\n";
 
+/// O CraftDAC se explica, mesmo em um programa solto que só o acha pela biblioteca das Opções.
+#[test]
+fn shows_the_help_of_the_components() {
+    let dir = temp_dir("ajuda do CraftDAC");
+    let code = "program demo;\n{$mode objfpc}{$H+}\nuses CraftDAC.DB;\nvar\n  Q: TCDQuery;\nbegin\n  \
+                Q.Open('select 1 where 1 = :a', [1]);\n  Q.Open([1]);\nend.\n";
+    std::fs::write(dir.join("demo.lpr"), code).unwrap();
+    let mut window = Window::with_config(&dir.join("config"));
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes/CraftDAC");
+    window.view.workspace.options.options.library = vec![folder];
+    window.run(Command::Open(dir.join("demo.lpr")));
+    window.settle();
+    for (line, start) in [(6, "Abre a consulta com este SQL e os valores"), (7, "Abre a consulta com o SQL que já está")] {
+        let at = window.code_at(line, 5);
+        rest(&mut window, at);
+        let info = window.view.workspace.name_info.as_ref().and_then(|i| i.info.clone()).expect("informação");
+        assert!(info.comment.starts_with(start) && info.comment.contains("AValues: "), "{info:?}");
+        assert!(window.find_text(&info.comment).is_some());
+    }
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// O mouse vai até o ponto e fica parado.
 fn rest(window: &mut Window, at: Pos2) {
     window.frame(vec![Event::PointerMoved(at)]);

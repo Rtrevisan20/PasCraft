@@ -1427,6 +1427,12 @@ impl PasCraftWorkspace {
         }
     }
 
+    /// O projeto aberto ou, para um programa sozinho, o que vale para todos.
+    fn project_for(&self, path: &Path) -> Option<Project> {
+        let library = &self.options.options.library;
+        self.project.clone().or_else(|| Some(Project::for_program(path).with_library(library)))
+    }
+
     fn ask_at(&mut self, id: u64, cursor: Pos, question: Question) {
         let document = self.documents.iter().find(|d| d.id == id);
         let Some(document) = document.filter(|d| d.language == Language::Pascal) else {
@@ -1443,7 +1449,7 @@ impl PasCraftWorkspace {
             text: document.buffer.text(),
             cursor,
             question,
-            project: self.project.clone(),
+            project: self.project_for(&document.path),
             overlays: overlays.collect(),
         };
         self.assistant.ask(request);
@@ -1719,13 +1725,15 @@ impl PasCraftWorkspace {
             document.inactive.clear();
             return;
         }
+        let (id, path, text) = (document.id, document.path.clone(), document.buffer.text());
+        let project = self.project_for(&path);
         self.assistant.ask(Request {
-            document: document.id,
-            path: document.path.clone(),
-            text: document.buffer.text(),
+            document: id,
+            path,
+            text,
             cursor: Pos::default(),
             question: Question::Inactive,
-            project: self.project.clone(),
+            project,
             overlays: Vec::new(),
         });
     }

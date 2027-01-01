@@ -21,15 +21,24 @@ uses
   Classes, SysUtils, CraftDAC.Driver, CraftDAC.DB;
 
 type
-  // Antes de cada comando. AIndex começa em 1.
+  /// <summary>Chamado antes de cada comando.</summary>
+  /// <param name="ACommand">o comando e a linha dele</param>
+  /// <param name="AIndex">qual comando é, a partir de 1</param>
+  /// <param name="ACount">quantos são</param>
   TCDScriptProgressEvent = procedure(Sender: TObject; const ACommand: TCDCommand;
     AIndex, ACount: Integer) of object;
-  // AContinue começa falso: o script para e o erro segue para quem chamou Execute
+  /// <summary>Chamado quando um comando falha.</summary>
+  /// <param name="ACommand">o comando e a linha dele</param>
+  /// <param name="AContinue">começa falso: o script para, e o erro segue para quem chamou Execute.
+  /// Verdadeiro passa para o próximo</param>
   TCDScriptErrorEvent = procedure(Sender: TObject; const ACommand: TCDCommand;
     AError: ECDDatabaseError; var AContinue: Boolean) of object;
 
   { TCDScript }
 
+  /// <summary>Executa os vários comandos de um arquivo .sql, em ordem. Com UseTransaction é tudo ou
+  /// nada, menos onde o banco confirma sozinho: CREATE, ALTER e DROP no MySQL e no
+  /// Firebird.</summary>
   TCDScript = class(TComponent)
   private
     FConnection: TCDConnection;
@@ -51,17 +60,29 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    // Aceita UTF-8, UTF-16 e o ANSI do Windows
+    /// <summary>Lê o script de um arquivo para SQL. Aceita UTF-8, UTF-16 e o ANSI do
+    /// Windows.</summary>
     procedure LoadFromFile(const AFileName: String);
-    // Executa tudo e devolve quantos comandos deram certo
+    /// <summary>Executa todos os comandos de SQL. Abre a conexão, se preciso. Se já houver uma
+    /// transação aberta, roda dentro dela, e quem abriu é que confirma.</summary>
+    /// <returns>quantos comandos deram certo</returns>
     function Execute: Integer;
-    // A linha do comando que falhou por último, ou 0
+    /// <summary>A linha do comando que falhou por último, ou 0.</summary>
     property ErrorLine: Integer read FErrorLine;
   published
+    /// <summary>A conexão onde o script é executado.</summary>
     property Connection: TCDConnection read FConnection write SetConnection;
+    /// <summary>Os comandos, separados por ponto e vírgula. O corpo de um gatilho ou procedimento
+    /// fica inteiro, e vale trocar o fim de comando com DELIMITER, do MySQL, ou SET TERM, do
+    /// Firebird.</summary>
     property SQL: TStrings read FSQL write SetSQL;
+    /// <summary>Executa tudo em uma transação: se um comando falhar, os anteriores são desfeitos. O
+    /// MySQL e o Firebird confirmam na hora cada CREATE, ALTER e DROP.</summary>
     property UseTransaction: Boolean read FUseTransaction write FUseTransaction default True;
+    /// <summary>Chamado quando um comando falha, para escolher se o script continua. Sem ele, o
+    /// script para.</summary>
     property OnError: TCDScriptErrorEvent read FOnError write FOnError;
+    /// <summary>Chamado antes de cada comando, para mostrar o andamento.</summary>
     property OnProgress: TCDScriptProgressEvent read FOnProgress write FOnProgress;
   end;
 

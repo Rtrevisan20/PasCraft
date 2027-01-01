@@ -22,20 +22,26 @@ uses
   CraftDAC.Servers;
 
 type
-  // dkMySQL serve também para o MariaDB
+  /// <summary>O banco de uma conexão. dkMySQL serve também para o MariaDB.</summary>
   TCDDatabaseKind = (dkSQLite, dkPostgreSQL, dkFirebird, dkMySQL);
 
   TCDConnection = class;
+  /// <summary>Recebe o texto de cada comando que a conexão manda para o banco.</summary>
   TCDLogEvent = procedure(Sender: TObject; const ASQL: String) of object;
 
-  // caStop não grava nada e gera ECDConflictError. caKeepMine grava por cima.
-  // caKeepTheirs desiste da minha mudança e fica com o que está no banco.
+  /// <summary>O que fazer quando outra pessoa mudou o mesmo registro. caStop não grava nada e gera
+  /// ECDConflictError. caKeepMine grava por cima. caKeepTheirs desiste da minha mudança e fica com
+  /// o que está no banco.</summary>
   TCDConflictAction = (caStop, caKeepMine, caKeepTheirs);
+  /// <summary>Chamado ao gravar um registro que outra pessoa mudou. AConflict diz quais campos, e
+  /// AAction o que fazer.</summary>
   TCDConflictEvent = procedure(Sender: TObject; AConflict: ECDConflictError;
     var AAction: TCDConflictAction) of object;
 
   { TCDQuery }
 
+  /// <summary>Uma consulta: o SQL, os registros que ele traz e a gravação do que muda neles. Cada
+  /// Post já grava no banco, ou só em ApplyUpdates com CachedUpdates ligado.</summary>
   TCDQuery = class(TSQLQuery, ICDChangeTarget)
   private
     FCachedUpdates, FDetectConflicts, FSaved, FWantActive: Boolean;
@@ -97,40 +103,64 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    { Os valores vão para os parâmetros na ordem em que eles aparecem no SQL, e um nome repetido
-      conta uma vez só: Open('select * from x where a = :a and b > :b', [10, Date]). Podem ser
-      textos, números, datas, Null... Uma data em uma variável TDate chega como número: use TDateTime.
-      Sem o SQL, vale o que já está no componente. }
+    /// <summary>Abre a consulta com este SQL, que passa a ser o do componente.</summary>
     procedure Open(const ASQL: String); overload;
+    /// <summary>Abre a consulta com este SQL e os valores dos parâmetros: Open('select * from x
+    /// where a = :a and b &gt; :b', [10, 20]).</summary>
+    /// <param name="ASQL">o comando, com os parâmetros depois de dois-pontos</param>
+    /// <param name="AValues">os valores, na ordem em que os parâmetros aparecem; um nome repetido
+    /// conta uma vez só. Uma data em uma variável TDate chega como número: use TDateTime</param>
     procedure Open(const ASQL: String; const AValues: array of Variant); overload;
+    /// <summary>Abre a consulta com o SQL que já está no componente e estes valores para os
+    /// parâmetros.</summary>
+    /// <param name="AValues">os valores, na ordem em que os parâmetros aparecem no SQL</param>
     procedure Open(const AValues: array of Variant); overload;
+    /// <summary>Executa o SQL do componente, quando ele não traz registros: INSERT, UPDATE, DELETE,
+    /// CREATE... RowsAffected diz quantos mudaram.</summary>
     procedure ExecSQL; override; overload;
-    // Devolvem quantos registros o comando mudou
+    /// <summary>Executa este comando, que não traz registros.</summary>
+    /// <returns>quantos registros mudaram</returns>
     function ExecSQL(const ASQL: String): Integer; overload;
+    /// <summary>Executa este comando com os valores dos parâmetros: ExecSQL('delete from x where id
+    /// = :id', [10]).</summary>
+    /// <param name="AValues">os valores, na ordem em que os parâmetros aparecem; um nome repetido
+    /// conta uma vez só</param>
+    /// <returns>quantos registros mudaram</returns>
     function ExecSQL(const ASQL: String; const AValues: array of Variant): Integer; overload;
+    /// <summary>Executa o SQL que já está no componente com estes valores para os
+    /// parâmetros.</summary>
+    /// <param name="AValues">os valores, na ordem em que os parâmetros aparecem no SQL</param>
+    /// <returns>quantos registros mudaram</returns>
     function ExecSQL(const AValues: array of Variant): Integer; overload;
-    // Grava tudo o que está pendente, ou nada
+    /// <summary>Grava tudo o que está pendente, ou nada: se um registro falhar, todos continuam
+    /// pendentes. Usado com CachedUpdates ligado.</summary>
     procedure ApplyUpdates(MaxErrors: Integer); override;
   published
-    { No designer a escolha só fica guardada: a consulta abre com o programa. }
+    /// <summary>Se a consulta está aberta. No designer a escolha só fica guardada: ela abre com o
+    /// programa.</summary>
     property Active: Boolean read GetActive write ChooseActive default False;
-    // Ligado, as mudanças esperam por ApplyUpdates; desligado, cada Post e Delete já grava
+    /// <summary>Ligado, as mudanças esperam por ApplyUpdates. Desligado, cada Post e cada Delete já
+    /// grava no banco.</summary>
     property CachedUpdates: Boolean read FCachedUpdates write FCachedUpdates default False;
-    // Desligado, quem grava por último vence, sem aviso
+    /// <summary>Ao gravar, confere se outra pessoa mudou o registro depois que ele foi lido.
+    /// Desligado, quem grava por último vence, sem aviso.</summary>
     property DetectConflicts: Boolean read FDetectConflicts write FDetectConflicts default True;
+    /// <summary>Chamado quando outra pessoa mudou o registro que vai ser gravado, para escolher o
+    /// que fazer. Sem ele, a gravação para com ECDConflictError.</summary>
     property OnConflict: TCDConflictEvent read FOnConflict write FOnConflict;
+    /// <summary>A conexão onde o SQL é executado.</summary>
     property Connection: TCDConnection read FConnection write SetConnection;
-    { Só para uma consulta de detalhe: os parâmetros do SQL vêm do registro atual da principal.
-      Para mostrar esta consulta em uma grade, use DataSet do TDataSource. }
+    /// <summary>Só para uma consulta de detalhe: os parâmetros do SQL vêm do registro atual da
+    /// principal. Para mostrar esta consulta em uma grade, use DataSet do TDataSource.</summary>
     property MasterSource: TDataSource read GetMasterSource write SetMasterSource;
-    // O mesmo que MasterSource, com o nome que se confunde com a ligação da grade. O designer não
-    // mostra, e o formulário só guarda o outro.
+    /// <summary>O mesmo que MasterSource, com o nome que se confunde com a ligação da grade.
+    /// Prefira MasterSource: o designer não mostra este, e o formulário não o guarda.</summary>
     property DataSource stored False;
   end;
 
   { TCDCommandListener }
 
-  // Quem acompanha os comandos de uma conexão, como o TCDMonitor
+  /// <summary>Quem acompanha os comandos de uma conexão, como o TCDMonitor.</summary>
   TCDCommandListener = class(TComponent)
   protected
     procedure CommandDone(const ACommand: TCDMonitorCommand); virtual; abstract;
@@ -138,6 +168,8 @@ type
 
   { TCDConnection }
 
+  /// <summary>A conexão com o banco. Fora de uma transação, cada comando é confirmado na hora. É
+  /// usada por uma thread de cada vez, com as suas consultas.</summary>
   TCDConnection = class(TComponent)
   private
     FDatabase: TCDDatabaseKind;
@@ -180,44 +212,83 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    /// <summary>Abre a conexão. Se já estiver aberta, não faz nada.</summary>
     procedure Open;
-    // Desfaz a transação que estiver aberta. Nunca confirma sozinho.
+    /// <summary>Fecha a conexão. Uma transação aberta é desfeita, e nunca confirmada
+    /// sozinha.</summary>
     procedure Close;
-    // Pergunta ao banco se ele ainda responde
+    /// <summary>Pergunta ao banco se ele ainda responde. Não abre a conexão.</summary>
+    /// <returns>falso se ela está fechada ou se o servidor não respondeu</returns>
     function Ping: Boolean;
-    // O nome entre as aspas deste banco. Assim ele precisa estar igual ao do banco.
+    /// <summary>O nome de uma tabela ou de um campo entre as aspas deste banco. Entre aspas, ele
+    /// precisa estar escrito igual ao do banco.</summary>
     function QuoteName(const AName: String): String;
-    // As tabelas e os campos, como o banco os escreve
+    /// <summary>Põe em AList as tabelas do banco, como ele as escreve. Abre a conexão, se
+    /// preciso.</summary>
     procedure GetTableNames(AList: TStrings);
+    /// <summary>Põe em AList os campos de uma tabela, como o banco os escreve. Abre a conexão, se
+    /// preciso.</summary>
     procedure GetFieldNames(const ATable: String; AList: TStrings);
-    // Executa um comando e devolve quantos registros ele mudou
+    /// <summary>Executa um comando que não traz registros, sem precisar de um TCDQuery. Abre a
+    /// conexão, se preciso. Aqui não há parâmetros: dois-pontos são só texto.</summary>
+    /// <returns>quantos registros mudaram</returns>
     function Execute(const ASQL: String): Integer; overload;
-    // Com os valores dos parâmetros, como no ExecSQL do TCDQuery
+    /// <summary>Executa um comando com os valores dos parâmetros: Execute('delete from x where id =
+    /// :id', [10]).</summary>
+    /// <param name="AValues">os valores, na ordem em que os parâmetros aparecem; um nome repetido
+    /// conta uma vez só</param>
+    /// <returns>quantos registros mudaram</returns>
     function Execute(const ASQL: String; const AValues: array of Variant): Integer; overload;
+    /// <summary>Começa uma transação: nada é confirmado até o Commit. Dentro de outra, marca um
+    /// ponto de retorno. Abre a conexão, se preciso.</summary>
     procedure StartTransaction;
+    /// <summary>Confirma a transação. Dentro de outra, só fecha o ponto de retorno: quem confirma é
+    /// o Commit de fora. Se falhar, a transação continua aberta. Sem transação, gera um
+    /// erro.</summary>
     procedure Commit;
+    /// <summary>Desfaz a transação ou, dentro de outra, volta ao ponto de retorno. Sem transação,
+    /// gera um erro.</summary>
     procedure Rollback;
+    /// <summary>Se há uma transação aberta com StartTransaction.</summary>
     function InTransaction: Boolean;
+    /// <summary>Passa a avisar este componente de cada comando. O TCDMonitor faz isso
+    /// sozinho.</summary>
     procedure AddListener(AListener: TCDCommandListener);
+    /// <summary>Para de avisar este componente.</summary>
     procedure RemoveListener(AListener: TCDCommandListener);
-    // 0 fora de uma transação, 1 dentro dela, 2 ou mais nos pontos de retorno
+    /// <summary>Quantas transações estão abertas, uma dentro da outra: 0 fora de uma, 1 dentro
+    /// dela, 2 ou mais nos pontos de retorno.</summary>
     property TransactionLevel: Integer read FLevel;
   published
+    /// <summary>Qual é o banco. Só muda com a conexão fechada.</summary>
     property Database: TCDDatabaseKind read FDatabase write SetDatabase default dkSQLite;
+    /// <summary>O nome do banco no servidor ou, no SQLite e no Firebird, o arquivo. Só muda com a
+    /// conexão fechada.</summary>
     property DatabaseName: String read FSettings.DatabaseName write SetDatabaseName;
+    /// <summary>O endereço do servidor, como localhost ou 192.168.0.10. O SQLite não usa.</summary>
     property HostName: String read FSettings.HostName write SetHostName;
+    /// <summary>A porta do servidor. 0 usa a porta padrão do banco.</summary>
     property Port: Integer read FSettings.Port write SetPort default 0;
+    /// <summary>O usuário do banco. O SQLite não usa.</summary>
     property UserName: String read FSettings.UserName write SetUserName;
-    // Só vai para o formulário com SavePassword ligado, e em texto aberto
+    /// <summary>A senha do banco. Só vai para o formulário com SavePassword ligado, e em texto
+    /// aberto.</summary>
     property Password: String read FSettings.Password write SetPassword stored FSavePassword;
+    /// <summary>Guarda a senha no formulário, em texto aberto: quem tiver o programa ou o código
+    /// consegue ler. Desligado, o programa precisa informar Password antes de abrir.</summary>
     property SavePassword: Boolean read FSavePassword write FSavePassword default False;
+    /// <summary>As opções que só o SQLite tem.</summary>
     property SQLite: TCDSQLiteOptions read FSQLite write SetSQLite;
-    // Para PostgreSQL, Firebird e MySQL
+    /// <summary>As opções do PostgreSQL, do Firebird e do MySQL.</summary>
     property Server: TCDServerOptions read FServer write SetServer;
-    // No designer só fica anotado: abrir a conexão ali é sempre um pedido à parte
+    /// <summary>Se a conexão está aberta. No designer só fica anotado: ela abre com o
+    /// programa.</summary>
     property Connected: Boolean read GetConnected write SetConnected default False;
-    // O servidor parou de responder. Feche e abra de novo para voltar a usar.
+    /// <summary>Chamado quando o servidor para de responder. Feche e abra de novo para voltar a
+    /// usar.</summary>
     property OnConnectionLost: TNotifyEvent read FOnConnectionLost write FOnConnectionLost;
+    /// <summary>Recebe o texto de cada comando. Para ver também os valores e o tempo, use um
+    /// TCDMonitor.</summary>
     property OnLog: TCDLogEvent read FOnLog write SetOnLog;
   end;
 
