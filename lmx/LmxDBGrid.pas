@@ -6,8 +6,8 @@ unit LmxDBGrid;
   A grade do LMX, que mostra as linhas de uma tabela ou consulta. Fica em uma unit à parte: um
   programa sem banco de dados não carrega a DB.
 
-  Por enquanto só mostra. As linhas na tela são as que o TDataLink guarda: a grade não copia os
-  dados, e anda nelas mudando o registro atual.
+  As linhas na tela são as que o TDataLink guarda: a grade não copia os dados, e anda nelas
+  mudando o registro atual. Quem grava a linha é a própria tabela, ao sair dela.
 }
 
 interface
@@ -39,7 +39,7 @@ type
     property Title: String read FTitle write SetTitle;
     /// <summary>A largura em pontos. Zero: escolhida pelo tamanho do campo.</summary>
     property Width: Integer read FWidth write SetWidth default 0;
-    /// <summary>A coluna não poderá ser mudada na grade. A edição ainda não existe.</summary>
+    /// <summary>A coluna só mostra: não se muda na grade.</summary>
     property ReadOnly: Boolean read FReadOnly write FReadOnly default False;
   end;
 
@@ -66,6 +66,19 @@ type
     procedure DataSetScrolled(ADistance: Integer); override;
     procedure LayoutChanged; override;
     procedure RecordChanged(AField: TField); override;
+    procedure EditingChanged; override;
+    procedure UpdateData; override;
+  end;
+
+  { O campo de texto que aparece na célula }
+  TLmxCellEdit = class(TLmxEdit)
+  private
+    FGrid: TLmxDBGrid;
+  public
+    procedure KeyDown(AKey: TLmxKey; AExtend: Boolean); override;
+    procedure KeyText(const AText: UnicodeString); override;
+    function KeyTab(ABack: Boolean): Boolean; override;
+    procedure FocusLeft; override;
   end;
 
   TLmxGridDrag = (ldNone, ldColumn, ldVertical, ldHorizontal);
@@ -91,6 +104,11 @@ type
     FDragColumn: Integer;
     FDragFrom: Single;      // onde o mouse pegou, a partir da borda da coluna ou da barra
     FRecNo, FCount: Integer; // zero: a tabela não sabe
+    FReadOnly, FConfirmDelete: Boolean;
+    FEditor: TLmxCellEdit;
+    FEditing: Boolean;       // a célula selecionada está aberta
+    FChanged: Boolean;       // e o texto dela ainda não foi para o campo
+    FStarting: Boolean;      // a tabela está entrando em edição
     function GetDataSource: TDataSource;
     procedure SetColumns(AValue: TLmxColumns);
     procedure SetDataSource(AValue: TDataSource);
@@ -115,6 +133,20 @@ type
     procedure HorizontalBar(out ABar, AThumb: TLmxRect);
     procedure PaintCell(const ACanvas: ILmxCanvas; AField: TField; const ACell: TLmxRect);
     procedure PaintHint(const ACanvas: ILmxCanvas);
+    function Accepts(const AText: UnicodeString): Boolean;
+    function CanChange: Boolean;
+    function CanEdit(AIndex: Integer): Boolean;
+    function StartEdit: Boolean;
+    function OpenEditor: Boolean;
+    procedure PlaceEditor;
+    procedure EditorChanged(ASender: TObject);
+    procedure CommitEditor;
+    procedure HideEditor;
+    procedure CloseEditor;
+    procedure RowsChanged;
+    procedure ToggleCheck;
+    procedure InsertRow;
+    procedure DeleteRow;
   protected
     procedure Loaded; override;
     procedure Notification(AComponent: TComponent; AOperation: TOperation); override;
@@ -130,6 +162,9 @@ type
     function MouseWheel(ASteps: Integer): Boolean; override;
     function CursorAt(AX, AY: Single): TLmxCursor; override;
     procedure KeyDown(AKey: TLmxKey; AExtend: Boolean); override;
+    procedure KeyText(const AText: UnicodeString); override;
+    /// <summary>Uma célula está aberta para digitar.</summary>
+    property Editing: Boolean read FEditing;
     /// <summary>Quantas linhas cabem na tela.</summary>
     function VisibleRows: Integer;
     /// <summary>Quantas colunas a grade mostra, as de Columns ou as dos campos.</summary>
@@ -143,6 +178,10 @@ type
     property Columns: TLmxColumns read FColumns write SetColumns;
     /// <summary>De onde vêm as linhas: um TDataSource ligado à tabela ou à consulta.</summary>
     property DataSource: TDataSource read GetDataSource write SetDataSource;
+    /// <summary>A grade só mostra: não muda, não insere e não exclui linhas.</summary>
+    property ReadOnly: Boolean read FReadOnly write FReadOnly default False;
+    /// <summary>Pergunta antes de excluir a linha com Ctrl+Delete.</summary>
+    property ConfirmDelete: Boolean read FConfirmDelete write FConfirmDelete default True;
   end;
 
 /// <summary>O texto de um campo como a grade o mostra. Um texto longo (memo) vem inteiro.</summary>
@@ -187,6 +226,21 @@ begin
     Result := AField.AsString
   else
     Result := AField.DisplayText;
+end;
+
+{ Mostrado com a caixa de marcar }
+function IsCheck(AField: TField): Boolean;
+begin
+  Result := (AField <> nil) and (AField.DataType = ftBoolean) and not Assigned(AField.OnGetText);
+end;
+
+function CheckBox(const ACell: TLmxRect): TLmxRect;
+var
+  X, Y: Single;
+begin
+  X := Round((ACell.Left + ACell.Right) / 2) - 7;
+  Y := Round((ACell.Top + ACell.Bottom) / 2) - 7;
+  Result := LmxRect(X, Y, X + 14, Y + 14);
 end;
 
 { TLmxColumn }
@@ -268,12 +322,12 @@ end;
 
 procedure TLmxGridLink.DataSetChanged;
 begin
-  FGrid.ReadPosition;
+  FGrid.RowsChanged;
 end;
 
 procedure TLmxGridLink.DataSetScrolled(ADistance: Integer);
 begin
-  FGrid.ReadPosition;
+  FGrid.RowsChanged;
 end;
 
 procedure TLmxGridLink.LayoutChanged;
@@ -286,6 +340,61 @@ begin
   FGrid.Invalidate;
 end;
 
+procedure TLmxGridLink.EditingChanged;
+begin
+  FGrid.RowsChanged;
+end;
+
+{ A tabela vai gravar, e quer o que ainda está sendo digitado }
+procedure TLmxGridLink.UpdateData;
+begin
+  FGrid.CommitEditor;
+end;
+
+{ TLmxCellEdit }
+
+procedure TLmxCellEdit.KeyDown(AKey: TLmxKey; AExtend: Boolean);
+begin
+  case AKey of
+    lkEnter: FGrid.CloseEditor;
+    lkEscape: FGrid.HideEditor;
+    lkUp, lkDown, lkPageUp, lkPageDown:
+    begin
+      FGrid.CloseEditor;
+      FGrid.KeyDown(AKey, AExtend);
+    end;
+  else
+    inherited KeyDown(AKey, AExtend);
+  end;
+end;
+
+procedure TLmxCellEdit.KeyText(const AText: UnicodeString);
+begin
+  // Em um número só entram algarismos e sinais
+  if FGrid.Accepts(AText) then
+    inherited KeyText(AText);
+end;
+
+function TLmxCellEdit.KeyTab(ABack: Boolean): Boolean;
+var
+  Column: Integer;
+begin
+  Result := True;
+  FGrid.CloseEditor;
+  Column := FGrid.SelectedColumn;
+  if ABack then
+    FGrid.SelectedColumn := Column - 1
+  else
+    FGrid.SelectedColumn := Column + 1;
+  if FGrid.SelectedColumn <> Column then
+    FGrid.OpenEditor;
+end;
+
+procedure TLmxCellEdit.FocusLeft;
+begin
+  FGrid.CloseEditor;
+end;
+
 { TLmxDBGrid }
 
 constructor TLmxDBGrid.Create(AOwner: TComponent);
@@ -293,6 +402,7 @@ begin
   FColumns := TLmxColumns.Create(Self, TLmxColumn);
   FLink := TLmxGridLink.Create;
   FLink.FGrid := Self;
+  FConfirmDelete := True;
   inherited Create(AOwner);
   SetBounds(0, 0, 400, 220);
 end;
@@ -301,7 +411,9 @@ destructor TLmxDBGrid.Destroy;
 begin
   // Solta a tabela antes: fechar a ligação não pode desenhar uma grade pela metade
   Destroying;
+  FEditing := False;
   FLink.DataSource := nil;
+  FreeAndNil(FEditor);
   inherited Destroy;
   FreeAndNil(FLink);
   FreeAndNil(FColumns);
@@ -406,6 +518,8 @@ var
 begin
   if (FLink = nil) or ([csLoading, csDestroying] * ComponentState <> []) then
     Exit;
+  // O campo da célula aberta pode não existir mais
+  HideEditor;
   Old := FShown;
   FShown := nil;
   Data := nil;
@@ -457,6 +571,7 @@ begin
     Exit;
   UpdateRows;
   SetScrollX(FScrollX);
+  PlaceEditor;
 end;
 
 function TLmxDBGrid.TotalWidth: Integer;
@@ -512,6 +627,7 @@ end;
 procedure TLmxDBGrid.SetScrollX(AValue: Integer);
 begin
   FScrollX := EnsureRange(AValue, 0, Max(TotalWidth - ViewWidth, 0));
+  PlaceEditor;
   Invalidate;
 end;
 
@@ -531,6 +647,7 @@ end;
 
 procedure TLmxDBGrid.SetSelectedColumn(AValue: Integer);
 begin
+  CloseEditor;
   FColumn := EnsureRange(AValue, 0, Max(High(FShown), 0));
   ScrollToColumn;
   Invalidate;
@@ -538,7 +655,16 @@ end;
 
 procedure TLmxDBGrid.MoveRows(ACount: Integer);
 begin
-  if FLink.Active and (ACount <> 0) then
+  if not FLink.Active or (ACount = 0) then
+    Exit;
+  // Uma linha nova sem nada digitado some, e a de baixo toma o lugar dela
+  if (FLink.DataSet.State = dsInsert) and not FLink.DataSet.Modified and not FChanged then
+  begin
+    FLink.DataSet.Cancel;
+    if ACount > 0 then
+      Dec(ACount);
+  end;
+  if ACount <> 0 then
     FLink.DataSet.MoveBy(ACount);
 end;
 
@@ -619,8 +745,9 @@ procedure TLmxDBGrid.MouseDown(AX, AY: Single; AExtend: Boolean);
   end;
 
 var
-  Bar, Thumb: TLmxRect;
+  Bar, Thumb, Box: TLmxRect;
   I, Row: Integer;
+  Hit: Boolean;
 begin
   FDragColumn := BorderAt(AX, AY);
   if FDragColumn >= 0 then
@@ -668,14 +795,24 @@ begin
   Row := Trunc(AY - Border - HeaderHeight) div RowHeight;
   if Row >= FLink.RecordCount then
     Exit;
+  Hit := False;
   for I := 0 to High(FShown) do
     if (AX - Border + FScrollX >= ColumnLeft(I))
       and (AX - Border + FScrollX < ColumnLeft(I) + FShown[I].Width) then
     begin
+      Box := LmxRect(AX, AY, AX, AY);
+      if IsCheck(FShown[I].Field) then
+        Box := LmxInflate(CheckBox(LmxRect(Border - FScrollX + ColumnLeft(I), Border + HeaderHeight
+          + Row * RowHeight, Border - FScrollX + ColumnLeft(I) + FShown[I].Width, Border
+          + HeaderHeight + (Row + 1) * RowHeight - 1)), 3, 3);
+      Hit := Inside(Box);
       SelectedColumn := I;
       Break;
     end;
   MoveRows(Row - FLink.ActiveRecord);
+  // Gravar a linha anterior pode ter mudado a ordem delas
+  if Hit and (Row = FLink.ActiveRecord) then
+    ToggleCheck;
 end;
 
 procedure TLmxDBGrid.MouseMove(AX, AY: Single);
@@ -739,26 +876,235 @@ begin
     lkCopy:
       if (SelectedField <> nil) and not FLink.DataSet.IsEmpty and (Host <> nil) then
         Host.CopyText(UTF8Decode(LmxFieldText(SelectedField)));
+    lkEnter, lkF2: OpenEditor;
+    lkInsert: InsertRow;
+    lkDeleteRow: DeleteRow;
+    lkEscape:
+      if FLink.Active and (FLink.DataSet.State in dsEditModes) then
+        FLink.DataSet.Cancel;
   end;
+end;
+
+procedure TLmxDBGrid.KeyText(const AText: UnicodeString);
+begin
+  if IsCheck(SelectedField) then
+  begin
+    if AText = ' ' then
+      ToggleCheck;
+  end
+  // O texto antigo está todo selecionado: o que se digita entra no lugar dele
+  else if CanEdit(FColumn) and Accepts(AText) and OpenEditor then
+    FEditor.KeyText(AText);
+end;
+
+{ O campo selecionado recebe esta letra }
+function TLmxDBGrid.Accepts(const AText: UnicodeString): Boolean;
+begin
+  Result := (SelectedField <> nil) and (AText <> '');
+  if Result then
+    if (Length(AText) = 1) and (Ord(AText[1]) < 128) then
+      Result := SelectedField.IsValidChar(Chr(Ord(AText[1])))
+    else
+      Result := not (SelectedField is TNumericField);
+end;
+
+{ A linha atual pode ser mudada, excluída ou ganhar outra }
+function TLmxDBGrid.CanChange: Boolean;
+begin
+  Result := not FReadOnly and not (csDesigning in ComponentState) and FLink.Active
+    and FLink.DataSet.CanModify;
+end;
+
+function TLmxDBGrid.CanEdit(AIndex: Integer): Boolean;
+var
+  Field: TField;
+begin
+  Result := False;
+  if not CanChange or (FLink.RecordCount = 0) or (AIndex < 0) or (AIndex > High(FShown)) then
+    Exit;
+  if not (FLink.DataSet.State in dsEditModes) and not DataSource.AutoEdit then
+    Exit;
+  if (FShown[AIndex].Column <> nil) and FShown[AIndex].Column.ReadOnly then
+    Exit;
+  Field := FShown[AIndex].Field;
+  if (Field = nil) or not Field.CanModify or (Field.DataType in [ftAutoInc, ftBytes, ftVarBytes]) then
+    Exit;
+  Result := not Field.IsBlob or (Field.DataType in [ftMemo, ftWideMemo, ftFmtMemo]);
+end;
+
+{ A tabela entra em edição. Ela pode buscar a linha de novo, e isso não fecha a célula }
+function TLmxDBGrid.StartEdit: Boolean;
+begin
+  FStarting := True;
+  try
+    Result := FLink.Edit;
+  finally
+    FStarting := False;
+  end;
+end;
+
+function TLmxDBGrid.OpenEditor: Boolean;
+var
+  Text: String;
+begin
+  Result := False;
+  if FEditing or (Host = nil) or not CanEdit(FColumn) or IsCheck(SelectedField) then
+    Exit;
+  Text := SelectedField.Text;
+  if SelectedField.IsBlob then
+    Text := SelectedField.AsString;
+  // A célula tem uma linha só, e estragaria um texto com várias
+  if (Pos(#10, Text) > 0) or (Pos(#13, Text) > 0) then
+    Exit;
+  if FEditor = nil then
+  begin
+    FEditor := TLmxCellEdit.Create(nil);
+    FEditor.FGrid := Self;
+    FEditor.FRadius := 2;
+    FEditor.OnChange := @EditorChanged;
+  end;
+  FEditor.MaxLength := 0;
+  if SelectedField is TStringField then
+    FEditor.MaxLength := SelectedField.Size;
+  FEditor.Text := Text;
+  ScrollToColumn;
+  FChanged := False;
+  FEditing := True;
+  PlaceEditor;
+  FEditor.Parent := Self;
+  Host.Focus(FEditor);
+  FEditor.KeyDown(lkAll, False);
+  Result := True;
+end;
+
+procedure TLmxDBGrid.PlaceEditor;
+var
+  First, Last: Integer;
+begin
+  if not FEditing or (FColumn > High(FShown)) then
+    Exit;
+  First := ColumnLeft(FColumn) - FScrollX;
+  Last := Min(First + FShown[FColumn].Width, ViewWidth);
+  First := Max(First, 0);
+  FEditor.SetBounds(Border + First, Border + HeaderHeight + FLink.ActiveRecord * RowHeight,
+    Max(Last - First, MinWidth), RowHeight);
+end;
+
+{ A primeira mudança põe a tabela em edição, e não só abrir a célula }
+procedure TLmxDBGrid.EditorChanged(ASender: TObject);
+begin
+  if not FEditing then
+    Exit;
+  FChanged := True;
+  if FLink.DataSet.State in dsEditModes then
+    Exit;
+  try
+    if not StartEdit then
+      HideEditor;
+  except
+    HideEditor;
+    raise;
+  end;
+end;
+
+{ Passa o que foi digitado para o campo. Com um valor errado, a célula continua aberta }
+procedure TLmxDBGrid.CommitEditor;
+var
+  Field: TField;
+  Own: Boolean;
+begin
+  if not FEditing or not FChanged then
+    Exit;
+  Field := SelectedField;
+  // Um aviso do próprio programa chega como ele o escreveu
+  Own := Assigned(Field.OnSetText) or Assigned(Field.OnValidate) or Assigned(Field.OnChange);
+  try
+    if Field.IsBlob then
+      Field.AsString := FEditor.Text
+    else
+      Field.Text := FEditor.Text;
+  except
+    on E: Exception do
+      if not Own and ((E is EConvertError) or (E is EDatabaseError)) then
+        raise EDatabaseError.CreateFmt('O valor "%s" não serve para %s.'#13#10'%s',
+          [FEditor.Text, FShown[FColumn].Title, E.Message])
+      else
+        raise;
+  end;
+  FChanged := False;
+end;
+
+procedure TLmxDBGrid.HideEditor;
+begin
+  if not FEditing then
+    Exit;
+  FEditing := False;
+  FChanged := False;
+  if (Host <> nil) and (Host.Focused = FEditor) then
+    Host.Focus(Self);
+  FEditor.Parent := nil;
+  Invalidate;
+end;
+
+procedure TLmxDBGrid.CloseEditor;
+begin
+  CommitEditor;
+  HideEditor;
+end;
+
+{ A tabela andou, gravou, cancelou ou leu de novo }
+procedure TLmxDBGrid.RowsChanged;
+begin
+  ReadPosition;
+  if not FEditing or FStarting then
+    Exit;
+  if FLink.Active and (FLink.DataSet.State in dsEditModes) then
+    PlaceEditor
+  else
+    HideEditor;
+end;
+
+procedure TLmxDBGrid.ToggleCheck;
+var
+  Field: TField;
+begin
+  Field := SelectedField;
+  if IsCheck(Field) and CanEdit(FColumn) and StartEdit then
+    Field.AsBoolean := Field.IsNull or not Field.AsBoolean;
+end;
+
+procedure TLmxDBGrid.InsertRow;
+begin
+  if CanChange then
+    FLink.DataSet.Insert;
+end;
+
+procedure TLmxDBGrid.DeleteRow;
+begin
+  if not CanChange or (FLink.RecordCount = 0) then
+    Exit;
+  // Uma linha que ainda não foi gravada só some
+  if FLink.DataSet.State = dsInsert then
+    FLink.DataSet.Cancel
+  else if not FConfirmDelete or (Host = nil) or Host.Confirm('Excluir esta linha?') then
+    FLink.DataSet.Delete;
 end;
 
 procedure TLmxDBGrid.PaintCell(const ACanvas: ILmxCanvas; AField: TField; const ACell: TLmxRect);
 var
   Text: String;
-  X, Y, Room, Ascent, Descent: Single;
+  X, Room, Ascent, Descent: Single;
   Box: TLmxRect;
 begin
-  if (AField.DataType = ftBoolean) and not Assigned(AField.OnGetText) then
+  if IsCheck(AField) then
   begin
     if AField.IsNull then
       Exit;
-    X := Round((ACell.Left + ACell.Right) / 2) - 7;
-    Y := Round((ACell.Top + ACell.Bottom) / 2) - 7;
-    Box := LmxRect(X, Y, X + 14, Y + 14);
+    Box := CheckBox(ACell);
     if AField.AsBoolean then
     begin
       ACanvas.FillRound(Box, 3, Accent);
-      ACanvas.DrawText(#$E2#$9C#$93, X + 2, Y + 11, LmxFont('Segoe UI Symbol', 11), $FFFFFFFF);
+      ACanvas.DrawText(#$E2#$9C#$93, Box.Left + 2, Box.Top + 11, LmxFont('Segoe UI Symbol', 11), $FFFFFFFF);
     end
     else
       ACanvas.StrokeRound(Box, 3, 1, LineColor);
@@ -804,7 +1150,7 @@ var
   Title: String;
 begin
   Shape := LmxRect(0, 0, Width, Height);
-  Focused := (Host <> nil) and (Host.Focused = Self);
+  Focused := FEditing or (Host <> nil) and (Host.Focused = Self);
   ACanvas.FillRound(Shape, 4, $FFFFFFFF);
   ACanvas.Save;
   ACanvas.ClipRect(LmxInflate(Shape, -Border, -Border));

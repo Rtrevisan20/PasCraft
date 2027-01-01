@@ -24,13 +24,15 @@ type
     function CaretShown: Boolean;
     procedure CopyText(const AText: UnicodeString);
     function PasteText: UnicodeString;
+    function Confirm(const AText: String): Boolean;
     // Medir texto fora do desenho, para achar a letra debaixo do mouse
     function Measure: ILmxCanvas;
   end;
 
-  // lkFirst e lkLast: Ctrl+Home e Ctrl+End
+  // lkFirst e lkLast: Ctrl+Home e Ctrl+End. lkDeleteRow: Ctrl+Delete
   TLmxKey = (lkLeft, lkRight, lkHome, lkEnd, lkBack, lkDelete, lkEnter, lkAll, lkCopy, lkCut,
-    lkPaste, lkUp, lkDown, lkPageUp, lkPageDown, lkFirst, lkLast);
+    lkPaste, lkUp, lkDown, lkPageUp, lkPageDown, lkFirst, lkLast, lkInsert, lkDeleteRow, lkEscape,
+    lkF2);
 
   TLmxCursor = (lcArrow, lcSizeWE);
 
@@ -89,6 +91,10 @@ type
     function CursorAt(AX, AY: Single): TLmxCursor; virtual;
     procedure KeyDown(AKey: TLmxKey; AExtend: Boolean); virtual;
     procedure KeyText(const AText: UnicodeString); virtual;
+    // Falso: o Tab passa para o próximo controle
+    function KeyTab(ABack: Boolean): Boolean; virtual;
+    // O foco vai para outro controle. Uma exceção aqui o segura neste
+    procedure FocusLeft; virtual;
     property Parent: TLmxControl read FParent write SetParent;
     property Children[AIndex: Integer]: TLmxControl read GetChild;
   published
@@ -154,6 +160,7 @@ type
     FCaret, FAnchor: Integer; // letras antes do cursor e da outra ponta da seleção
     FScroll: Single;
     FSelecting: Boolean;
+    FMaxLength: Integer;
     FOnChange: TNotifyEvent;
     function GetText: String;
     procedure SetText(const AValue: String);
@@ -164,6 +171,7 @@ type
     procedure Replace(const AText: UnicodeString);
     function GetSelected: UnicodeString;
   protected
+    FRadius: Single;
     procedure Paint(const ACanvas: ILmxCanvas); override;
   public
     constructor Create(AOwner: TComponent); override;
@@ -175,6 +183,8 @@ type
     procedure KeyText(const AText: UnicodeString); override;
     property Selected: UnicodeString read GetSelected;
     property Caret: Integer read FCaret;
+    // Quantas letras se pode digitar. Zero: sem limite
+    property MaxLength: Integer read FMaxLength write FMaxLength;
   published
     property Text: String read GetText write SetText;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
@@ -456,6 +466,15 @@ procedure TLmxControl.KeyText(const AText: UnicodeString);
 begin
 end;
 
+function TLmxControl.KeyTab(ABack: Boolean): Boolean;
+begin
+  Result := False;
+end;
+
+procedure TLmxControl.FocusLeft;
+begin
+end;
+
 { TLmxPanel }
 
 constructor TLmxPanel.Create(AOwner: TComponent);
@@ -583,6 +602,7 @@ end;
 constructor TLmxEdit.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
+  FRadius := 6;
   SetBounds(0, 0, 200, 32);
 end;
 
@@ -663,14 +683,26 @@ end;
 
 procedure TLmxEdit.Replace(const AText: UnicodeString);
 var
-  First: Integer;
+  First, Room: Integer;
+  Added: UnicodeString;
 begin
   First := FCaret;
   if FAnchor < First then
     First := FAnchor;
   Delete(FText, First + 1, Abs(FCaret - FAnchor));
-  Insert(AText, FText, First + 1);
-  MoveTo(First + Length(AText), False);
+  Added := AText;
+  Room := FMaxLength - Length(FText);
+  if (FMaxLength > 0) and (Length(Added) > Room) then
+  begin
+    if Room < 0 then
+      Room := 0;
+    // Um símbolo de duas partes não entra pela metade
+    if (Room > 0) and (Ord(Added[Room]) >= $D800) and (Ord(Added[Room]) <= $DBFF) then
+      Dec(Room);
+    SetLength(Added, Room);
+  end;
+  Insert(Added, FText, First + 1);
+  MoveTo(First + Length(Added), False);
   if Assigned(FOnChange) then
     FOnChange(Self);
 end;
@@ -702,7 +734,7 @@ begin
     lkRight: MoveTo(Next(FCaret, 1), AExtend);
     lkHome, lkFirst: MoveTo(0, AExtend);
     lkEnd, lkLast: MoveTo(Length(FText), AExtend);
-    lkBack, lkDelete:
+    lkBack, lkDelete, lkDeleteRow:
     begin
       if FCaret = FAnchor then
         if AKey = lkBack then
@@ -751,11 +783,11 @@ var
 begin
   Focused := (Host <> nil) and (Host.Focused = Self);
   Shape := LmxRect(0, 0, Width, Height);
-  ACanvas.FillRound(Shape, 6, $FFFFFFFF);
+  ACanvas.FillRound(Shape, FRadius, $FFFFFFFF);
   if Focused then
-    ACanvas.StrokeRound(Shape, 6, 2, Accent)
+    ACanvas.StrokeRound(Shape, FRadius, 2, Accent)
   else
-    ACanvas.StrokeRound(Shape, 6, 1, LineColor);
+    ACanvas.StrokeRound(Shape, FRadius, 1, LineColor);
 
   Position := WidthTo(ACanvas, FCaret);
   Visible := Width - 2 * Padding;

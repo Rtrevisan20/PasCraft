@@ -73,10 +73,10 @@
          rotinas de mesmo nome (`overload`), escolhe pela quantidade de valores passados. O CraftDAC tem um `<summary>`
          em tudo o que o programa usa.
 16. **Componentes nativos do LMX.** Hoje há painel, rótulo, campo de texto e botão. A ordem depois da grade ainda pode mudar:
-    1. **Grade ligada a dados (`TLmxDBGrid`). Falta editar.** Mostra as linhas de um `TDataSource`, com rolagem, teclado,
+    1. **Grade ligada a dados (`TLmxDBGrid`). Pronta.** Mostra e edita as linhas de um `TDataSource`, com rolagem, teclado,
        mouse, largura das colunas mudada com o mouse, caixas de marcar e textos cortados com "…". As
-       colunas são escolhidas no designer: campo, título, largura e só leitura. Falta digitar na
-       célula, incluir e apagar linhas. Depois: ordenar pelo título, filtro e totais. Com ela, o texto do LMX
+       colunas são escolhidas no designer: campo, título, largura e só leitura. Digita na
+       célula, inclui e exclui linhas, e grava a linha ao sair dela. Depois: escolher em uma lista ou calendário, ordenar pelo título, filtro e totais. Com ela, o texto do LMX
        passou a mostrar emojis e letras que a fonte não tem.
     2. **Campo de texto completo:** o que faltar ao atual, como máscara, texto de ajuda e várias linhas, e a ligação com um campo da tabela.
     3. **Caixa de número:** inteiro, decimal e dinheiro. Põe os pontos enquanto a pessoa digita, aceita limites e nunca arredonda nem corta sem avisar.

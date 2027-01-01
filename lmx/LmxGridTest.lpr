@@ -6,12 +6,13 @@ program LmxGridTest;
 
 {
   Confere a grade e o texto do LMX em uma janela fora da tela, e grava em PNG o que apareceu.
-  Uso: LmxGridTest pasta. Usa o SQLite do Windows, na memória.
+  Uso: LmxGridTest pasta. Usa o SQLite do Windows, na memória, e também o PostgreSQL da variável
+  PASCRAFT_PG, se ela existir (a mesma do TesteServidores).
 }
 
 uses
   Windows, Messages, SysUtils, Classes, Math, DB, FPImage, FPWritePNG, CraftDAC.DB,
-  CraftDAC.MemTable, LmxCanvas, LmxCanvasSkia, LmxControls, LmxForms, LmxDBGrid;
+  CraftDAC.Driver, CraftDAC.MemTable, CraftDAC.Table, LmxCanvas, LmxCanvasSkia, LmxControls, LmxForms, LmxDBGrid;
 
 const
   Grin = #$F0#$9F#$98#$80;
@@ -371,6 +372,367 @@ begin
   Check('sem a tabela', 0, Grid.ShownColumns);
 end;
 
+procedure TypeText(const AText: String);
+var
+  Typed: UnicodeString;
+  I: Integer;
+begin
+  Typed := UTF8Decode(AText);
+  for I := 1 to Length(Typed) do
+    SendMessageW(Form.Handle, WM_CHAR, Ord(Typed[I]), 1);
+end;
+
+{ O que está gravado no banco, e não o que a consulta mostra }
+function Stored(const ASQL: String): String;
+var
+  Other: TCDQuery;
+begin
+  Other := TCDQuery.Create(nil);
+  try
+    Other.Connection := Connection;
+    Other.SQL.Text := ASQL;
+    Other.Open;
+    Result := Other.Fields[0].AsString;
+  finally
+    Other.Free;
+  end;
+end;
+
+var
+  Answer: WPARAM;
+  Asked: Integer = 0;
+  Seen: Boolean;
+
+{ Responde à pergunta, que para o programa até alguém clicar }
+procedure AnswerBox(AWindow: HWND; AMessage: UINT; AId: UINT_PTR; ATime: DWORD); stdcall;
+var
+  Box: HWND;
+begin
+  Box := GetLastActivePopup(Form.Handle);
+  if (Box = 0) or (Box = Form.Handle) then
+    Exit;
+  // Insiste até ela fechar: a primeira resposta pode chegar antes de a janela estar pronta
+  Seen := True;
+  PostMessageW(Box, WM_COMMAND, Answer, 0);
+end;
+
+procedure DeleteAnswering(AAnswer: WPARAM);
+begin
+  Answer := AAnswer;
+  Seen := False;
+  SetTimer(Form.Handle, 77, 30, @AnswerBox);
+  Press(VK_DELETE, True);
+  KillTimer(Form.Handle, 77);
+  Inc(Asked, Ord(Seen));
+end;
+
+procedure Click(AX, AY: Integer);
+begin
+  Drag(AX, AY, AX, AY);
+end;
+
+{ Os mesmos passos em uma consulta e em uma tabela na memória }
+procedure TestEdit(AData: TDataSet; const AName: String);
+var
+  Edit: TLmxEdit;
+  Count: Integer;
+
+  procedure GoTo_(AId: Integer; const AField: String);
+  var
+    I: Integer;
+  begin
+    AData.Locate('id', AId, []);
+    for I := 0 to Grid.ShownColumns - 1 do
+    begin
+      Grid.SelectedColumn := I;
+      if Grid.SelectedField.FieldName = AField then
+        Exit;
+    end;
+  end;
+
+  function Value(const AField: String): String;
+  begin
+    Result := AData.FieldByName(AField).AsString;
+  end;
+
+begin
+  WriteLn('--- ', AName);
+  Grid := TLmxDBGrid.Create(Form);
+  Grid.Parent := Form;
+  Grid.SetBounds(10, 10, 560, 300);
+  Edit := TLmxEdit.Create(Form);
+  Edit.Parent := Form;
+  Edit.SetBounds(10, 330, 100, 32);
+  Source := TDataSource.Create(Form);
+  Source.DataSet := AData;
+  AData.Open;
+  Grid.DataSource := Source;
+  Form.FocusControl(Grid);
+
+  GoTo_(5, 'nome');
+  Press(VK_F2);
+  Check('F2 abre a célula', Grid.Editing);
+  Check('abrir não mexe na tabela', AData.State = dsBrowse);
+  Paint;
+  Press(VK_ESCAPE);
+  Check('Esc fecha', not Grid.Editing);
+  Check('e o foco volta', (Form as ILmxHost).Focused = Grid);
+
+  Press(VK_RETURN);
+  TypeText('José ' + Grin);
+  Check('digitar põe a tabela em edição', AData.State = dsEdit);
+  SavePng('grade-editando-' + AName + '.png');
+  Press(VK_RETURN);
+  Check('Enter fecha', not Grid.Editing);
+  Check('e passa o texto', 'José ' + Grin, Value('nome'));
+  Paint;
+  Check('a linha ainda não foi gravada', AData.State = dsEdit);
+  Press(VK_DOWN);
+  Check('descer grava a linha', AData.State = dsBrowse);
+  Check('e anda uma', 6, Id);
+  Press(VK_UP);
+  Check('o texto ficou', 'José ' + Grin, Value('nome'));
+
+  TypeText('Maria');
+  Press(VK_DOWN);
+  Check('digitar abre, e descer grava', 6, Id);
+  Press(VK_UP);
+  Check('o texto digitado direto', 'Maria', Value('nome'));
+  TypeText('Errado');
+  Press(VK_ESCAPE);
+  Press(VK_ESCAPE);
+  Check('Esc duas vezes desfaz a linha', AData.State = dsBrowse);
+  Check('e o texto volta', 'Maria', Value('nome'));
+
+  TypeText('Ana');
+  AData.Next;
+  AData.Prior;
+  Check('andar por código também grava', 'Ana', Value('nome'));
+  Check('e fecha a célula', not Grid.Editing);
+  TypeText('Bia');
+  AData.Cancel;
+  Check('cancelar por código fecha', not Grid.Editing);
+  Check('e não grava', 'Ana', Value('nome'));
+  TypeText('Caio');
+  Wheel(-120);
+  Wheel(120);
+  AData.Locate('id', 5, []);
+  Check('a roda grava', 'Caio', Value('nome'));
+  Press(VK_F2);
+  Press(VK_TAB);
+  Check('Tab vai para a outra coluna', 'saldo', Grid.SelectedField.FieldName);
+  Check('já aberta', Grid.Editing);
+  TypeText('x');
+  Check('letra não entra em número', AData.State = dsBrowse);
+  TypeText('12' + DefaultFormatSettings.DecimalSeparator + '5');
+  Form.FocusControl(Edit);
+  Check('sair da grade fecha a célula', not Grid.Editing);
+  Check('e o foco vai', (Form as ILmxHost).Focused = Edit);
+  Check('com o valor', Abs(AData.FieldByName('saldo').AsFloat - 12.5) < 0.001);
+  AData.Post;
+  Press(VK_TAB);
+
+  Form.FocusControl(Grid);
+  GoTo_(5, 'saldo');
+  TypeText('--');
+  Press(VK_DOWN);
+  Check('valor errado segura na célula', Grid.Editing);
+  Check('e na linha', 5, Id);
+  Click(50, 345);
+  Check('clicar fora também não sai', (Form as ILmxHost).Focused <> Edit);
+  Press(VK_ESCAPE);
+  Press(VK_ESCAPE);
+  Check('Esc desfaz o valor errado', Abs(AData.FieldByName('saldo').AsFloat - 12.5) < 0.001);
+  Press(VK_F2);
+  Press(VK_DELETE);
+  Press(VK_RETURN);
+  Check('número vazio é nulo', AData.FieldByName('saldo').IsNull);
+  AData.Post;
+
+  GoTo_(5, 'ativo');
+  Check('marcado', AData.FieldByName('ativo').AsBoolean);
+  TypeText(' ');
+  Check('espaço desmarca', not AData.FieldByName('ativo').AsBoolean);
+  Check('sem abrir a célula', not Grid.Editing);
+  Press(VK_DOWN);
+  Press(VK_UP);
+  Check('e fica gravado', not AData.FieldByName('ativo').AsBoolean);
+  GoTo_(3, 'ativo');
+  TypeText(' ');
+  Check('nulo passa a marcado', AData.FieldByName('ativo').AsBoolean);
+  AData.Post;
+
+  GoTo_(5, 'obs');
+  Press(VK_F2);
+  Check('texto com várias linhas não abre', not Grid.Editing);
+
+  AData.First;
+  GoTo_(5, 'nome');
+  Count := AData.RecordCount;
+  Press(VK_INSERT);
+  Check('Insert põe uma linha', AData.State = dsInsert);
+  Paint;
+  Press(VK_DOWN);
+  Check('vazia, ela some', AData.State = dsBrowse);
+  Check('e volta para a de baixo', 5, Id);
+  Check('sem gravar nada', Count, AData.RecordCount);
+  Press(VK_INSERT);
+  Grid.SelectedColumn := 0;
+  TypeText('9001');
+  Check('o número automático não se digita', (AData.FieldByName('id').DataType = ftAutoInc)
+    <> Grid.Editing);
+  // No PostgreSQL ele é um inteiro comum, e quem recusa é o banco
+  if Grid.Editing then
+    Press(VK_ESCAPE);
+  Press(VK_RIGHT);
+  TypeText('Nova');
+  Press(VK_TAB);
+  TypeText('7');
+  Press(VK_UP);
+  Check('a linha nova foi gravada', AData.State = dsBrowse);
+  Check('e conta', Count + 1, AData.RecordCount);
+  Check('com o nome', AData.Locate('nome', 'Nova', []));
+  Check('e o saldo', 7, AData.FieldByName('saldo').AsInteger);
+
+  Grid.ReadOnly := True;
+  Press(VK_F2);
+  TypeText('z');
+  Press(VK_INSERT);
+  DeleteAnswering(IDYES);
+  Check('somente leitura não muda nada', (AData.State = dsBrowse) and not Grid.Editing);
+  Check('nem pergunta', 0, Asked);
+  Grid.ReadOnly := False;
+  DeleteAnswering(IDNO);
+  Check('Ctrl+Delete pergunta', 1, Asked);
+  Check('Não deixa a linha', Count + 1, AData.RecordCount);
+  DeleteAnswering(IDYES);
+  Check('perguntou de novo', 2, Asked);
+  Check('Sim exclui', Count, AData.RecordCount);
+  Asked := 0;
+  Press(VK_INSERT);
+  Press(VK_DELETE, True);
+  Check('linha nova sai sem perguntar', Count, AData.RecordCount);
+
+  GoTo_(5, 'nome');
+  Source.AutoEdit := False;
+  TypeText('z');
+  Check('sem AutoEdit não abre', not Grid.Editing);
+  Source.AutoEdit := True;
+  AData.FieldByName('nome').ReadOnly := True;
+  TypeText('z');
+  Check('campo só de leitura não abre', not Grid.Editing);
+  AData.FieldByName('nome').ReadOnly := False;
+  Press(VK_F2);
+  TypeText(StringOfChar('a', 60));
+  Press(VK_RETURN);
+  Check('o tamanho do campo limita', 40, Length(Value('nome')));
+  AData.Cancel;
+
+  Grid.Columns.Add.FieldName := 'nome';
+  Grid.Columns[0].ReadOnly := True;
+  TypeText('z');
+  Check('coluna só de leitura não abre', not Grid.Editing);
+  Grid.Columns[0].ReadOnly := False;
+  Grid.Columns.Add.FieldName := 'ativo';
+  Grid.Columns[1].Width := 60;
+  Grid.Columns[0].Width := 120;
+  AData.First;
+  Count := Ord(AData.FieldByName('ativo').AsBoolean);
+  Click(1 + 120 + 30, Header + 13);
+  Check('clicar na caixa muda', 1 - Count, Ord(AData.FieldByName('ativo').AsBoolean));
+  Click(1 + 120 + 6, Header + 13);
+  Check('ao lado dela, não', 1 - Count, Ord(AData.FieldByName('ativo').AsBoolean));
+  AData.Cancel;
+
+  // Fechar e apagar com a célula aberta
+  Grid.SelectedColumn := 0;
+  TypeText('abc');
+  AData.Close;
+  Check('fechar a tabela fecha a célula', not Grid.Editing);
+  Paint;
+  AData.Open;
+  TypeText('abc');
+  Grid.Free;
+  Check('apagar a grade solta o foco', (Form as ILmxHost).Focused = nil);
+  AData.Cancel;
+  Press(VK_DOWN);
+  Click(50, 345);
+  Edit.Free;
+  Source.Free;
+  Paint;
+end;
+
+procedure TestEditing;
+var
+  Memory: TCDMemTable;
+begin
+  Grid.Free;
+  Source.Free;
+  Query.Close;
+  TestEdit(Query, 'consulta');
+  Check('no banco: o nome', 'Caio', Stored('select nome from cliente where id = 5'));
+  Check('no banco: o saldo nulo', '', Stored('select saldo from cliente where id = 5'));
+  Check('no banco: as linhas', '500', Stored('select count(*) from cliente'));
+  Query.Close;
+  Connection.Execute('update cliente set ativo = true where id = 5');
+  Connection.Execute('update cliente set ativo = null where id = 3');
+  Memory := TCDMemTable.Create(Form);
+  Query.Open;
+  Memory.CopyFrom(Query);
+  Query.Close;
+  TestEdit(Memory, 'memoria');
+  Source := TDataSource.Create(Form);
+  Grid := TLmxDBGrid.Create(Form);
+  Grid.Parent := Form;
+  Grid.DataSource := Source;
+end;
+
+{ A chave "generated always" e uma coluna que um gatilho preenche a cada mudança }
+procedure TestPostgreSQL;
+var
+  Parts: TStringArray;
+  Server: TCDConnection;
+  Data: TCDTable;
+begin
+  Parts := GetEnvironmentVariable('PASCRAFT_PG').Split([';']);
+  if Length(Parts) < 6 then
+  begin
+    WriteLn('PASCRAFT_PG não existe: a grade não foi testada no PostgreSQL');
+    Exit;
+  end;
+  Grid.Free;
+  Source.Free;
+  Server := TCDConnection.Create(Form);
+  Server.Database := dkPostgreSQL;
+  Server.HostName := Parts[0];
+  Server.Port := StrToInt(Parts[1]);
+  Server.DatabaseName := Parts[2];
+  Server.UserName := Parts[3];
+  Server.Password := Parts[4];
+  Server.Server.LibraryFile := Parts[5];
+  Server.Execute('drop table if exists lmx_cliente');
+  Server.Execute('create table lmx_cliente (id integer generated always as identity primary key, '
+    + 'nome varchar(40), saldo numeric(10,2), ativo boolean default true, obs text, '
+    + 'editado_em timestamp, maiusculo text generated always as (upper(nome)) stored)');
+  Server.Execute('create or replace function lmx_editado() returns trigger as $$ begin '
+    + 'new.editado_em = clock_timestamp(); return new; end $$ language plpgsql');
+  Server.Execute('create trigger lmx_t before insert or update on lmx_cliente for each row '
+    + 'execute procedure lmx_editado()');
+  Server.Execute('insert into lmx_cliente (nome, saldo, ativo, obs) select ''Cliente '' || n, n, '
+    + 'true, ''uma'' || chr(10) || ''duas'' from generate_series(1, 50) n');
+  Server.Execute('update lmx_cliente set ativo = null where id = 3');
+  Data := TCDTable.Create(Form);
+  Data.Connection := Server;
+  Data.TableName := 'lmx_cliente';
+  TestEdit(Data, 'postgresql');
+  Server.Execute('drop table lmx_cliente');
+  Server.Execute('drop function lmx_editado()');
+  Source := TDataSource.Create(Form);
+  Grid := TLmxDBGrid.Create(Form);
+  Grid.Parent := Form;
+  Grid.DataSource := Source;
+end;
+
 procedure TestStream;
 var
   Stream: TMemoryStream;
@@ -407,6 +769,8 @@ begin
       TestText;
       CreateData;
       TestGrid;
+      TestEditing;
+      TestPostgreSQL;
       TestStream;
     except
       on E: Exception do

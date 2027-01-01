@@ -16,7 +16,14 @@ sh lmx/compilar.sh LmxDemo     # e LmxBench, LmxTest, LmxSharp
 O `LmxGridTest` confere a grade e o texto, e precisa também de `-Fucomponentes/CraftDAC`.
 
 ## Grade
-`TLmxDBGrid`, na unit `LmxDBGrid`: escolha o `DataSource`. Com `Columns` vazia, ela mostra todos os campos. No designer, um `TCDQuery` não abre o banco, e os dados aparecem só no programa. Para escolher o campo de uma coluna em uma lista, crie antes os campos com dois cliques na consulta; sem isso, escreva o nome. Por enquanto a grade não edita.
+`TLmxDBGrid`, na unit `LmxDBGrid`: escolha o `DataSource`. Com `Columns` vazia, ela mostra todos os campos. No designer, um `TCDQuery` não abre o banco, e os dados aparecem só no programa. Para escolher o campo de uma coluna em uma lista, crie antes os campos com dois cliques na consulta; sem isso, escreva o nome.
+
+Para editar:
+- **Enter, F2 ou digitar** abre a célula. Enter termina, Esc desiste, e Tab vai para a próxima já aberta.
+- **Sair da linha** grava. Um segundo Esc desfaz a linha inteira. Sair da grade só passa o texto para o campo: quem grava é o `Post` do programa ou a mudança de linha.
+- **Insert** põe uma linha, que some se nada for digitado. **Ctrl+Delete** exclui, e pergunta antes se `ConfirmDelete` estiver ligado.
+- **Espaço ou um clique na caixa** marca e desmarca um campo booleano.
+- Não abrem: a grade ou a coluna com `ReadOnly`, um campo que não se pode mudar, um número automático e um texto com várias linhas. Com `AutoEdit` desligado no `TDataSource`, o programa precisa chamar o `Edit` antes.
 
 ## Resultados (30/12/2026, uma máquina, Windows 11, tela em 100%)
 - **Texto:** nitidez 1,08 em 100% e 1,04 em 150%; o ClearType do Windows dá 1,09 e 0,97 (`LmxSharp`). Em 150%, a janela recebeu a mensagem de troca de escala, sem uma tela física nessa escala.

@@ -54,6 +54,7 @@ type
     function CaretShown: Boolean;
     procedure CopyText(const AText: UnicodeString);
     function PasteText: UnicodeString;
+    function Confirm(const AText: String): Boolean;
     function Measure: ILmxCanvas;
   protected
     procedure Notification(AComponent: TComponent; AOperation: TOperation); override;
@@ -158,6 +159,9 @@ begin
     begin
       if AMessage = WM_PAINT then
         ValidateRect(AWindow, nil);
+      // O Abort desiste sem aviso, como na LCL
+      if E is EAbort then
+        Exit(0);
       if IsConsole then
         WriteLn('ERRO ', E.ClassName, ': ', E.Message, ' ', BackTraceStrFunc(ExceptAddr))
       else
@@ -481,6 +485,7 @@ begin
     if FHover <> nil then
       FHover.MouseLeave;
     FHover := Hit;
+    FHover.FreeNotification(Self);
   end;
   case AMessage of
     WM_LBUTTONDOWN:
@@ -566,7 +571,9 @@ begin
   Control := (GetKeyState(VK_CONTROL) < 0) and not (GetKeyState(VK_MENU) < 0);
   case ACode of
     VK_TAB:
-      if Shift then
+      if (FFocused <> nil) and FFocused.KeyTab(Shift) then
+        Exit
+      else if Shift then
         FocusNext(-1)
       else
         FocusNext(1);
@@ -579,7 +586,10 @@ begin
     VK_HOME: if Control then Send(lkFirst) else Send(lkHome);
     VK_END: if Control then Send(lkLast) else Send(lkEnd);
     VK_BACK: Send(lkBack);
-    VK_DELETE: Send(lkDelete);
+    VK_DELETE: if Control then Send(lkDeleteRow) else Send(lkDelete);
+    VK_INSERT: if not Control and not Shift then Send(lkInsert);
+    VK_ESCAPE: Send(lkEscape);
+    VK_F2: Send(lkF2);
     VK_RETURN: Send(lkEnter);
     Ord('A'): if Control then Send(lkAll);
     Ord('C'): if Control then Send(lkCopy);
@@ -636,7 +646,12 @@ end;
 
 procedure TLmxForm.Focus(AControl: TLmxControl);
 begin
+  if (FFocused <> nil) and (FFocused <> AControl) then
+    FFocused.FocusLeft;
   FFocused := AControl;
+  // O controle pode ser de outro dono, e sair sem o formulário saber
+  if AControl <> nil then
+    AControl.FreeNotification(Self);
   Redraw;
 end;
 
@@ -694,6 +709,12 @@ begin
   finally
     CloseClipboard;
   end;
+end;
+
+function TLmxForm.Confirm(const AText: String): Boolean;
+begin
+  Result := MessageBoxW(FHandle, PWideChar(UTF8Decode(AText)), PWideChar(UTF8Decode(Application.Title)),
+    MB_YESNO or MB_ICONQUESTION) = IDYES;
 end;
 
 function TLmxForm.HandleMessage(AMessage: UINT; AWParam: WPARAM; ALParam: LPARAM;
