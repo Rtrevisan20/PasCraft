@@ -863,6 +863,223 @@ begin
   Paint;
 end;
 
+type
+  TGridEvents = class
+    Log: String;
+    Focused, Selected: Integer;
+    Red: Boolean;
+    procedure Title(Column: TLMXColumn);
+    procedure Cell(Column: TLMXColumn);
+    procedure Draw(Sender: TObject; const Canvas: ILMXCanvas; const Rect: TLMXRect; DataCol: Integer;
+      Column: TLMXColumn; State: TGridDrawState);
+  end;
+
+{ Ordenar fecha e abre a tabela, e a coluna tem que continuar valendo }
+procedure TGridEvents.Title(Column: TLMXColumn);
+begin
+  Query.Close;
+  Query.Open;
+  Log := Log + 'titulo ' + Column.FieldName + ' ';
+end;
+
+procedure TGridEvents.Cell(Column: TLMXColumn);
+begin
+  Log := Log + Column.FieldName + '=' + Column.Field.AsString + ' ';
+end;
+
+procedure TGridEvents.Draw(Sender: TObject; const Canvas: ILMXCanvas; const Rect: TLMXRect;
+  DataCol: Integer; Column: TLMXColumn; State: TGridDrawState);
+begin
+  Inc(Selected, Ord(gdSelected in State));
+  Inc(Focused, Ord(gdFocused in State));
+  if Red and (Column.FieldName = 'id') and (Column.Field.AsInteger = 2) then
+    TLMXDBGrid(Sender).DefaultDrawColumnCell(Canvas, Rect, DataCol, Column, State, clRed, clWhite);
+end;
+
+{ A cor em um ponto da grade }
+function Dot(AX, AY: Integer): Integer;
+begin
+  Paint;
+  Result := (PDWord(Form.Bits) + Round((Grid.Top + AY) * Form.Scale) * Form.PixelWidth
+    + Round((Grid.Left + AX) * Form.Scale))^ and $FFFFFF;
+end;
+
+function Ink(ALeft, ATop, ARight, ABottom: Integer): Boolean;
+begin
+  Paint;
+  Result := HasInk(ALeft, ATop, ARight, ABottom);
+end;
+
+procedure TestOptions;
+var
+  Old: TDataSet;
+  Events: TGridEvents;
+  Usual: TDBGridOptions;
+  Lfm: TStringStream;
+  Stream: TMemoryStream;
+  Other: TLMXDBGrid;
+  Before, Rows, Tall: Integer;
+begin
+  Tall := Grid.Height;
+  Grid.Height := 300;
+  Old := Source.DataSet;
+  Source.DataSet := Query;
+  Query.Open;
+  Query.First;
+  Events := TGridEvents.Create;
+  Usual := Grid.Options;
+  Form.FocusControl(Grid);
+
+  Grid.OnTitleClick := @Events.Title;
+  Grid.OnCellClick := @Events.Cell;
+  Click(20, 10);
+  Check('OnTitleClick, com a tabela aberta de novo', 'titulo id ', Events.Log);
+  Events.Log := '';
+  Click(20, Header + Row + 5);
+  Check('OnCellClick, na linha clicada', 'id=2 ', Events.Log);
+  Events.Log := '';
+  Drag(20, 10, 200, 10);
+  Check('soltar em outro título não é um clique', '', Events.Log);
+  Check('e sem dgColumnMove a coluna fica', 'id', Query.Fields[0].FieldName);
+
+  Query.First;
+  Press(VK_DOWN);
+  Press(VK_DOWN);
+  Grid.OnDrawColumnCell := @Events.Draw;
+  Events.Selected := 0;
+  Events.Focused := 0;
+  Paint;
+  Check('gdFocused em uma célula só', 1, Events.Focused);
+  Check('gdSelected na linha toda', Events.Selected > 1);
+  Events.Red := True;
+  Check('DefaultDrawColumnCell com outra cor', $FF0000, Dot(4, Header + Row + 3));
+  Check('só na linha pedida', $FFFFFF, Dot(4, Header + 3));
+  Check('desenhar não muda o registro', 3, Id);
+  Events.Red := False;
+  Grid.DefaultDrawing := False;
+  Check('sem DefaultDrawing não há texto', not Ink(2, Header + 4, 82, Header + 20));
+  Grid.DefaultDrawing := True;
+  Grid.OnDrawColumnCell := nil;
+
+  Query.First;
+  Rows := Grid.VisibleRows;
+  Grid.Options := Usual - [dgTitles];
+  Check('sem títulos cabem mais linhas', Grid.VisibleRows > Rows);
+  Click(20, Row + 5);
+  Check('e a primeira fica em cima', 2, Id);
+  Grid.Options := Usual + [dgIndicator];
+  Click(10, Header + 5);
+  Check('clicar no indicador escolhe a linha', 1, Id);
+  Check('o sinal da linha atual', Ink(3, Header + 4, 18, Header + 22));
+  Check('e só dela', not Ink(3, Header + Row + 4, 18, Header + Row + 22));
+  Grid.DefaultRowHeight := 40;
+  Check('DefaultRowHeight', (300 - 1 - Header - 12) div 40, Grid.VisibleRows);
+  Click(40, Header + 45);
+  Check('o clique acompanha', 2, Id);
+  Grid.DefaultRowHeight := 0;
+
+  Grid.Options := Usual + [dgRowSelect];
+  Press(VK_F2);
+  Check('dgRowSelect não abre a célula', not Grid.Editing);
+  Check('e o Enter fica para o botão Default', not Grid.WantsKey(lkEnter));
+  Grid.Options := Usual - [dgEditing];
+  Press(VK_F2);
+  Check('nem sem dgEditing', not Grid.Editing);
+  Grid.Options := Usual - [dgAlwaysShowSelection];
+  Check('com o foco, a seleção aparece', RowColor(1) <> $FFFFFF);
+  Form.FocusControl(nil);
+  Check('sem ele, não', $FFFFFF, RowColor(1));
+  Form.FocusControl(Grid);
+
+  Grid.Options := Usual + [dgTabs];
+  Query.First;
+  Grid.SelectedColumn := 4;
+  Press(VK_TAB);
+  Check('dgTabs anda nas células', 5, Grid.SelectedColumn);
+  Press(VK_TAB);
+  Check('e vai para a linha de baixo', '2 0', IntToStr(Id) + ' ' + IntToStr(Grid.SelectedColumn));
+  Check('para trás também', Grid.KeyTab(True) and (Id = 1) and (Grid.SelectedColumn = 5));
+  Grid.SelectedColumn := 0;
+  Check('no começo sai da grade', not Grid.KeyTab(True));
+  Query.Last;
+  Grid.SelectedColumn := 5;
+  Check('e no fim', not Grid.KeyTab(False));
+  Query.First;
+
+  Grid.SelectedColumn := 0;
+  Grid.Options := Usual + [dgColumnMove];
+  Drag(20, 10, 200, 10);
+  Check('dgColumnMove nos campos', 'nome id', Query.Fields[0].FieldName + ' ' + Query.Fields[1].FieldName);
+  Query.Fields[1].Index := 0;
+  Grid.Columns.Add.FieldName := 'id';
+  Grid.Columns.Add.FieldName := 'nome';
+  Grid.Columns.Add.FieldName := 'saldo';
+  Grid.Columns[0].Width := 80;
+  Grid.Columns[1].Width := 200;
+  Grid.Columns[2].Width := 100;
+  Drag(20, 10, 330, 10);
+  Check('e nas colunas', 'nome saldo id', Grid.Columns[0].FieldName + ' ' + Grid.Columns[1].FieldName + ' '
+    + Grid.Columns[2].FieldName);
+  Grid.Columns[2].Index := 0;
+
+  Check('o alinhamento é o do campo', Grid.Columns[0].Alignment = taRightJustify);
+  Check('o número à direita', not Ink(4, Header + Row + 4, 50, Header + Row + 20));
+  Grid.Columns[0].Alignment := taLeftJustify;
+  Check('ou o escolhido', Ink(4, Header + Row + 4, 30, Header + Row + 20));
+  Grid.Columns[1].Color := clYellow;
+  Check('a cor da coluna', $FFFF00, Dot(84, Header + Row + 3));
+  Check('só dela', $FFFFFF, Dot(40, Header + Row + 3));
+  Check('a seleção por cima', Dot(84, Header + 3) <> $FFFF00);
+  Rows := Grid.VisibleRows;
+  Grid.Columns[1].Font.Size := 24;
+  Check('uma fonte maior aumenta as linhas', Grid.VisibleRows < Rows);
+  Grid.Columns[1].Font.Size := 0;
+  Check('e volta', Rows, Grid.VisibleRows);
+  Grid.Columns[1].Font.Color := clRed;
+  Grid.Columns[1].Font.Style := [fsBold];
+  SavePng('grade-opcoes.png');
+  Grid.Columns[2].Visible := False;
+  Check('Visible', 2, Grid.ShownColumns);
+
+  Stream := TMemoryStream.Create;
+  Lfm := TStringStream.Create('');
+  Other := TLMXDBGrid.Create(nil);
+  Stream.WriteComponent(Grid);
+  Stream.Position := 0;
+  Stream.ReadComponent(Other);
+  Check('gravar e ler', (Other.Options = Grid.Options) and (Other.Columns[1].Color = clYellow)
+    and (Other.Columns[1].Font.Color = clRed) and not Other.Columns[2].Visible
+    and (Other.Columns[0].Alignment = taLeftJustify));
+  Stream.Position := 0;
+  ObjectBinaryToText(Stream, Lfm);
+  Before := Pos('Alignment', Lfm.DataString);
+  Check('só o alinhamento escolhido é gravado', (Before > 0)
+    and (Pos('Alignment', Lfm.DataString, Before + 1) = 0));
+  Other.Free;
+  Lfm.Free;
+  Stream.Free;
+  // Um formulário de antes tem a propriedade solta
+  Lfm := TStringStream.Create('object G: TLMXDBGrid'#10'  ConfirmDelete = False'#10'end'#10);
+  Stream := TMemoryStream.Create;
+  ObjectTextToBinary(Lfm, Stream);
+  Stream.Position := 0;
+  Other := TLMXDBGrid.Create(nil);
+  Stream.ReadComponent(Other);
+  Check('ConfirmDelete de antes vai para Options', Other.Options = DefaultGridOptions - [dgConfirmDelete]);
+  Other.Free;
+  Lfm.Free;
+  Stream.Free;
+
+  Grid.Columns.Clear;
+  Grid.Options := Usual;
+  Grid.OnTitleClick := nil;
+  Grid.OnCellClick := nil;
+  Events.Free;
+  Grid.Height := Tall;
+  Query.First;
+  Source.DataSet := Old;
+end;
+
 procedure TestEditing;
 var
   Memory: TCDMemTable;
@@ -971,6 +1188,7 @@ begin
       CreateData;
       TestGrid;
       TestColors;
+      TestOptions;
       TestEditing;
       TestPostgreSQL;
       TestStream;

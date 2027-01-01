@@ -17,7 +17,29 @@ uses
 
 type
   TLMXDBGrid = class;
+  TLMXColumn = class;
 
+  // Os do OnDrawColumnCell, para o formulário não precisar de outra unit
+  ILMXCanvas = LMX.Canvas.ILMXCanvas;
+  TLMXRect = LMX.Canvas.TLMXRect;
+
+  // Os nomes são os da LCL. As que não estão aqui a grade ainda não tem
+  TDBGridOption = (dgEditing, dgTitles, dgIndicator, dgColumnResize, dgColumnMove, dgColLines, dgRowLines,
+    dgTabs, dgRowSelect, dgAlwaysShowSelection, dgConfirmDelete);
+  TDBGridOptions = set of TDBGridOption;
+
+  TGridDrawStates = (gdSelected, gdFocused);
+  TGridDrawState = set of TGridDrawStates;
+
+  TLMXGridClickEvent = procedure(Column: TLMXColumn) of object;
+  TLMXDrawColumnCellEvent = procedure(Sender: TObject; const Canvas: ILMXCanvas; const Rect: TLMXRect;
+    DataCol: Integer; Column: TLMXColumn; State: TGridDrawState) of object;
+
+const
+  DefaultGridOptions = [dgEditing, dgTitles, dgColumnResize, dgRowLines, dgAlwaysShowSelection,
+    dgConfirmDelete];
+
+type
   { TLMXColumn }
 
   TLMXColumn = class(TCollectionItem)
@@ -25,13 +47,31 @@ type
     FFieldName, FTitle: String;
     FReadOnly: Boolean;
     FWidth: Integer;
+    FVisible, FAligned: Boolean; // FAligned: o alinhamento foi escolhido
+    FAlignment: TAlignment;
+    FColor: TColor;
+    FFont: TLMXFont;
+    function GetGrid: TLMXDBGrid;
+    function GetField: TField;
+    function GetAlignment: TAlignment;
+    procedure SetAlignment(AValue: TAlignment);
+    procedure SetColor(AValue: TColor);
+    procedure SetFont(AValue: TLMXFont);
+    procedure SetVisible(AValue: Boolean);
+    procedure FontChanged(ASender: TObject);
+    function FontBase: TLMXFontData;
     procedure SetFieldName(const AValue: String);
     procedure SetTitle(const AValue: String);
     procedure SetWidth(AValue: Integer);
   protected
     function GetDisplayName: String; override;
   public
+    constructor Create(ACollection: TCollection); override;
+    destructor Destroy; override;
     procedure Assign(ASource: TPersistent); override;
+    property Grid: TLMXDBGrid read GetGrid;
+    /// <summary>O campo da tabela aberta, ou nil.</summary>
+    property Field: TField read GetField;
   published
     /// <summary>O campo da tabela que a coluna mostra.</summary>
     property FieldName: String read FFieldName write SetFieldName;
@@ -41,12 +81,21 @@ type
     property Width: Integer read FWidth write SetWidth default 0;
     /// <summary>A coluna só mostra: não se muda na grade.</summary>
     property ReadOnly: Boolean read FReadOnly write FReadOnly default False;
+    /// <summary>O lado do texto e do título. Sem um escolhido, é o do campo.</summary>
+    property Alignment: TAlignment read GetAlignment write SetAlignment stored FAligned;
+    /// <summary>O fundo das células. A linha selecionada aparece por cima.</summary>
+    property Color: TColor read FColor write SetColor default clDefault;
+    /// <summary>A fonte das células. O que não for escolhido é o da grade.</summary>
+    property Font: TLMXFont read FFont write SetFont;
+    property Visible: Boolean read FVisible write SetVisible default True;
   end;
 
   { TLMXColumns }
 
   TLMXColumns = class(TOwnedCollection)
   private
+    FGrid: TLMXDBGrid;
+    FAuto: Boolean; // as que a grade criou, uma para cada campo
     function GetColumn(AIndex: Integer): TLMXColumn;
   protected
     procedure Update(AItem: TCollectionItem); override;
@@ -83,11 +132,12 @@ type
     function WantsKey(AKey: TLMXKey): Boolean; override;
   end;
 
-  TLMXGridDrag = (ldNone, ldColumn, ldVertical, ldHorizontal);
+  TLMXGridDrag = (ldNone, ldColumn, ldTitle, ldVertical, ldHorizontal);
 
   { Uma coluna como está na tela }
   TLMXShownColumn = record
-    Column: TLMXColumn; // nil: veio do campo
+    Column: TLMXColumn;
+    Auto: Boolean;      // veio do campo, e não de Columns
     Field: TField;      // nil: a tabela não tem o campo, ou está fechada
     Title: String;
     Width: Integer;
@@ -135,7 +185,17 @@ type
 
   TLMXDBGrid = class(TLMXFocusControl)
   private
-    FColumns: TLMXColumns;
+    FColumns, FAutoColumns: TLMXColumns;
+    FOptions: TDBGridOptions;
+    FRowHeight: Integer;    // zero: pela fonte
+    FClicked: Integer;      // a coluna do último clique em uma linha, ou -1
+    FDrop: Integer;         // onde a coluna arrastada vai ficar, ou -1
+    FPaintedRow: Integer;   // a linha selecionada no desenho, ou -1
+    FDrawnRow: Integer;     // a linha da célula no OnDrawColumnCell
+    FFirstRecord: Integer;  // a posição na tabela da primeira linha desenhada
+    FDefaultDrawing: Boolean;
+    FOnTitleClick, FOnCellClick: TLMXGridClickEvent;
+    FOnDrawColumnCell: TLMXDrawColumnCellEvent;
     FLink: TLMXGridLink;
     FShown: array of TLMXShownColumn;
     FColumn: Integer;       // a coluna selecionada
@@ -144,7 +204,7 @@ type
     FDragColumn: Integer;
     FDragFrom: Single;      // onde o mouse pegou, a partir da borda da coluna ou da barra
     FRecNo, FCount: Integer; // zero: a tabela não sabe
-    FReadOnly, FConfirmDelete: Boolean;
+    FReadOnly: Boolean;
     FOnRow: Boolean;         // o último clique foi em uma linha
     FAppearance: TLMXGridAppearance;
     FOldName: String;        // a propriedade solta que está sendo lida
@@ -163,7 +223,18 @@ type
     procedure ScrollToColumn;
     procedure SetScrollX(AValue: Integer);
     procedure GoToRecord(ARecord: Integer);
-    procedure MoveRows(ACount: Integer);
+    // Quantas linhas andou
+    function MoveRows(ACount: Integer): Integer;
+    procedure SetOptions(AValue: TDBGridOptions);
+    procedure SetRowHeight(AValue: Integer);
+    procedure SetDefaultDrawing(AValue: Boolean);
+    function GetConfirmDelete: Boolean;
+    procedure SetConfirmDelete(AValue: Boolean);
+    // Onde as colunas começam, depois do indicador
+    function Origin: Integer;
+    // A coluna nesta posição, ou -1
+    function ColumnAt(AX: Single): Integer;
+    procedure MoveColumn(AFrom, ATo: Integer);
     function TotalWidth: Integer;
     function ColumnLeft(AIndex: Integer): Integer;
     function BorderAt(AX, AY: Single): Integer;
@@ -182,8 +253,14 @@ type
     function TitleText: TLMXFontData;
     function RowHeight: Integer;
     function HeaderHeight: Integer;
-    procedure PaintCell(const ACanvas: ILMXCanvas; AField: TField; const ACell: TLMXRect;
-      ALetters, AMark: TLMXColor);
+    function CellFont(AColumn: TLMXColumn): TLMXFontData;
+    // As cores da linha selecionada e das outras
+    procedure RowTones(out ABack, ASelection, AOther, ALine, AHeader, AMark, ALetters,
+      AChosen: TLMXColor);
+    procedure PaintBack(const ACanvas: ILMXCanvas; const ARect: TLMXRect; AColor: TColor; ARow: Integer);
+    procedure PaintCell(const ACanvas: ILMXCanvas; AColumn: TLMXColumn; AField: TField;
+      const ACell: TLMXRect; ALetters, AMark: TLMXColor);
+    procedure PaintIndicator(const ACanvas: ILMXCanvas; ARow: Integer; AColor: TLMXColor);
     procedure PaintHint(const ACanvas: ILMXCanvas);
     function Accepts(const AText: UnicodeString): Boolean;
     function CanChange: Boolean;
@@ -214,6 +291,8 @@ type
     // Só sobre uma linha: as barras e os títulos não contam
     function Clickable: Boolean; override;
     function WantsKey(AKey: TLMXKey): Boolean; override;
+    function KeyTab(ABack: Boolean): Boolean; override;
+    procedure Click; override;
     procedure MouseCancel; override;
     procedure MouseDown(AX, AY: Single; AExtend: Boolean); override;
     procedure MouseMove(AX, AY: Single); override;
@@ -222,6 +301,11 @@ type
     function CursorAt(AX, AY: Single): TCursor; override;
     procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); override;
     procedure KeyText(const AText: UnicodeString); override;
+    /// <summary>Desenha a célula como a grade faria. No OnDrawColumnCell, serve para mudar só as
+    /// cores: AColor é o fundo e AFontColor o texto, e clDefault deixa o de sempre.</summary>
+    procedure DefaultDrawColumnCell(const ACanvas: ILMXCanvas; const ARect: TLMXRect; ADataCol: Integer;
+      AColumn: TLMXColumn; AState: TGridDrawState; AColor: TColor = clDefault;
+      AFontColor: TColor = clDefault);
     /// <summary>Uma célula está aberta para digitar.</summary>
     property Editing: Boolean read FEditing;
     /// <summary>Quantas linhas cabem na tela.</summary>
@@ -239,8 +323,20 @@ type
     property DataSource: TDataSource read GetDataSource write SetDataSource;
     /// <summary>A grade só mostra: não muda, não insere e não exclui linhas.</summary>
     property ReadOnly: Boolean read FReadOnly write FReadOnly default False;
-    /// <summary>Pergunta antes de excluir a linha com Ctrl+Delete.</summary>
-    property ConfirmDelete: Boolean read FConfirmDelete write FConfirmDelete default True;
+    /// <summary>O que a grade mostra e deixa fazer, com os nomes da LCL.</summary>
+    property Options: TDBGridOptions read FOptions write SetOptions default DefaultGridOptions;
+    /// <summary>A altura das linhas, em pontos. Zero: acompanha a fonte.</summary>
+    property DefaultRowHeight: Integer read FRowHeight write SetRowHeight default 0;
+    /// <summary>A mesma de dgConfirmDelete, em Options. O inspetor mostra só aquela.</summary>
+    property ConfirmDelete: Boolean read GetConfirmDelete write SetConfirmDelete stored False;
+    /// <summary>Falso: só o OnDrawColumnCell desenha o texto das células.</summary>
+    property DefaultDrawing: Boolean read FDefaultDrawing write SetDefaultDrawing default True;
+    /// <summary>Um clique no título de uma coluna.</summary>
+    property OnTitleClick: TLMXGridClickEvent read FOnTitleClick write FOnTitleClick;
+    /// <summary>Um clique em uma célula, que já é a selecionada.</summary>
+    property OnCellClick: TLMXGridClickEvent read FOnCellClick write FOnCellClick;
+    /// <summary>Depois de cada célula desenhada. Os campos da tabela valem os da linha dela.</summary>
+    property OnDrawColumnCell: TLMXDrawColumnCellEvent read FOnDrawColumnCell write FOnDrawColumnCell;
     /// <summary>Dois cliques em uma linha. Os títulos e as barras não contam.</summary>
     property OnDblClick;
     /// <summary>O zebrado, a cor da seleção e a dos títulos das colunas.</summary>
@@ -282,6 +378,9 @@ const
   CharWidth = 7; // um número em Segoe UI 12
   Border = 1;
   WheelRows = 3;
+  IndicatorWidth = 20;
+  SmallestRow = 16;
+  DragStart = 4; // o quanto o mouse anda até a coluna ir com ele
 
 function LMXFieldText(AField: TField): String;
 begin
@@ -309,6 +408,82 @@ end;
 
 { TLMXColumn }
 
+constructor TLMXColumn.Create(ACollection: TCollection);
+begin
+  // Antes: entrar na coleção já monta as colunas da grade
+  FVisible := True;
+  FColor := clDefault;
+  FFont := TLMXFont.Create(@FontChanged, @FontBase);
+  inherited Create(ACollection);
+end;
+
+destructor TLMXColumn.Destroy;
+begin
+  inherited Destroy;
+  FFont.Free;
+end;
+
+function TLMXColumn.GetGrid: TLMXDBGrid;
+begin
+  Result := nil;
+  if Collection is TLMXColumns then
+    Result := TLMXColumns(Collection).FGrid;
+end;
+
+function TLMXColumn.GetField: TField;
+begin
+  Result := nil;
+  if (Grid <> nil) and (FFieldName <> '') and (Grid.FLink <> nil) and Grid.FLink.Active then
+    Result := Grid.FLink.DataSet.FindField(FFieldName);
+end;
+
+function TLMXColumn.FontBase: TLMXFontData;
+begin
+  if Grid <> nil then
+    Result := Grid.TextFont
+  else
+    Result := LMXFont('Segoe UI', 12);
+end;
+
+procedure TLMXColumn.FontChanged(ASender: TObject);
+begin
+  Changed(False);
+end;
+
+function TLMXColumn.GetAlignment: TAlignment;
+begin
+  Result := FAlignment;
+  if FAligned then
+    Exit;
+  Result := taLeftJustify;
+  if Field <> nil then
+    Result := Field.Alignment;
+end;
+
+procedure TLMXColumn.SetAlignment(AValue: TAlignment);
+begin
+  FAlignment := AValue;
+  FAligned := True;
+  Changed(False);
+end;
+
+procedure TLMXColumn.SetColor(AValue: TColor);
+begin
+  FColor := AValue;
+  Changed(False);
+end;
+
+procedure TLMXColumn.SetFont(AValue: TLMXFont);
+begin
+  FFont.Assign(AValue);
+end;
+
+procedure TLMXColumn.SetVisible(AValue: Boolean);
+begin
+  FVisible := AValue;
+  Changed(False);
+end;
+
 procedure TLMXColumn.Assign(ASource: TPersistent);
 begin
   if ASource is TLMXColumn then
@@ -317,6 +492,11 @@ begin
     FTitle := TLMXColumn(ASource).Title;
     FWidth := TLMXColumn(ASource).Width;
     FReadOnly := TLMXColumn(ASource).ReadOnly;
+    FAlignment := TLMXColumn(ASource).FAlignment;
+    FAligned := TLMXColumn(ASource).FAligned;
+    FColor := TLMXColumn(ASource).Color;
+    FVisible := TLMXColumn(ASource).Visible;
+    FFont.Assign(TLMXColumn(ASource).Font);
     Changed(False);
   end
   else
@@ -373,8 +553,10 @@ end;
 procedure TLMXColumns.Update(AItem: TCollectionItem);
 begin
   inherited Update(AItem);
-  if Owner is TLMXDBGrid then
-    TLMXDBGrid(Owner).Rebuild;
+  if FAuto then
+    FGrid.Invalidate
+  else if FGrid <> nil then
+    FGrid.Rebuild;
 end;
 
 { TLMXGridLink }
@@ -476,9 +658,16 @@ end;
 constructor TLMXDBGrid.Create(AOwner: TComponent);
 begin
   FColumns := TLMXColumns.Create(Self, TLMXColumn);
+  FColumns.FGrid := Self;
+  FAutoColumns := TLMXColumns.Create(Self, TLMXColumn);
+  FAutoColumns.FGrid := Self;
+  FAutoColumns.FAuto := True;
+  FOptions := DefaultGridOptions;
+  FDefaultDrawing := True;
+  FClicked := -1;
+  FDrop := -1;
   FLink := TLMXGridLink.Create;
   FLink.FGrid := Self;
-  FConfirmDelete := True;
   FAppearance := TLMXGridAppearance.Create(Self);
   inherited Create(AOwner);
   SetBounds(0, 0, 400, 220);
@@ -494,6 +683,7 @@ begin
   inherited Destroy;
   FreeAndNil(FLink);
   FreeAndNil(FColumns);
+  FreeAndNil(FAutoColumns);
   FreeAndNil(FAppearance);
 end;
 
@@ -542,6 +732,81 @@ end;
 procedure TLMXDBGrid.SetTitleFont(AValue: TLMXFont);
 begin
   FAppearance.TitleFont := AValue;
+end;
+
+function TLMXDBGrid.GetConfirmDelete: Boolean;
+begin
+  Result := dgConfirmDelete in FOptions;
+end;
+
+procedure TLMXDBGrid.SetConfirmDelete(AValue: Boolean);
+begin
+  if AValue then
+    Include(FOptions, dgConfirmDelete)
+  else
+    Exclude(FOptions, dgConfirmDelete);
+end;
+
+procedure TLMXDBGrid.SetOptions(AValue: TDBGridOptions);
+begin
+  if not (dgEditing in AValue) or (dgRowSelect in AValue) then
+    CloseEditor;
+  FOptions := AValue;
+  TextFontChanged;
+  SetScrollX(FScrollX);
+end;
+
+procedure TLMXDBGrid.SetRowHeight(AValue: Integer);
+begin
+  FRowHeight := Max(AValue, 0);
+  TextFontChanged;
+  PlaceEditor;
+  Invalidate;
+end;
+
+procedure TLMXDBGrid.SetDefaultDrawing(AValue: Boolean);
+begin
+  FDefaultDrawing := AValue;
+  Invalidate;
+end;
+
+function TLMXDBGrid.Origin: Integer;
+begin
+  Result := Border;
+  if dgIndicator in FOptions then
+    Inc(Result, IndicatorWidth);
+end;
+
+function TLMXDBGrid.ColumnAt(AX: Single): Integer;
+var
+  I, Edge: Integer;
+begin
+  Result := -1;
+  if (AX < Origin) or (AX >= Origin + ViewWidth) then
+    Exit;
+  Edge := Origin - FScrollX;
+  for I := 0 to High(FShown) do
+  begin
+    Inc(Edge, FShown[I].Width);
+    if AX < Edge then
+      Exit(I);
+  end;
+end;
+
+{ Sem Columns, a ordem é a dos campos }
+procedure TLMXDBGrid.MoveColumn(AFrom, ATo: Integer);
+begin
+  CloseEditor;
+  if (AFrom > High(FShown)) or (ATo > High(FShown)) or (AFrom = ATo) then
+    Exit;
+  if FShown[AFrom].Auto then
+  begin
+    FShown[AFrom].Field.Index := FShown[ATo].Field.Index;
+    Rebuild;
+  end
+  else
+    FShown[AFrom].Column.Index := FShown[ATo].Column.Index;
+  SelectedColumn := ATo;
 end;
 
 { TLMXGridAppearance }
@@ -718,22 +983,31 @@ var
     Item: TLMXShownColumn;
     I: Integer;
   begin
+    Item.Auto := AColumn = nil;
+    if Item.Auto then
+    begin
+      // A mesma de antes: um OnTitleClick pode fechar e abrir a tabela com ela na mão
+      for I := 0 to FAutoColumns.Count - 1 do
+        if SameText(FAutoColumns[I].FieldName, AField.FieldName) then
+          AColumn := FAutoColumns[I];
+      if AColumn = nil then
+        AColumn := FAutoColumns.Add;
+      AColumn.FFieldName := AField.FieldName;
+      AColumn.FTitle := AField.DisplayLabel;
+    end
+    else if not AColumn.Visible then
+      Exit;
     Item.Column := AColumn;
     Item.Field := AField;
-    Item.Title := '';
-    Item.Width := 0;
-    if AColumn <> nil then
-    begin
-      Item.Title := AColumn.Title;
-      Item.Width := AColumn.Width;
-    end;
+    Item.Title := AColumn.Title;
+    Item.Width := AColumn.Width;
     if (Item.Title = '') and (AField <> nil) then
       Item.Title := AField.DisplayLabel;
-    if (Item.Title = '') and (AColumn <> nil) then
+    if Item.Title = '' then
       Item.Title := AColumn.DisplayName;
-    if AColumn = nil then
+    if Item.Auto then
       for I := 0 to High(Old) do
-        if (Old[I].Column = nil) and (Old[I].Field = AField) then
+        if Old[I].Auto and (Old[I].Field = AField) then
           Item.Width := Old[I].Width;
     if Item.Width = 0 then
       Item.Width := AutoWidth(AField, Item.Title);
@@ -826,7 +1100,7 @@ end;
 function TLMXDBGrid.HasHorizontal: Boolean;
 begin
   // Sem contar com a barra vertical, que depende desta: o que ela cobre ainda se alcança rolando
-  Result := TotalWidth > Width - 2 * Border - BarSize;
+  Result := TotalWidth > Width - Border - Origin - BarSize;
 end;
 
 function TLMXDBGrid.BodyHeight: Integer;
@@ -848,7 +1122,7 @@ end;
 
 function TLMXDBGrid.ViewWidth: Integer;
 begin
-  Result := Width - 2 * Border;
+  Result := Width - Border - Origin;
   if HasVertical then
     Dec(Result, BarSize);
   Result := Max(Result, 1);
@@ -883,8 +1157,9 @@ begin
   Invalidate;
 end;
 
-procedure TLMXDBGrid.MoveRows(ACount: Integer);
+function TLMXDBGrid.MoveRows(ACount: Integer): Integer;
 begin
+  Result := 0;
   if not FLink.Active or (ACount = 0) then
     Exit;
   // Uma linha nova sem nada digitado some, e a de baixo toma o lugar dela
@@ -892,10 +1167,13 @@ begin
   begin
     FLink.DataSet.Cancel;
     if ACount > 0 then
+    begin
       Dec(ACount);
+      Result := 1;
+    end;
   end;
   if ACount <> 0 then
-    FLink.DataSet.MoveBy(ACount);
+    Inc(Result, FLink.DataSet.MoveBy(ACount));
 end;
 
 procedure TLMXDBGrid.GoToRecord(ARecord: Integer);
@@ -925,7 +1203,7 @@ procedure TLMXDBGrid.HorizontalBar(out ABar, AThumb: TLMXRect);
 var
   Size, Thumb: Single;
 begin
-  ABar := LMXRect(Border, Height - Border - BarSize, Border + ViewWidth, Height - Border);
+  ABar := LMXRect(Origin, Height - Border - BarSize, Origin + ViewWidth, Height - Border);
   AThumb := LMXInflate(ABar, -2, -3);
   Size := AThumb.Right - AThumb.Left;
   if TotalWidth > ViewWidth then
@@ -942,9 +1220,10 @@ var
   I, Edge: Integer;
 begin
   Result := -1;
-  if (AY < 0) or (AY >= Border + HeaderHeight) or (AX >= Border + ViewWidth + 4) then
+  if ([dgTitles, dgColumnResize] * FOptions <> [dgTitles, dgColumnResize]) or (AY < 0)
+    or (AY >= Border + HeaderHeight) or (AX < Origin) or (AX >= Origin + ViewWidth + 4) then
     Exit;
-  Edge := Border - FScrollX;
+  Edge := Origin - FScrollX;
   for I := 0 to High(FShown) do
   begin
     Inc(Edge, FShown[I].Width);
@@ -967,14 +1246,34 @@ begin
 end;
 
 { Cresce com a fonte }
-function TLMXDBGrid.RowHeight: Integer;
+function TextRow(ASize: Single): Integer;
 begin
-  Result := Max(MinRowHeight, Round(TextFont.Size * 4 / 3) + 10);
+  Result := Max(MinRowHeight, Round(ASize * 4 / 3) + 10);
+end;
+
+function TLMXDBGrid.RowHeight: Integer;
+var
+  I: Integer;
+begin
+  if FRowHeight > 0 then
+    Exit(Max(FRowHeight, SmallestRow));
+  Result := TextRow(TextFont.Size);
+  // O Height só não é zero em uma fonte com o tamanho escolhido
+  for I := 0 to High(FShown) do
+    if FShown[I].Column.Font.Height <> 0 then
+      Result := Max(Result, TextRow(CellFont(FShown[I].Column).Size));
+end;
+
+function TLMXDBGrid.CellFont(AColumn: TLMXColumn): TLMXFontData;
+begin
+  Result := AColumn.Font.Over(TextFont);
 end;
 
 function TLMXDBGrid.HeaderHeight: Integer;
 begin
-  Result := Max(RowHeight, Round(TitleText.Size * 4 / 3) + 10) + 4;
+  Result := 0;
+  if dgTitles in FOptions then
+    Result := Max(TextRow(TextFont.Size), TextRow(TitleText.Size)) + 4;
 end;
 
 function TLMXDBGrid.Clickable: Boolean;
@@ -982,16 +1281,52 @@ begin
   Result := FOnRow;
 end;
 
+{ Com dgTabs, o Tab anda pelas células, e sai da grade no fim }
+function TLMXDBGrid.KeyTab(ABack: Boolean): Boolean;
+begin
+  Result := False;
+  if not (dgTabs in FOptions) or not FLink.Active or (FLink.RecordCount = 0) then
+    Exit;
+  Result := True;
+  if ABack and (FColumn > 0) and not (dgRowSelect in FOptions) then
+    SelectedColumn := FColumn - 1
+  else if not ABack and (FColumn < High(FShown)) and not (dgRowSelect in FOptions) then
+    SelectedColumn := FColumn + 1
+  else if ABack then
+  begin
+    Result := MoveRows(-1) <> 0;
+    if Result then
+      SelectedColumn := High(FShown);
+  end
+  else
+  begin
+    Result := MoveRows(1) <> 0;
+    if Result then
+      SelectedColumn := 0;
+  end;
+end;
+
+procedure TLMXDBGrid.Click;
+begin
+  inherited Click;
+  // Por último: o programa pode fechar a tabela ou o formulário
+  if FOnRow and (FClicked >= 0) and (FClicked <= High(FShown)) and Assigned(FOnCellClick) then
+    FOnCellClick(FShown[FClicked].Column);
+end;
+
 { O Enter abre a célula, e o Esc desiste do que foi mudado na linha }
 function TLMXDBGrid.WantsKey(AKey: TLMXKey): Boolean;
 begin
-  Result := (AKey = lkEnter)
+  // Em uma grade que só mostra, o Enter é do botão Default
+  Result := (AKey = lkEnter) and not FReadOnly and (dgEditing in FOptions) and not (dgRowSelect in FOptions)
     or (AKey = lkEscape) and FLink.Active and (FLink.DataSet.State in dsEditModes);
 end;
 
 procedure TLMXDBGrid.MouseCancel;
 begin
   FDrag := ldNone;
+  FDrop := -1;
+  Invalidate;
 end;
 
 procedure TLMXDBGrid.MouseDown(AX, AY: Single; AExtend: Boolean);
@@ -1008,6 +1343,8 @@ var
   Hit: Boolean;
 begin
   FOnRow := False;
+  FClicked := -1;
+  FDrop := -1;
   FDragColumn := BorderAt(AX, AY);
   if FDragColumn >= 0 then
   begin
@@ -1049,6 +1386,16 @@ begin
       Exit;
     end;
   end;
+  if (dgTitles in FOptions) and (AY < Border + HeaderHeight) then
+  begin
+    FDragColumn := ColumnAt(AX);
+    if FDragColumn >= 0 then
+    begin
+      FDrag := ldTitle;
+      FDragFrom := AX;
+    end;
+    Exit;
+  end;
   if (AY < Border + HeaderHeight) or not FLink.Active then
     Exit;
   Row := Trunc(AY - Border - HeaderHeight) div RowHeight;
@@ -1056,19 +1403,18 @@ begin
     Exit;
   FOnRow := True;
   Hit := False;
-  for I := 0 to High(FShown) do
-    if (AX - Border + FScrollX >= ColumnLeft(I))
-      and (AX - Border + FScrollX < ColumnLeft(I) + FShown[I].Width) then
-    begin
-      Box := LMXRect(AX, AY, AX, AY);
-      if IsCheck(FShown[I].Field) then
-        Box := LMXInflate(CheckBox(LMXRect(Border - FScrollX + ColumnLeft(I), Border + HeaderHeight
-          + Row * RowHeight, Border - FScrollX + ColumnLeft(I) + FShown[I].Width, Border
-          + HeaderHeight + (Row + 1) * RowHeight - 1)), 3, 3);
-      Hit := Inside(Box);
-      SelectedColumn := I;
-      Break;
-    end;
+  I := ColumnAt(AX);
+  if I >= 0 then
+  begin
+    Box := LMXRect(AX, AY, AX, AY);
+    if IsCheck(FShown[I].Field) then
+      Box := LMXInflate(CheckBox(LMXRect(Origin - FScrollX + ColumnLeft(I), Border + HeaderHeight
+        + Row * RowHeight, Origin - FScrollX + ColumnLeft(I) + FShown[I].Width, Border
+        + HeaderHeight + (Row + 1) * RowHeight - 1)), 3, 3);
+    Hit := Inside(Box);
+    FClicked := I;
+    SelectedColumn := I;
+  end;
   MoveRows(Row - FLink.ActiveRecord);
   // Gravar a linha anterior pode ter mudado a ordem delas
   if Hit and (Row = FLink.ActiveRecord) then
@@ -1085,10 +1431,16 @@ begin
       if FDragColumn <= High(FShown) then
       begin
         FShown[FDragColumn].Width := Max(Round(AX - FDragFrom), MinWidth);
-        if FShown[FDragColumn].Column <> nil then
+        if not FShown[FDragColumn].Auto then
           FShown[FDragColumn].Column.Width := FShown[FDragColumn].Width;
         UpdateRows;
         SetScrollX(FScrollX);
+      end;
+    ldTitle:
+      if (dgColumnMove in FOptions) and ((FDrop >= 0) or (Abs(AX - FDragFrom) >= DragStart)) then
+      begin
+        FDrop := ColumnAt(EnsureRange(AX, Origin, Origin + Min(ViewWidth, TotalWidth - FScrollX) - 1));
+        Invalidate;
       end;
     ldVertical:
     begin
@@ -1108,8 +1460,22 @@ begin
 end;
 
 procedure TLMXDBGrid.MouseUp(AX, AY: Single);
+var
+  Drag: TLMXGridDrag;
+  Drop: Integer;
 begin
+  Drag := FDrag;
+  Drop := FDrop;
   FDrag := ldNone;
+  FDrop := -1;
+  if Drag <> ldTitle then
+    Exit;
+  Invalidate;
+  if Drop >= 0 then
+    MoveColumn(FDragColumn, Drop)
+  else if (ColumnAt(AX) = FDragColumn) and (FDragColumn <= High(FShown)) and (AY >= 0)
+    and (AY < Border + HeaderHeight) and Assigned(FOnTitleClick) then
+    FOnTitleClick(FShown[FDragColumn].Column);
 end;
 
 function TLMXDBGrid.MouseWheel(ASteps: Integer): Boolean;
@@ -1180,11 +1546,12 @@ var
   Field: TField;
 begin
   Result := False;
-  if not CanChange or (FLink.RecordCount = 0) or (AIndex < 0) or (AIndex > High(FShown)) then
+  if not CanChange or not (dgEditing in FOptions) or (dgRowSelect in FOptions)
+    or (FLink.RecordCount = 0) or (AIndex < 0) or (AIndex > High(FShown)) then
     Exit;
   if not (FLink.DataSet.State in dsEditModes) and not DataSource.AutoEdit then
     Exit;
-  if (FShown[AIndex].Column <> nil) and FShown[AIndex].Column.ReadOnly then
+  if not FShown[AIndex].Auto and FShown[AIndex].Column.ReadOnly then
     Exit;
   Field := FShown[AIndex].Field;
   if (Field = nil) or not Field.CanModify or (Field.DataType in [ftAutoInc, ftBytes, ftVarBytes]) then
@@ -1225,7 +1592,12 @@ begin
   end;
   // O texto dele já tem a cor e a fonte da grade
   FEditor.Color := Color;
-  FEditor.Font.Color := Font.Color;
+  FEditor.Font.Assign(FShown[FColumn].Column.Font);
+  if FEditor.Font.Color = clDefault then
+    FEditor.Font.Color := Font.Color;
+  if FShown[FColumn].Column.Color <> clDefault then
+    FEditor.Color := FShown[FColumn].Column.Color;
+  FEditor.Alignment := FShown[FColumn].Column.Alignment;
   FEditor.FocusLine.Color := FAppearance.MarkColor;
   FEditor.MaxLength := 0;
   if SelectedField is TStringField then
@@ -1250,7 +1622,7 @@ begin
   First := ColumnLeft(FColumn) - FScrollX;
   Last := Min(First + FShown[FColumn].Width, ViewWidth);
   First := Max(First, 0);
-  FEditor.SetBounds(Border + First, Border + HeaderHeight + FLink.ActiveRecord * RowHeight,
+  FEditor.SetBounds(Origin + First, Border + HeaderHeight + FLink.ActiveRecord * RowHeight,
     Max(Last - First, MinWidth), RowHeight);
 end;
 
@@ -1350,14 +1722,15 @@ begin
   // Uma linha que ainda não foi gravada só some
   if FLink.DataSet.State = dsInsert then
     FLink.DataSet.Cancel
-  else if not FConfirmDelete or (Host = nil) or Host.Confirm('Excluir esta linha?') then
+  else if not ConfirmDelete or (Host = nil) or Host.Confirm('Excluir esta linha?') then
     FLink.DataSet.Delete;
 end;
 
-procedure TLMXDBGrid.PaintCell(const ACanvas: ILMXCanvas; AField: TField; const ACell: TLMXRect;
-  ALetters, AMark: TLMXColor);
+procedure TLMXDBGrid.PaintCell(const ACanvas: ILMXCanvas; AColumn: TLMXColumn; AField: TField;
+  const ACell: TLMXRect; ALetters, AMark: TLMXColor);
 var
   Text: String;
+  Style: TLMXFontData;
   X, Room, Ascent, Descent: Single;
   Box: TLMXRect;
 begin
@@ -1376,16 +1749,17 @@ begin
     Exit;
   end;
   Room := ACell.Right - ACell.Left - 2 * TextInset;
-  Text := LMXFitText(ACanvas, LMXFieldText(AField), TextFont, Room);
+  Style := CellFont(AColumn);
+  Text := LMXFitText(ACanvas, LMXFieldText(AField), Style, Room);
   if Text = '' then
     Exit;
   X := ACell.Left + TextInset;
-  case AField.Alignment of
-    taRightJustify: X := X + Room - ACanvas.TextWidth(Text, TextFont);
-    taCenter: X := X + (Room - ACanvas.TextWidth(Text, TextFont)) / 2;
+  case AColumn.Alignment of
+    taRightJustify: X := X + Room - ACanvas.TextWidth(Text, Style);
+    taCenter: X := X + (Room - ACanvas.TextWidth(Text, Style)) / 2;
   end;
-  ACanvas.FontHeight(TextFont, Ascent, Descent);
-  ACanvas.DrawText(Text, X, (ACell.Top + ACell.Bottom + Ascent - Descent) / 2, TextFont,
+  ACanvas.FontHeight(Style, Ascent, Descent);
+  ACanvas.DrawText(Text, X, (ACell.Top + ACell.Bottom + Ascent - Descent) / 2, Style,
     ALetters);
 end;
 
@@ -1418,54 +1792,122 @@ begin
   Result := ((AColor shr 16) and $FF) * 299 + ((AColor shr 8) and $FF) * 587 + (AColor and $FF) * 114 < 140000;
 end;
 
+procedure TLMXDBGrid.RowTones(out ABack, ASelection, AOther, ALine, AHeader, AMark, ALetters,
+  AChosen: TLMXColor);
+var
+  InUse: Boolean;
+begin
+  InUse := FEditing or Focused;
+  ASelection := RowColors[InUse];
+  AHeader := HeaderColor;
+  ALine := RowLineColor;
+  AOther := AlternateUsual;
+  if Color <> clDefault then
+  begin
+    ASelection := RowOver[InUse];
+    AHeader := LineOver;
+    ALine := LineOver;
+    AOther := AlternateOver;
+  end;
+  AHeader := LMXColor(FAppearance.FixedColor, AHeader);
+  AOther := LMXColor(FAppearance.AlternateColor, AOther);
+  ABack := LMXColor(Color, $FFFFFFFF);
+  ALetters := FontColor(LMXTextColor);
+  // Zero: a linha selecionada fica com a cor de cada coluna
+  AChosen := 0;
+  AMark := Accent;
+  if (FAppearance.SelectedColor <> clDefault) and (FAppearance.SelectedColor <> clNone) then
+  begin
+    ASelection := LMXColor(FAppearance.SelectedColor, 0);
+    AMark := LMXColor(FAppearance.MarkColor, Accent);
+    if not InUse then
+      ASelection := LMXMix(ASelection, $FF000000 or ABack, 0.5);
+    if IsDark(ASelection) then
+      AChosen := $FFFFFFFF
+    else
+      AChosen := LMXTextColor;
+  end;
+  AChosen := LMXColor(FAppearance.SelectedFontColor, AChosen);
+end;
+
+{ O fundo de uma célula, com o que já estiver nela coberto. AColor: o escolhido para ela }
+procedure TLMXDBGrid.PaintBack(const ACanvas: ILMXCanvas; const ARect: TLMXRect; AColor: TColor;
+  ARow: Integer);
+var
+  Back, Selection, Other, Line, Header, Mark, Letters, Chosen: TLMXColor;
+begin
+  RowTones(Back, Selection, Other, Line, Header, Mark, Letters, Chosen);
+  ACanvas.FillRound(ARect, 0, Back);
+  if (AColor <> clDefault) and (AColor <> clNone) then
+    ACanvas.FillRound(ARect, 0, LMXColor(AColor, Back))
+  else if FAppearance.AlternateRows and (ARow <> FPaintedRow)
+    and not Odd(FFirstRecord + ARow) then
+    ACanvas.FillRound(ARect, 0, Other);
+  if ARow = FPaintedRow then
+    ACanvas.FillRound(ARect, 0, Selection);
+end;
+
+procedure TLMXDBGrid.DefaultDrawColumnCell(const ACanvas: ILMXCanvas; const ARect: TLMXRect;
+  ADataCol: Integer; AColumn: TLMXColumn; AState: TGridDrawState; AColor: TColor; AFontColor: TColor);
+var
+  Back, Selection, Other, Line, Header, Mark, Letters, Chosen: TLMXColor;
+begin
+  if (AColumn = nil) or (AColumn.Field = nil) then
+    Exit;
+  RowTones(Back, Selection, Other, Line, Header, Mark, Letters, Chosen);
+  if AColor <> clDefault then
+    ACanvas.FillRound(ARect, 0, LMXColor(AColor, Back))
+  else
+    PaintBack(ACanvas, ARect, AColumn.Color, FDrawnRow);
+  Letters := LMXColor(AColumn.Font.Color, Letters);
+  if (gdSelected in AState) and (Chosen <> 0) then
+    Letters := Chosen;
+  PaintCell(ACanvas, AColumn, AColumn.Field, ARect, LMXColor(AFontColor, Letters), Mark);
+end;
+
+{ A linha atual, a que está sendo mudada e a nova }
+procedure TLMXDBGrid.PaintIndicator(const ACanvas: ILMXCanvas; ARow: Integer; AColor: TLMXColor);
+var
+  Sign: String;
+  Style: TLMXFontData;
+  Ascent, Descent: Single;
+begin
+  case FLink.DataSet.State of
+    dsEdit: Sign := #$E2#$9C#$8E;
+    dsInsert: Sign := '*';
+  else
+    Sign := #$E2#$96#$B6;
+  end;
+  Style := LMXFont('Segoe UI Symbol', 10);
+  ACanvas.FontHeight(Style, Ascent, Descent);
+  ACanvas.DrawText(Sign, Border + (IndicatorWidth - ACanvas.TextWidth(Sign, Style)) / 2,
+    Border + HeaderHeight + (ARow + 0.5) * RowHeight + (Ascent - Descent) / 2, Style, AColor);
+end;
+
 procedure TLMXDBGrid.Paint(const ACanvas: ILMXCanvas);
 var
-  Shape, Bar, Thumb: TLMXRect;
+  Shape, Bar, Thumb, Cell: TLMXRect;
   InUse: Boolean;
-  I, Row, Rows, Active, ColumnX, RowY, First: Integer;
+  I, Row, Rows, Active, ColumnX, RowY, Tall, Head, Right: Integer;
   X, Ascent, Descent: Single;
   Title: String;
-  Back, Selection, Header, Line, Other, Mark: TLMXColor;
-  Letters: array[Boolean] of TLMXColor; // as da linha selecionada em True
+  Back, Selection, Header, Line, Other, Mark, Letters, Chosen, Ink: TLMXColor;
+  State: TGridDrawState;
+  Shown: TLMXShownColumn;
 begin
   Shape := LMXRect(0, 0, Width, Height);
   InUse := FEditing or Focused;
-  Selection := RowColors[InUse];
-  Header := HeaderColor;
-  Line := RowLineColor;
-  Other := AlternateUsual;
-  if Color <> clDefault then
-  begin
-    Selection := RowOver[InUse];
-    Header := LineOver;
-    Line := LineOver;
-    Other := AlternateOver;
-  end;
-  Header := LMXColor(FAppearance.FixedColor, Header);
-  Other := LMXColor(FAppearance.AlternateColor, Other);
-  Back := LMXColor(Color, $FFFFFFFF);
-  Letters[False] := FontColor(LMXTextColor);
-  Letters[True] := Letters[False];
-  Mark := Accent;
-  if (FAppearance.SelectedColor <> clDefault) and (FAppearance.SelectedColor <> clNone) then
-  begin
-    Selection := LMXColor(FAppearance.SelectedColor, 0);
-    Mark := LMXColor(FAppearance.MarkColor, Accent);
-    if not InUse then
-      Selection := LMXMix(Selection, $FF000000 or Back, 0.5);
-    if IsDark(Selection) then
-      Letters[True] := $FFFFFFFF
-    else
-      Letters[True] := LMXTextColor;
-  end;
-  Letters[True] := LMXColor(FAppearance.SelectedFontColor, Letters[True]);
+  Tall := RowHeight;
+  Head := Border + HeaderHeight;
+  Right := Origin + ViewWidth;
+  RowTones(Back, Selection, Other, Line, Header, Mark, Letters, Chosen);
   ACanvas.FillRound(Shape, 4, Back);
   ACanvas.Save;
   ACanvas.ClipRect(LMXInflate(Shape, -Border, -Border));
-  ACanvas.FillRound(LMXRect(Border, Border, Width - Border, Border + HeaderHeight), 0, Header);
+  ACanvas.FillRound(LMXRect(Border, Border, Width - Border, Head), 0, Header);
 
   ACanvas.Save;
-  ACanvas.ClipRect(LMXRect(Border, Border, Border + ViewWidth, Border + HeaderHeight + BodyHeight));
+  ACanvas.ClipRect(LMXRect(Border, Border, Right, Head + BodyHeight));
   Rows := 0;
   Active := 0;
   if FLink.Active then
@@ -1473,66 +1915,107 @@ begin
     Rows := FLink.RecordCount;
     Active := FLink.ActiveRecord;
   end;
+  FPaintedRow := -1;
+  if (Rows > 0) and (InUse or (dgAlwaysShowSelection in FOptions)) then
+    FPaintedRow := Active;
+  // Pela posição na tabela, para a cor andar com a linha quando a grade rola
+  FFirstRecord := Max(FRecNo - Active, 1);
   if FAppearance.AlternateRows then
-  begin
-    // Pela posição na tabela, para a cor andar com a linha quando a grade rola
-    First := Max(FRecNo - Active, 1);
     for Row := 0 to Rows - 1 do
-      if not Odd(First + Row) and (Row <> Active) then
-      begin
-        RowY := Border + HeaderHeight + Row * RowHeight;
-        ACanvas.FillRound(LMXRect(Border, RowY, Border + ViewWidth, RowY + RowHeight), 0, Other);
-      end;
-  end;
-  if Rows > 0 then
-    ACanvas.FillRound(LMXRect(Border, Border + HeaderHeight + Active * RowHeight, Border + ViewWidth,
-      Border + HeaderHeight + (Active + 1) * RowHeight), 0, Selection);
-  for Row := 1 to Rows do
-  begin
-    RowY := Border + HeaderHeight + Row * RowHeight;
-    ACanvas.FillRound(LMXRect(Border, RowY - 1, Border + ViewWidth, RowY), 0, Line);
-  end;
+      if not Odd(FFirstRecord + Row) and (Row <> FPaintedRow) then
+        ACanvas.FillRound(LMXRect(Border, Head + Row * Tall, Right, Head + (Row + 1) * Tall), 0, Other);
+  for I := 0 to High(FShown) do
+    if (FShown[I].Column.Color <> clDefault) and (FShown[I].Column.Color <> clNone) then
+      ACanvas.FillRound(LMXRect(Origin - FScrollX + ColumnLeft(I), Head, Origin - FScrollX + ColumnLeft(I)
+        + FShown[I].Width, Head + Rows * Tall), 0, LMXColor(FShown[I].Column.Color, Back));
+  if dgIndicator in FOptions then
+    ACanvas.FillRound(LMXRect(Border, Head, Origin, Head + BodyHeight), 0, Header);
+  if FPaintedRow >= 0 then
+    ACanvas.FillRound(LMXRect(Border, Head + Active * Tall, Right, Head + (Active + 1) * Tall), 0, Selection);
+  if dgRowLines in FOptions then
+    for Row := 1 to Rows do
+      ACanvas.FillRound(LMXRect(Border, Head + Row * Tall - 1, Right, Head + Row * Tall), 0, Line);
+  if (dgIndicator in FOptions) and (Rows > 0) then
+    PaintIndicator(ACanvas, Active, Letters);
 
+  // As colunas passam por baixo do indicador
+  ACanvas.ClipRect(LMXRect(Origin, Border, Right, Head + BodyHeight));
   ACanvas.FontHeight(TitleText, Ascent, Descent);
-  ColumnX := Border - FScrollX;
+  ColumnX := Origin - FScrollX;
   for I := 0 to High(FShown) do
   begin
+    Shown := FShown[I];
     // Só as colunas que aparecem
-    if (ColumnX < Border + ViewWidth) and (ColumnX + FShown[I].Width > Border) then
+    if (ColumnX < Right) and (ColumnX + Shown.Width > Origin) then
     begin
-      Title := LMXFitText(ACanvas, FShown[I].Title, TitleText, FShown[I].Width - 2 * TextInset);
-      X := ColumnX + TextInset;
-      if (FShown[I].Field <> nil) and (FShown[I].Field.Alignment = taRightJustify) then
-        X := ColumnX + FShown[I].Width - TextInset - ACanvas.TextWidth(Title, TitleText);
-      ACanvas.DrawText(Title, X, Border + (HeaderHeight + Ascent - Descent) / 2, TitleText,
-        LMXColor(FAppearance.TitleFont.Color, Letters[False]));
-      ACanvas.FillRound(LMXRect(ColumnX + FShown[I].Width - 1, Border + 6, ColumnX + FShown[I].Width,
-        Border + HeaderHeight - 6), 0, LineColor);
-      if FShown[I].Field <> nil then
+      if dgTitles in FOptions then
+      begin
+        Title := LMXFitText(ACanvas, Shown.Title, TitleText, Shown.Width - 2 * TextInset);
+        X := ColumnX + TextInset;
+        case Shown.Column.Alignment of
+          taRightJustify: X := ColumnX + Shown.Width - TextInset - ACanvas.TextWidth(Title, TitleText);
+          taCenter: X := ColumnX + (Shown.Width - ACanvas.TextWidth(Title, TitleText)) / 2;
+        end;
+        ACanvas.DrawText(Title, X, Border + (HeaderHeight + Ascent - Descent) / 2, TitleText,
+          LMXColor(FAppearance.TitleFont.Color, Letters));
+        ACanvas.FillRound(LMXRect(ColumnX + Shown.Width - 1, Border + 6, ColumnX + Shown.Width, Head - 6),
+          0, LineColor);
+      end;
+      if dgColLines in FOptions then
+        ACanvas.FillRound(LMXRect(ColumnX + Shown.Width - 1, Head, ColumnX + Shown.Width,
+          Head + Rows * Tall), 0, Line);
+      if Shown.Field <> nil then
         try
           for Row := 0 to Rows - 1 do
           begin
             // Os campos passam a valer os desta linha
             FLink.ActiveRecord := Row;
-            RowY := Border + HeaderHeight + Row * RowHeight;
-            PaintCell(ACanvas, FShown[I].Field,
-              LMXRect(ColumnX, RowY, ColumnX + FShown[I].Width, RowY + RowHeight - 1),
-              Letters[Row = Active], Mark);
+            RowY := Head + Row * Tall;
+            Cell := LMXRect(ColumnX, RowY, ColumnX + Shown.Width - Ord(dgColLines in FOptions),
+              RowY + Tall - Ord(dgRowLines in FOptions));
+            Ink := LMXColor(Shown.Column.Font.Color, Letters);
+            if (Row = FPaintedRow) and (Chosen <> 0) then
+              Ink := Chosen;
+            if FDefaultDrawing then
+              PaintCell(ACanvas, Shown.Column, Shown.Field, Cell, Ink, Mark);
+            if not Assigned(FOnDrawColumnCell) then
+              Continue;
+            State := [];
+            if Row = FPaintedRow then
+              Include(State, gdSelected);
+            if InUse and (Row = Active) and (I = FColumn) then
+              Include(State, gdFocused);
+            FDrawnRow := Row;
+            ACanvas.Save;
+            try
+              ACanvas.ClipRect(Cell);
+              FOnDrawColumnCell(Self, ACanvas, Cell, I, Shown.Column, State);
+            finally
+              ACanvas.Restore;
+            end;
           end;
         finally
           if Rows > 0 then
             FLink.ActiveRecord := Active;
         end;
-      if InUse and (I = FColumn) and (Rows > 0) then
-        ACanvas.StrokeRound(LMXRect(ColumnX, Border + HeaderHeight + Active * RowHeight,
-          ColumnX + FShown[I].Width, Border + HeaderHeight + (Active + 1) * RowHeight - 1), 2, 1, Mark);
+      if InUse and (I = FColumn) and (Rows > 0) and not (dgRowSelect in FOptions) then
+        ACanvas.StrokeRound(LMXRect(ColumnX, Head + Active * Tall, ColumnX + Shown.Width,
+          Head + (Active + 1) * Tall - 1), 2, 1, Mark);
+      // Onde a coluna arrastada vai entrar
+      if I = FDrop then
+      begin
+        X := ColumnX;
+        if FDrop > FDragColumn then
+          X := ColumnX + Shown.Width - 2;
+        ACanvas.FillRound(LMXRect(X, Border, X + 2, Head), 0, Mark);
+      end;
     end;
-    Inc(ColumnX, FShown[I].Width);
+    Inc(ColumnX, Shown.Width);
   end;
   ACanvas.Restore;
 
-  ACanvas.FillRound(LMXRect(Border, Border + HeaderHeight - 1, Width - Border,
-    Border + HeaderHeight), 0, LineColor);
+  if dgTitles in FOptions then
+    ACanvas.FillRound(LMXRect(Border, Head - 1, Width - Border, Head), 0, LineColor);
   PaintHint(ACanvas);
   if HasVertical then
   begin

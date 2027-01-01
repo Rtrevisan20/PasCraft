@@ -724,7 +724,7 @@ fn links_every_event_of_lmx_controls() {
         }
     }
     // Salvar apaga os métodos vazios
-    let body = "begin\n  if Sender = nil then Exit;\nend;";
+    let body = "begin\n  if Self = nil then Exit;\nend;";
     let code = window.code().replace("begin\n\nend;", body).replace("begin\n  \nend;", body);
     let index = window.view.workspace.active.unwrap();
     let buffer = &mut window.view.workspace.documents[index].buffer;
@@ -854,6 +854,59 @@ fn a_dialog_answers_with_its_buttons() {
     let _ = program.kill();
     let _ = program.wait();
     assert_eq!(std::fs::read_to_string(folder.join("resposta.txt")).unwrap().trim(), "programação", "{code}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn changes_the_options_and_columns_of_a_grid() {
+    use pascraft::controller::pascraft_designer::Action;
+    let dir = temp_dir("lmx opcoes da grade");
+    let mut window = window(&dir, ProjectKind::Lmx);
+    window.add("TLMXDBGrid", 16.0, 16.0);
+    let prop = |w: &Window, name: &str| w.designer().design.props.iter().find(|p| p.name == name).map(|p| p.value.clone());
+    let set = |w: &mut Window, name: &str, value: &str| {
+        w.set(name, value);
+        w.settle();
+        assert_eq!(w.designer().message, "", "{name}");
+    };
+    assert!(prop(&window, "Options").unwrap().contains("dgRowLines"));
+    assert_eq!(prop(&window, "ConfirmDelete"), None, "só em Options");
+    set(&mut window, "Options", "[dgTitles,dgIndicator,dgColumnMove,dgColLines]");
+    set(&mut window, "DefaultRowHeight", "32");
+    window.run(Command::Design(Action::EditItem {
+        name: "LMXDBGrid1".into(),
+        prop: "Columns".into(),
+        step: "add",
+        index: 0,
+    }));
+    window.settle();
+    let column = [
+        ("FieldName", "saldo"), ("Alignment", "taCenter"), ("Color", "clYellow"), ("Font.Color", "clRed"), ("Visible", "False"),
+    ];
+    for (name, value) in column {
+        set(&mut window, &format!("Columns.0.{name}"), value);
+        assert_eq!(prop(&window, &format!("Columns.0.{name}")).as_deref(), Some(value));
+    }
+    let lfm = window.lfm();
+    for text in ["dgColumnMove", "DefaultRowHeight = 32", "Alignment = taCenter", "Font.Color = clRed", "Visible = False"] {
+        assert!(lfm.contains(text), "{text}: {lfm}");
+    }
+
+    // O que a pessoa escreve no evento compila só com o uses que a IDE pôs
+    window.run(Command::Design(Action::LinkEvent {
+        name: "LMXDBGrid1".into(),
+        prop: "OnDrawColumnCell".into(),
+        method: String::new(),
+    }));
+    window.settle();
+    assert_eq!(window.designer().message, "");
+    window.frame(vec![]);
+    window.type_text("if gdSelected in State then LMXDBGrid1.DefaultDrawColumnCell(Canvas, Rect, DataCol, Column, State);");
+    window.frame(vec![]);
+    let code = window.code();
+    assert!(code.contains("const Canvas: ILMXCanvas") && code.contains("DefaultDrawColumnCell"), "{code}");
+    compile(&mut window);
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

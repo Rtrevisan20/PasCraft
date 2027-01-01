@@ -79,10 +79,31 @@ O `LMXGridTest` confere a grade e o texto. Os programas de teste ficam em `teste
 ## Grade
 `TLMXDBGrid`, na unit `LMX.DBGrids`: escolha o `DataSource`. Com `Columns` vazia, ela mostra todos os campos. No designer, um `TCDQuery` não abre o banco, e os dados aparecem só no programa. Para escolher o campo de uma coluna em uma lista, crie antes os campos com dois cliques na consulta; sem isso, escreva o nome.
 
+**`Options`**, com os nomes da LCL:
+- `dgTitles`, `dgIndicator`, `dgColLines` e `dgRowLines` escolhem o que aparece. `dgAlwaysShowSelection` mantém a linha selecionada à vista sem o foco.
+- `dgColumnResize` e `dgColumnMove` deixam mudar a largura e a ordem das colunas com o mouse.
+- `dgRowSelect` escolhe a linha toda e não deixa editar, como desligar o `dgEditing`. O Enter passa a ser do botão `Default`.
+- `dgTabs` faz o Tab andar pelas células. `dgConfirmDelete` pergunta antes de excluir.
+
+**Colunas:** `Alignment`, `Color`, `Font` e `Visible`, em cada uma. **Altura das linhas:** `DefaultRowHeight`, em que zero acompanha a fonte.
+
+**Eventos:** `OnTitleClick`, `OnCellClick` e `OnDrawColumnCell`. No de desenho, os campos valem os da linha da célula, e `DefaultDrawColumnCell` muda só as cores:
+
+```pascal
+procedure TForm1.LMXDBGrid1DrawColumnCell(Sender: TObject; const Canvas: ILMXCanvas;
+  const Rect: TLMXRect; DataCol: Integer; Column: TLMXColumn; State: TGridDrawState);
+begin
+  if (Column.FieldName = 'saldo') and (Column.Field.AsFloat < 0) then
+    LMXDBGrid1.DefaultDrawColumnCell(Canvas, Rect, DataCol, Column, State, clDefault, clRed);
+end;
+```
+
+Com um fundo transparente (`Color` em `clNone`), desligue também o `DefaultDrawing` e desenhe todas as células: o texto novo sairia por cima do antigo.
+
 Para editar:
 - **Enter, F2 ou digitar** abre a célula. Enter termina, Esc desiste, e Tab vai para a próxima já aberta.
 - **Sair da linha** grava. Um segundo Esc desfaz a linha inteira. Sair da grade só passa o texto para o campo: quem grava é o `Post` do programa ou a mudança de linha.
-- **Insert** põe uma linha, que some se nada for digitado. **Ctrl+Delete** exclui, e pergunta antes se `ConfirmDelete` estiver ligado.
+- **Insert** põe uma linha, que some se nada for digitado. **Ctrl+Delete** exclui, e pergunta antes se `dgConfirmDelete` estiver ligado.
 - **Espaço ou um clique na caixa** marca e desmarca um campo booleano.
 - Não abrem: a grade ou a coluna com `ReadOnly`, um campo que não se pode mudar, um número automático e um texto com várias linhas. Com `AutoEdit` desligado no `TDataSource`, o programa precisa chamar o `Edit` antes.
 
