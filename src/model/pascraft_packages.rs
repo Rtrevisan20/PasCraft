@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::pascraft_build_modes::Platform;
-use super::pascraft_folders::{belongs, expand_lazarus, lcl};
+use super::pascraft_folders::{belongs, bundled_source, expand_lazarus, lcl};
 use super::pascraft_project::{LMX, Macros, attribute, expand_macros, items, parse_xml, split_paths};
 
 pub const TARGET: &str = "x86_64-win64";
@@ -19,11 +19,12 @@ const BUILT_IN: &[&str] = &["buildintf", "fcl", "freetypelaz", "ideintf", "lazut
 /// O pacote de banco de dados que vem com a IDE.
 pub const DATABASE: &str = "CraftDAC";
 
-/// Onde procurar uma pasta que vem com a IDE: ao lado dela e, ao desenvolvê-la, no repositório.
-fn own_folders(name: &str) -> Vec<PathBuf> {
+/// Onde procurar os pacotes da IDE: ao lado dela e, ao desenvolvê-la, no repositório.
+fn own_folders() -> Vec<PathBuf> {
+    let name = "componentes";
     let source = cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(name));
     let exe = std::env::current_exe().unwrap_or_default();
-    [Some(exe.with_file_name(name)), repository(&exe).map(|f| f.join(name)), source]
+    [exe.parent().map(|ide| bundled_source(ide).join(name)), repository(&exe).map(|f| f.join(name)), source]
         .into_iter()
         .flatten()
         .collect()
@@ -38,9 +39,9 @@ fn repository(exe: &Path) -> Option<PathBuf> {
     ours.then(|| root.to_owned())
 }
 
-/// Os pacotes da própria IDE, na pasta `componentes`.
+/// Os pacotes da própria IDE: em `source/componentes` ou, no repositório, em `componentes`.
 pub fn own_packages() -> Option<PathBuf> {
-    own_folders("componentes").into_iter().find(|f| f.join("CraftDAC").is_dir())
+    own_folders().into_iter().find(|f| f.join("CraftDAC").is_dir())
 }
 
 /// O pacote do CraftDAC, os componentes de banco de dados.

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::model::pascraft_folders::{compilers, lcl};
+use crate::model::pascraft_folders::{compilers, components, lcl};
 use crate::model::pascraft_files::is_pascal_identifier;
 use crate::model::pascraft_packages::{PackageFinder, PackageRef, PackageUse, TARGET, copy_libraries};
 
@@ -248,7 +248,7 @@ fn compile(
     fs::write(work.join(PACKAGES_UNIT), packages_unit)
         .map_err(|e| format!("{PACKAGES_UNIT}: {e}"))?;
     let units = |path: PathBuf| format!("-Fu{}", path.display());
-    let component = |name: &str| lazarus.join("components").join(name).join("lib").join(TARGET);
+    let component = |name: &str| components(lazarus).join(name).join("lib").join(TARGET);
 
     run_fpc(bin, work, "o designer", |command| {
         command

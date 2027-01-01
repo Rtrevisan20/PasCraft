@@ -1,6 +1,6 @@
 <#
   Monta o compilador e as bibliotecas que vão junto com o PasCraft, para a IDE não precisar do
-  Lazarus instalado: compilador, componentes\LCL e componentes\Lazarus.
+  Lazarus instalado: compilador, source\lcl e source\componentes.
   -Pasta: a da IDE, onde fica o pascraft.exe.
   -Lazarus: um Lazarus já compilado com o Free Pascal que vai junto, com o código-fonte dos dois.
   -Fpc32: o Free Pascal de 32 bits, feito pelo montar-fpc32.ps1.
@@ -158,12 +158,25 @@ finally {
     Remove-Item Env:PASCRAFT_FPC
 }
 
-$partes = [ordered]@{ "$Destino\fpc" = "$Pasta\compilador"; "$Destino\lcl" = "$Pasta\componentes\LCL"; $Destino = "$Pasta\componentes\Lazarus" }
-New-Item -ItemType Directory -Force "$Pasta\componentes" | Out-Null
-foreach ($parte in $partes.Keys) {
-    if (Test-Path $partes[$parte]) { Remove-Item $partes[$parte] -Recurse -Force }
-    Move-Item $parte $partes[$parte]
+$source = "$Pasta\source"
+New-Item -ItemType Directory -Force "$source\componentes" | Out-Null
+if (Test-Path "$Pasta\compilador") { Remove-Item "$Pasta\compilador" -Recurse -Force }
+Move-Item "$Destino\fpc" "$Pasta\compilador"
+# Os pacotes vão para junto dos da IDE, que podem já estar lá
+$pacotesProntos = Get-ChildItem "$Destino\components" -Directory
+foreach ($parte in $pacotesProntos) {
+    $lugar = "$source\componentes\$($parte.Name)"
+    if (Test-Path $lugar) { Remove-Item $lugar -Recurse -Force }
+    Move-Item $parte.FullName $lugar
 }
+Remove-Item "$Destino\components" -Recurse -Force
+# A LCL, a lista dos pacotes, os ícones e as licenças
+foreach ($parte in Get-ChildItem $Destino) {
+    $lugar = "$source\$($parte.Name)"
+    if (Test-Path $lugar) { Remove-Item $lugar -Recurse -Force }
+    Move-Item $parte.FullName $lugar
+}
+Remove-Item $Destino
 
-$size = (Get-ChildItem @($partes.Values) -Recurse -File | Measure-Object Length -Sum)
-"{0}: {1:N0} MB em {2:N0} arquivos, {3} pacotes" -f $Pasta, ($size.Sum / 1MB), $size.Count, (Get-ChildItem "$Pasta\componentes\Lazarus\packager\globallinks").Count
+$size = (Get-ChildItem "$Pasta\compilador", $source -Recurse -File | Measure-Object Length -Sum)
+"{0}: {1:N0} MB em {2:N0} arquivos, {3} pacotes" -f $Pasta, ($size.Sum / 1MB), $size.Count, (Get-ChildItem "$source\packager\globallinks").Count

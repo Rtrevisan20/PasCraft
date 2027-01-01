@@ -12,7 +12,7 @@ use super::pascraft_build::{Build, BuildEvent, Program, clean};
 use super::pascraft_check::{OpenFile, PasCraftCheck, remove_compiled};
 use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step, Variable};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
-use super::pascraft_lazarus::{bundled, can_build, check_lazarus, lazarus_dir, use_lazarus};
+use super::pascraft_lazarus::{can_build, check_lazarus, find_lazarus, lazarus_dir};
 use super::pascraft_options_manager::PasCraftOptionsManager;
 use super::pascraft_package_manager::PasCraftPackageManager;
 use super::pascraft_plugin_manager::PasCraftPluginManager;
@@ -490,7 +490,7 @@ impl PasCraftWorkspace {
     pub fn new(wake: Wake, config: &Path) -> Self {
         let (options, problem) = PasCraftOptionsManager::new(config);
         // Antes de tudo o que usa o compilador ou a LCL
-        let lazarus = use_lazarus(options.options.lazarus.as_deref());
+        let lazarus = find_lazarus();
         let packages = PasCraftPackageManager::new(config, wake.clone());
         Self {
             lazarus_problem: check_lazarus(&lazarus).err(),
@@ -555,16 +555,12 @@ impl PasCraftWorkspace {
         }
     }
 
-    /// Troca a pasta do Lazarus, se a nova servir.
-    pub fn choose_lazarus(&mut self, folder: &Path) {
-        self.lazarus_problem = check_lazarus(folder).err();
+    /// Procura de novo o compilador e a LCL, depois de a pessoa consertar a instalação.
+    pub fn retry_lazarus(&mut self) {
+        self.lazarus_problem = check_lazarus(&find_lazarus()).err();
         if self.lazarus_problem.is_some() {
             return;
         }
-        // O nosso não é guardado: a pasta do PasCraft pode mudar de lugar
-        let ours = bundled().is_some_and(|b| b == folder);
-        self.options.options.lazarus = (!ours).then(|| folder.to_owned());
-        use_lazarus(Some(folder));
         self.packages.lazarus_changed();
         self.assistant = PasCraftAssistant::new(lazarus_dir(), self.wake.clone());
         self.units.lazarus_changed(lazarus_dir());

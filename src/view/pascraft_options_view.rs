@@ -11,7 +11,6 @@ use super::pascraft_paths_view::path_list;
 use super::pascraft_shortcuts_view::PasCraftShortcutsView;
 use super::pascraft_templates_view::PasCraftTemplatesView;
 use super::pascraft_theme as theme;
-use crate::controller::pascraft_lazarus::{bundled, lazarus_dir};
 use crate::controller::pascraft_options_manager::{export_theme, import_theme};
 use crate::model::pascraft_uses_order::{UsesOptions, UsesOrder};
 use crate::model::pascraft_format::FormatOptions;
@@ -41,8 +40,6 @@ pub struct PasCraftOptionsView {
     pub shortcuts: PasCraftShortcutsView,
     pub page: Page,
     pub templates: PasCraftTemplatesView,
-    /// A pasta escolhida, até a janela principal usar.
-    pub lazarus: Option<std::path::PathBuf>,
     /// As fontes do Windows, lidas na primeira vez que a página do editor aparece.
     fonts: Vec<FontFile>,
     loading: Option<Receiver<Vec<FontFile>>>,
@@ -206,19 +203,6 @@ impl PasCraftOptionsView {
             .on_hover_text("Se a janela ficar estreita, voltam a ser duas linhas");
         ui.checkbox(&mut options.icon_names, ICON_NAMES)
             .on_hover_text("Os componentes que não aparecem no programa, como um TTimer");
-        ui.horizontal(|ui| {
-            ui.label("Lazarus");
-            ui.label(RichText::new(lazarus_dir().display().to_string()).color(theme::weak_text()));
-            if ui.button("Trocar...").clicked() {
-                self.lazarus = rfd::FileDialog::new().set_title("Pasta do Lazarus").pick_folder();
-            }
-            // O que vem com o PasCraft dispensa instalar o Lazarus
-            if let Some(ours) = bundled().filter(|b| *b != lazarus_dir())
-                && ui.button("Usar o do PasCraft").clicked()
-            {
-                self.lazarus = Some(ours);
-            }
-        });
         ui.checkbox(&mut options.close_compile, "Fechar sozinha a janela da compilação, no fim");
         ui.checkbox(&mut options.reopen, "Ao iniciar, abrir o que estava aberto");
         ui.add_space(8.0);

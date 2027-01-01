@@ -1,30 +1,24 @@
-//! Trocar a pasta do Lazarus. Separado dos outros testes porque ela vale para o programa todo.
+//! O compilador e a LCL vêm com a IDE, e não há o que escolher.
 
 mod common;
 
 use common::{Window, temp_dir};
-use pascraft::controller::pascraft_lazarus::lazarus_dir;
 
+/// Até a 0.3.0 dava para escolher a pasta do Lazarus. A que ficou guardada não vale mais.
 #[test]
-fn recovers_from_a_wrong_folder() {
-    let dir = temp_dir("sem lazarus");
+fn ignores_the_folder_chosen_in_an_old_version() {
+    let dir = temp_dir("lazarus antigo");
     let config = dir.join("config");
-    let good = lazarus_dir();
+    std::fs::create_dir_all(&config).unwrap();
+    let options = config.join("options.json");
+    std::fs::write(&options, r#"{"lazarus": "C:/uma/pasta/que/nao/existe", "close_compile": false}"#).unwrap();
     let mut window = Window::with_config(&config);
     window.settle();
     assert_eq!(window.view.workspace.lazarus_problem, None);
-
-    window.view.workspace.choose_lazarus(&dir);
-    window.settle();
-    let problem = window.view.workspace.lazarus_problem.clone().unwrap();
-    assert!(problem.contains("não está em"), "{problem}");
-    assert_eq!(lazarus_dir(), good, "uma pasta errada não substitui a que funciona");
-    assert_eq!(window.view.workspace.options.options.lazarus, None);
-
-    window.view.workspace.choose_lazarus(&good);
+    assert!(!window.view.workspace.options.options.close_compile, "as outras opções continuam");
+    window.view.workspace.retry_lazarus();
     window.settle();
     assert_eq!(window.view.workspace.lazarus_problem, None);
-    assert_eq!(window.view.workspace.options.options.lazarus, Some(good));
     drop(window);
     let mut window = Window::new_project(&dir);
     window.settle();

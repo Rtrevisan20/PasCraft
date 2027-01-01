@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use common::{Window, temp_dir};
 use pascraft::controller::pascraft_designer::Action;
 use pascraft::controller::pascraft_lazarus::lazarus_dir;
+use pascraft::model::pascraft_folders::components;
 use pascraft::model::pascraft_project::ProjectKind;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
@@ -251,8 +252,8 @@ fn a_bad_package_changes_nothing() {
 fn uses_a_package_that_comes_with_lazarus() {
     let dir = temp_dir("datas");
     let mut window = window(&dir);
-    let lpk = r"components\datetimectrls\design\datetimectrlsdsgn.lpk";
-    install(&mut window, lazarus_dir().join(lpk)).unwrap();
+    let lpk = r"datetimectrls\design\datetimectrlsdsgn.lpk";
+    install(&mut window, components(&lazarus_dir()).join(lpk)).unwrap();
     window.add("TDateTimePicker", 40.0, 48.0);
     window.settle();
     compile(&mut window);

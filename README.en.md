@@ -15,8 +15,8 @@ saves ordinary `.pas` and `.lfm` files that Lazarus can open too.
 ## Install
 
 You need 64-bit Windows 10 or later and about 1.2 GB of disk space. Lazarus is not required:
-PasCraft ships Free Pascal 3.2.4, the LCL from Lazarus 4.8 and the most used packages. If you
-already have a 64-bit Lazarus, you can pick its folder in the options; it is only read.
+PasCraft ships Free Pascal 3.2.4, the LCL from Lazarus 4.8 and the most used packages, and
+always uses those.
 
 Get the installer or the `.zip` from the
 [releases page](https://github.com/Rtrevisan20/PasCraft/releases). The files are not digitally
@@ -49,6 +49,6 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
 ## License
 
 GPL-3.0-or-later. The `host`, `plugins` and `componentes` folders are MIT, so commercial
-components and plugins are welcome. `componentes/LCL` and `componentes/Lazarus` come from Lazarus and keep
-its licenses. The programs you create belong to you.
+components and plugins are welcome. The LCL and the Lazarus packages, in the
+`source` folder of the installed IDE, keep their own licenses. The programs you create belong to you.
 The JetBrains Mono and IBM Plex Sans fonts in `assets` are under the SIL OFL 1.1.

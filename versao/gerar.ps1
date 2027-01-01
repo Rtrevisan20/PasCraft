@@ -34,18 +34,19 @@ try {
     $files = Join-Path $out "PasCraft-$version"
     New-Item -ItemType Directory $files | Out-Null
     Copy-Item $exe, 'LICENSE', 'README.md', 'README.en.md' $files
-    New-Item -ItemType Directory "$files\componentes", "$files\plugins\organizar" | Out-Null
+    New-Item -ItemType Directory "$files\source\componentes", "$files\plugins\organizar" | Out-Null
     # Só o que está no repositório, sem o que o Lazarus tenha compilado ali
     foreach ($file in git ls-files --cached --others --exclude-standard componentes plugins) {
         if ($file -match '^componentes/LMX/(testes/|.*\.sh$|\.gitignore$)') { continue }
-        $target = Join-Path $files $file
+        # No repositório, os pacotes da IDE ficam em componentes
+        $target = Join-Path $files ($file -replace '^componentes/', 'source/componentes/')
         New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
         Copy-Item $file $target
     }
 
     # A DLL do Skia, que o LMX usa, não está no Git
     if (-not (Test-Path 'componentes\LMX\libSkiaSharp.dll')) { throw 'Falta a DLL do Skia. Rode: sh componentes/LMX/baixar-skia.sh' }
-    Copy-Item 'componentes\LMX\libSkiaSharp.dll' "$files\componentes\LMX"
+    Copy-Item 'componentes\LMX\libSkiaSharp.dll' "$files\source\componentes\LMX"
 
     if (-not (Test-Path 'target\fpc32')) { & "$PSScriptRoot\montar-fpc32.ps1" -Fpc "$Lazarus\fpc\3.2.4\bin\x86_64-win64" }
     # O compilador, a LCL e os pacotes, para não precisar do Lazarus. As licenças vão lá dentro

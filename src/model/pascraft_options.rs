@@ -249,8 +249,6 @@ impl Default for EditorOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
-    /// Onde está o Lazarus, se a pessoa escolheu. None: a IDE procura.
-    pub lazarus: Option<std::path::PathBuf>,
     /// Pastas onde procurar units em todos os projetos, como o Library Path do Delphi.
     pub library: Vec<std::path::PathBuf>,
     /// Onde o último projeto foi criado, para sugerir no próximo.
@@ -303,7 +301,6 @@ impl Default for Options {
         Self {
             theme,
             themes: Vec::new(),
-            lazarus: None,
             library: Vec::new(),
             projects: None,
             zoom: 1.0,

@@ -39,7 +39,6 @@ use super::{pascraft_icons as icons, pascraft_theme as theme};
 use crate::controller::pascraft_assistant::Question;
 use crate::controller::pascraft_debugger::{DebugStatus, Step};
 use crate::controller::pascraft_designer::{Action, HostStatus};
-use crate::controller::pascraft_lazarus::use_lazarus;
 use crate::controller::pascraft_workspace::{Command, PasCraftWorkspace};
 use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_extension::Extension;
@@ -1355,24 +1354,17 @@ impl PasCraftMainView {
         }
     }
 
-    /// Sem o Lazarus não dá para compilar nem desenhar formulários.
+    /// Sem o compilador e a LCL não dá para compilar nem desenhar formulários.
     fn lazarus_banner(&mut self, ui: &mut Ui) {
-        let problem = self.workspace.lazarus_problem.clone().unwrap_or_default();
         ui.add_space(6.0);
-        ui.colored_label(theme::warning(), problem);
-        ui.label("O PasCraft usa o compilador e os componentes do Lazarus de 64 bits, versão 4.8.");
-        ui.horizontal(|ui| {
-            if ui.button("Escolher a pasta do Lazarus...").clicked()
-                && let Some(folder) = rfd::FileDialog::new().pick_folder()
-            {
-                self.workspace.choose_lazarus(&folder);
-            }
-            ui.hyperlink_to("Baixar o Lazarus", "https://www.lazarus-ide.org/");
-            if ui.button("Procurar de novo").clicked() {
-                let folder = use_lazarus(None);
-                self.workspace.choose_lazarus(&folder);
-            }
-        });
+        ui.colored_label(theme::warning(), "Faltam o compilador e a LCL que vêm com o PasCraft.");
+        ui.label("Instale o PasCraft de novo. Se você o compilou, rode antes versao/montar-pascal.ps1.");
+        if let Some(problem) = &self.workspace.lazarus_problem {
+            ui.label(RichText::new(problem).small().color(theme::weak_text()));
+        }
+        if ui.button("Procurar de novo").clicked() {
+            self.workspace.retry_lazarus();
+        }
         ui.add_space(6.0);
     }
 
@@ -1700,9 +1692,6 @@ impl PasCraftMainView {
         status.show(ui, |ui| self.status(ui, &mut commands));
         if std::mem::take(&mut self.workspace.wants_attention) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
-        if let Some(folder) = self.options.lazarus.take() {
-            self.workspace.choose_lazarus(&folder);
         }
         if self.keys.contains(&Shortcut::OnlyEditor) {
             self.toggle_only_editor();

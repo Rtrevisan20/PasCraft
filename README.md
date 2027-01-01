@@ -17,8 +17,8 @@ código, compilar, executar e depurar. O plano está em [PLANO.md](PLANO.md).
 
 Precisa de Windows 10 ou mais novo, de 64 bits, e de uns 1,2 GB livres. Não precisa do Lazarus: o
 PasCraft traz o Free Pascal 3.2.4, a LCL do Lazarus 4.8 e os pacotes mais usados, nas pastas
-`compilador`, `componentes/LCL` e `componentes/Lazarus`.
-Quem já tem um Lazarus de 64 bits pode usá-lo: a pasta é escolhida em **Opções**, e só é lida.
+`compilador`, `source/lcl` e `source/componentes`. É sempre esse que a IDE usa.
+Guarde os seus componentes em outra pasta: ao atualizar, o instalador troca a `source` inteira.
 
 Baixe o instalador ou o `.zip` na [página de versões](https://github.com/Rtrevisan20/PasCraft/releases).
 Os arquivos não têm assinatura digital, então o Windows pode mostrar um aviso antes de abrir.
@@ -31,11 +31,11 @@ Desinstalar mantém as suas opções, em `%LOCALAPPDATA%\PasCraft`.
     cargo run --release
     cargo test
 
-Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, monte-a com
+Compilada assim, e sem as pastas dela, a IDE usa um Lazarus instalado. Para montar as pastas, rode
 `versao/montar-fpc32.ps1`, que compila o Free Pascal de 32 bits, e depois
-`versao/montar-pascal.ps1`, que põe o `compilador` e os `componentes` em `target/release`, ao lado
-do `pascraft.exe`. A variável
-`PASCRAFT_LAZARUS` escolhe outra pasta. `versao/gerar.ps1` faz tudo e cria o instalador e o
+`versao/montar-pascal.ps1`, que põe as pastas `compilador` e `source` em `target/release`, ao lado
+do `pascraft.exe`. Nos testes, a variável
+`PASCRAFT_LAZARUS` escolhe outro Lazarus. `versao/gerar.ps1` faz tudo e cria o instalador e o
 `.zip`, com o Inno Setup 6 ou 7.
 
 ## Usar
@@ -171,8 +171,7 @@ Delphi, em uma pasta para cada combinação:
 - Um projeto antigo continua como estava. Para dividi-lo, abra a lista do modo e escolha **Criar
   Debug e Release**.
 
-O compilador de 32 bits vem com o PasCraft. Um Lazarus seu só compila para 32 bits se tiver o
-`ppcross386.exe` e a LCL para `i386-win32`.
+O compilador de 32 bits vem com o PasCraft.
 
 ## Pastas de busca e Boss
 
@@ -322,6 +321,6 @@ elas. Funciona no PasCraft e no Lazarus. É um protótipo: as propriedades ainda
 
 GPL-3.0 ou posterior. As pastas `host`, `plugins` e `componentes` usam a licença MIT, para aceitar
 componentes, plugins e programas comerciais.
-As pastas `componentes/LCL` e `componentes/Lazarus` vêm do Lazarus, com as licenças dele.
+A LCL e os pacotes do Lazarus, na pasta `source` da IDE instalada, têm as licenças deles.
 Os programas criados com a IDE pertencem a quem os fez.
 As fontes JetBrains Mono e IBM Plex Sans, em `assets`, usam a licença SIL OFL 1.1.

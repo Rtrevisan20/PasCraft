@@ -14,6 +14,7 @@ use super::pascraft_designer::Wake;
 use super::pascraft_host::probe;
 use super::pascraft_host_build::build_host;
 use super::pascraft_lazarus::lazarus_dir;
+use crate::model::pascraft_folders::{expand_lazarus, shorten_lazarus};
 use crate::model::pascraft_packages::{
     PackageFinder, PackageInfo, PackageRef, database_package, own_package, own_packages, package_info,
 };
@@ -33,7 +34,6 @@ const DEFAULTS: &[&str] = &[
     "Printer4Lazarus",
     "TurboPowerIPro",
 ];
-const LAZARUS: &str = "$(LazarusDir)";
 /// A pasta `componentes` da IDE, que muda de lugar com ela.
 const OWN: &str = "$(PasCraftComponentes)";
 
@@ -159,13 +159,10 @@ impl PasCraftPackageManager {
     fn save(&self) -> Result<(), String> {
         let lazarus = lazarus_dir();
         let own = own_packages();
-        let folders = [(LAZARUS, Some(&lazarus)), (OWN, own.as_ref())];
         let path = |p: &PackageInfo| {
-            let inside = |(name, folder): &(&str, Option<&PathBuf>)| {
-                let inside = p.file.strip_prefix(folder.as_ref()?).ok()?;
-                Some(format!("{name}/{}", inside.display()))
-            };
-            folders.iter().find_map(inside).unwrap_or_else(|| p.file.display().to_string())
+            let ours = || Some(format!("{OWN}/{}", p.file.strip_prefix(own.as_ref()?).ok()?.display()));
+            let short = shorten_lazarus(&p.file, &lazarus).or_else(ours);
+            short.unwrap_or_else(|| p.file.display().to_string())
         };
         let paths: Vec<String> = self.installed.iter().map(path).collect();
         let text = serde_json::to_string_pretty(&serde_json::json!({ "packages": paths, "database": true }))
@@ -190,7 +187,7 @@ fn installed_in(file: &Path, lazarus: &Path) -> Vec<PackageInfo> {
         // O nome do CraftDAC antes de ele ter um
         let path = match &own {
             Some(own) if path.ends_with("PasCraftDatabase.lpk") => return database_package(own),
-            _ => path.replace(LAZARUS, &lazarus.to_string_lossy()),
+            _ => expand_lazarus(path, lazarus),
         };
         let path = PathBuf::from(match &own {
             Some(own) => path.replace(OWN, &own.to_string_lossy()),

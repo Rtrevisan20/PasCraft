@@ -7,7 +7,7 @@ use std::sync::RwLock;
 
 use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc};
 use crate::model::pascraft_build_modes::Platform;
-use crate::model::pascraft_folders::{bundled_lazarus, lcl};
+use crate::model::pascraft_folders::{bundled_source, lcl};
 use crate::model::pascraft_packages::TARGET;
 
 const USUAL: &str = r"C:\lazarus";
@@ -20,15 +20,14 @@ pub fn lazarus_dir() -> PathBuf {
     if let Some(folder) = FOLDER.read().ok().and_then(|f| f.clone()) {
         return folder;
     }
-    use_lazarus(None)
+    find_lazarus()
 }
 
-/// Passa a usar a pasta escolhida pela pessoa ou, sem uma, a que for encontrada.
-pub fn use_lazarus(chosen: Option<&Path>) -> PathBuf {
+/// Passa a usar o que vem com a IDE. Compilada do código, sem ele, serve um Lazarus instalado. A
+/// variável é para os testes.
+pub fn find_lazarus() -> PathBuf {
     let variable = || std::env::var_os("PASCRAFT_LAZARUS").map(PathBuf::from);
-    let folder = chosen
-        .map(Path::to_owned)
-        .or_else(variable)
+    let folder = variable()
         .or_else(bundled)
         .or_else(detect)
         .unwrap_or_else(|| USUAL.into());
@@ -39,8 +38,8 @@ pub fn use_lazarus(chosen: Option<&Path>) -> PathBuf {
 }
 
 /// O Lazarus que vem com o PasCraft, com o compilador e a LCL em pastas separadas.
-pub fn bundled() -> Option<PathBuf> {
-    let folder = bundled_lazarus(std::env::current_exe().ok()?.parent()?);
+fn bundled() -> Option<PathBuf> {
+    let folder = bundled_source(std::env::current_exe().ok()?.parent()?);
     check_lazarus(&folder).is_ok().then_some(folder)
 }
 

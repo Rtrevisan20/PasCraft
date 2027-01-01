@@ -6,7 +6,7 @@
 - **Interface:** egui, tudo em Rust. É a mesma base do [PhotoCraft](https://github.com/storytold/photocraft/wiki). O editor de código será nosso.
 - **Licença:** GPL-3.0 ou posterior para a IDE: quem distribuir uma versão modificada precisa abrir o código. Os programas criados nela continuam livres para vender. O `host` leva uma licença permissiva (MIT), para aceitar componentes comerciais.
 - **Primeiro alvo:** Windows 64 bits, com FPC 3.2.4 e a LCL do Lazarus 4.8 recompilada com ele. O 3.2.2 fica de reserva, se os testes não passarem.
-- **Sem exigir o Lazarus:** a IDE leva o compilador, a LCL, o FpDebug e 12 pacotes, em `compilador`, `componentes/LCL` e `componentes/Lazarus`, ao lado dela. `versao/montar-pascal.ps1` as monta a partir de `C:\Lazarus-fpc324` e do Free Pascal de 32 bits, que `versao/montar-fpc32.ps1` compila do código oficial. Quem quiser usa o próprio Lazarus.
+- **Sem exigir o Lazarus:** a IDE leva o compilador, a LCL, o FpDebug e 12 pacotes, em `compilador`, `source/lcl` e `source/componentes`, ao lado dela. `versao/montar-pascal.ps1` as monta a partir de `C:\Lazarus-fpc324` e do Free Pascal de 32 bits, que `versao/montar-fpc32.ps1` compila do código oficial. Quem quiser usa o próprio Lazarus.
 - **Nome:** uma busca rápida não achou outro PasCraft. Antes de divulgar, checar marca e deixar claro que não é um produto oficial da suíte ArtCraft.
 
 ## Estrutura (MVC, prefixo PasCraft)
@@ -85,10 +85,11 @@
     6. **Estilos:** um arquivo com as cores e formas do programa inteiro, com tema claro e escuro.
 17. **IDE pela linha de comando.** Conferir um formulário e compilar, com a resposta em JSON, para scripts e para uma IA.
 18. **Pastas da IDE mais organizadas. Feito.** O caminho de cada parte vem de um lugar só,
-    `src/model/pascraft_folders.rs`, e um Lazarus instalado continua servindo.
-    - `compilador`: o FPC. `componentes`: `LCL`, `Lazarus` (os pacotes que vêm dele), `CraftDAC`, `LMX` e `PasCraftUI`.
+    `src/model/pascraft_folders.rs`.
+    - `compilador`: o FPC. `source/lcl`: a LCL. `source/componentes`: os pacotes do Lazarus e os nossos, lado a lado.
+    - `source/packager` e `source/images`: a lista dos pacotes do Lazarus e os ícones que eles usam.
     - `plugins` e `licencas`. As pastas `exemplos` e `ajuda` entram quando houver o que pôr nelas.
-    - Dentro de `Lazarus`, a divisão é a original: os pacotes usam caminhos relativos entre eles.
+    - No repositório, os nossos pacotes ficam em `componentes`.
 19. **LMX no padrão da LCL.** Units `LMX.Skia.Api` e tipos `TLMXColor` (feito). Depois: cada componente na
     página da paleta em que a LCL põe o equivalente, `TCDDataSource` no CraftDAC, e as propriedades da LCL em todos.
 20. **CraftArgon2.** A HD-Argon2Lib4D do dono, em `componentes/CraftArgon2`, instalada por padrão.
@@ -102,7 +103,7 @@
 
 ## Decidido
 - Interface em egui, licença GPL-3.0 ou posterior.
-- LCL própria, em `componentes/LCL`. Um Lazarus escolhido pela pessoa é só leitura.
+- LCL própria, em `source/lcl`. Não há mais a opção de escolher outro Lazarus.
 - GitHub na etapa 2.
 
 ## Componentes personalizáveis, no espírito do FMX
