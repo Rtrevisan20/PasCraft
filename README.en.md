@@ -12,6 +12,9 @@ saves ordinary `.pas` and `.lfm` files that Lazarus can open too.
 
 **Status: early version.** The interface is in Brazilian Portuguese only, for now.
 
+> **Warning:** until version 1.0, a new release may change names, properties and folders, and a project made with
+> an earlier one may need adjustments, especially with LMX and CraftDAC. Keep a copy of your project before updating.
+
 ## Install
 
 You need 64-bit Windows 10 or later and about 1.2 GB of disk space. Lazarus is not required:
@@ -39,7 +42,7 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
 - CraftDAC, database components for SQLite, PostgreSQL, Firebird, MySQL and MariaDB, and data modules.
 - CraftArgon2 (password hashing with Argon2) and CraftLog (logging), ready in any project: just add the unit
   to `uses`.
-- LMX, an early prototype of a visual framework drawn with Skia, without the LCL.
+- LMX, an early prototype of a visual framework drawn in pure Pascal by CraftSkia, without the LCL or any DLL.
 - Component packages (`.lpk`) and plugins, which can be written in Pascal.
 - Themes, colors, fonts and keyboard shortcuts, in Delphi, Lazarus or VS Code style.
 

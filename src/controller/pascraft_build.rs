@@ -17,7 +17,7 @@ use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_compile_progress::Step;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_missing_password::missing_passwords;
-use crate::model::pascraft_packages::{PackageFinder, copy_libraries};
+use crate::model::pascraft_packages::PackageFinder;
 use crate::model::pascraft_project_list::same_path;
 use crate::model::pascraft_project::Project;
 use crate::model::pascraft_resource::{self, project_resource};
@@ -173,15 +173,6 @@ fn compile(
     folder(&project.unit_output)?;
     let target = project.executable.parent().unwrap_or(Path::new(""));
     folder(target)?;
-    if project.is_lmx() {
-        if project.platform != Platform::Win64 {
-            return Err("O LMX só compila para 64 bits por enquanto. Troque a plataforma do projeto.".into());
-        }
-        if copy_libraries(&packages, target)? == 0 {
-            return Err("Falta a libSkiaSharp.dll na pasta do LMX. Reinstale o PasCraft ou, no \
-                        repositório, rode: sh componentes/LMX/baixar-skia.sh".into());
-        }
-    }
     create_resource(project)?;
     drop_stale_units(project);
 

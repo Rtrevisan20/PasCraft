@@ -1,11 +1,11 @@
 # LMX, protótipo
 
-Framework visual próprio do PasCraft, sem a LCL, desenhado pelo Skia. Ainda é um protótipo, com poucos controles.
+Framework visual próprio do PasCraft, sem a LCL, desenhado pelo [CraftSkia](../CraftSkia/LEIAME.md). Ainda é um protótipo, com poucos controles.
 
 ## Projetos
 Em **Novo projeto**, há dois tipos de aplicativo com janelas, e eles não se misturam:
 - **Aplicativo com janelas:** só a LCL. A paleta não mostra o LMX.
-- **Aplicativo com janelas (LMX):** só o LMX. A paleta mostra só os controles dele, nas páginas em que a LCL tem os equivalentes, e os do CraftDAC, e a IDE põe a `libSkiaSharp.dll` ao lado do programa. Não precisa instalar pacote. Só 64 bits.
+- **Aplicativo com janelas (LMX):** só o LMX. A paleta mostra só os controles dele, nas páginas em que a LCL tem os equivalentes, e os do CraftDAC. Não precisa instalar pacote, e o programa é um arquivo só, em 32 ou 64 bits.
 
 ## Posição dos controles
 Como na LCL, no designer e no programa:
@@ -71,7 +71,6 @@ end;
 
 ## Como rodar
 ```
-sh componentes/LMX/baixar-skia.sh          # uma vez: a DLL do Skia, 13 MB, fora do Git
 sh componentes/LMX/compilar.sh LMXDemo     # e LMXBench, LMXTest, LMXSharp
 ```
 O `LMXGridTest` confere a grade e o texto. Os programas de teste ficam em `testes`.
@@ -108,15 +107,15 @@ Para editar:
 - Não abrem: a grade ou a coluna com `ReadOnly`, um campo que não se pode mudar, um número automático e um texto com várias linhas. Com `AutoEdit` desligado no `TDataSource`, o programa precisa chamar o `Edit` antes.
 
 ## Resultados (30/12/2026, uma máquina, Windows 11, tela em 100%)
+O texto e o painel foram medidos ainda com a DLL do Skia.
 - **Texto:** nitidez 1,08 em 100% e 1,04 em 150%; o ClearType do Windows dá 1,09 e 0,97 (`LMXSharp`). Em 150%, a janela recebeu a mensagem de troca de escala, sem uma tela física nessa escala.
 - **Acentos:** `ãéôàüçÕ` com as teclas de acento, nos teclados Internacional e ABNT2 (`LMXTest`).
-- **Painel de 1920x1080 com sombra:** 0,6 ms para desenhar, 1,1 ms com a cópia para a tela. O da LCL: 18 e 19 ms (`LMXBench`). Tudo pelo processador.
-- **Tamanho:** a DLL tem 13,3 MB. `LMXDemo.exe`, sem a LCL, tem 0,3 MB.
+- **Painel de 1920x1080 com sombra:** 2,0 ms para desenhar, 2,5 ms com a cópia para a tela. O da LCL: 18 e 19 ms (`LMXBench`). Tudo pelo processador.
 - **Designer:** mostra, aninha, arrasta, redimensiona, edita e salva no `.lfm` (`tests/pascraft_lmx.rs`).
 
 ## Como está dividido
-- `LMX.Canvas`: a interface de desenho. Trocar o Skia é escrever outra unit como `LMX.Skia.Canvas`.
-- `LMX.Skia.Api`: a ligação com a DLL. `LMX.Controls` e `LMX.Forms`: a base dos controles e a janela.
+- `LMX.Canvas`: a interface de desenho. `LMX.Skia.Canvas` a liga ao CraftSkia.
+- `LMX.Controls` e `LMX.Forms`: a base dos controles e a janela.
 - `LMX.StdCtrls`, `LMX.ExtCtrls` e `LMX.DBGrids`: os controles, separados como na LCL.
 - Até a 0.3.0, as units eram `LmxForms`, `LmxControls` e assim por diante. Ao abrir um projeto com esses nomes, a IDE oferece trocar e guarda uma cópia dos arquivos.
 - `LMX.Design`: o que o designer pede a um controle. A cópia dele está em `host/PasCraftHostForeign.pas`.
@@ -130,4 +129,3 @@ Para editar:
 
 ## Licenças
 O LMX: MIT, em `LICENSE`.
-SkiaSharp: MIT. Skia: BSD de 3 cláusulas. Os textos estão em `libSkiaSharp.LICENSE.txt`, que a IDE copia junto com a DLL e tem que acompanhar o programa.

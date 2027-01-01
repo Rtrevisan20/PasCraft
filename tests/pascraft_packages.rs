@@ -405,8 +405,8 @@ fn starts_with_the_common_packages() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-const USES_BOTH: &str = "program Usa;\n{$mode objfpc}{$H+}\nuses\n  SysUtils, CraftArgon2, CraftLog;\n\
-    begin\n  Log.Info('a senha confere: %s',\n    \
+const USES_BOTH: &str = "program Usa;\n{$mode objfpc}{$H+}\nuses\n  SysUtils, CraftArgon2, CraftLog, CraftSkia;\n\
+    begin\n  if SkiaRect(1, 2, 3, 4).Left <> 1 then Halt(1);\n  Log.Info('a senha confere: %s',\n    \
     [BoolToStr(TCraftArgon2.VerifyPassword(TCraftArgon2.HashPassword('abc'), 'abc'), True)]);\nend.\n";
 
 fn wrote_the_log(exe: &Path) {
@@ -438,7 +438,7 @@ fn uses_the_libraries_of_the_ide() {
     buffer.insert(USES_BOTH);
     compile(&mut window);
     let saved = lpi(&window);
-    assert!(saved.contains("CraftArgon2") && saved.contains("CraftLog"), "{saved}");
+    assert!(saved.contains("CraftArgon2") && saved.contains("CraftLog") && saved.contains("CraftSkia"), "{saved}");
     wrote_the_log(&window.view.workspace.project.as_ref().unwrap().executable.clone());
     drop(window);
 

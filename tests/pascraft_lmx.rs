@@ -1,5 +1,4 @@
 //! Projetos só do LMX: a paleta, o designer, a compilação e o programa pronto.
-//! Precisam da DLL do Skia em `componentes/LMX`: `sh componentes/LMX/baixar-skia.sh`.
 
 mod common;
 
@@ -9,7 +8,9 @@ use std::time::Duration;
 
 use common::{Window, temp_dir};
 use eframe::egui::Event;
+use pascraft::controller::pascraft_lazarus::{can_build, lazarus_dir};
 use pascraft::controller::pascraft_workspace::Command;
+use pascraft::model::pascraft_build_modes::Platform;
 use pascraft::model::pascraft_messages::Severity;
 use pascraft::model::pascraft_project::{NewForm, NewUnit, ProjectKind};
 
@@ -99,6 +100,16 @@ fn draws_and_moves_lmx_controls() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Abre, e continua aberto: a janela leu o formulário e achou as fontes
+fn stays_open(exe: &Path) {
+    let mut program = Process::new(exe).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let ended = program.try_wait().unwrap();
+    let _ = program.kill();
+    let _ = program.wait();
+    assert!(ended.is_none(), "o programa fechou sozinho: {ended:?}");
+}
+
 #[test]
 fn compiles_and_runs_without_the_lcl() {
     let dir = temp_dir("lmx programa");
@@ -114,18 +125,26 @@ fn compiles_and_runs_without_the_lcl() {
     window.add("TLMXButton", 40.0, 40.0);
     compile(&mut window);
     let exe = window.view.workspace.project.as_ref().unwrap().executable.clone();
-    let near = |name: &str| exe.with_file_name(name).is_file();
-    assert!(near("libSkiaSharp.dll") && near("libSkiaSharp.LICENSE.txt"));
+    let dlls = std::fs::read_dir(exe.parent().unwrap()).unwrap().flatten()
+        .filter(|f| f.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"))).count();
+    assert_eq!(dlls, 0, "o programa não precisa de nenhuma DLL");
     let size = std::fs::metadata(&exe).unwrap().len();
     println!("tamanho do programa: {size}");
 
-    // Abre, e continua aberto: a janela leu o formulário e achou a DLL
-    let mut program = Process::new(&exe).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(1500));
-    let ended = program.try_wait().unwrap();
-    let _ = program.kill();
-    let _ = program.wait();
-    assert!(ended.is_none(), "o programa fechou sozinho: {ended:?}");
+    stays_open(&exe);
+
+    // O mesmo projeto em 32 bits
+    if let Err(error) = can_build(&lazarus_dir(), Platform::Win32) {
+        eprintln!("32 bits pulado: {error}");
+    } else {
+        window.run(Command::SetPlatform(Platform::Win32));
+        compile(&mut window);
+        let exe = window.view.workspace.project.as_ref().unwrap().executable.clone();
+        let data = std::fs::read(&exe).unwrap();
+        let header = u32::from_le_bytes(data[60..64].try_into().unwrap()) as usize;
+        assert_eq!(data[header + 4..header + 6], [0x4c, 0x01], "não saiu em 32 bits");
+        stays_open(&exe);
+    }
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -139,8 +158,6 @@ fn an_lcl_project_has_no_lmx() {
     assert!(palette.iter().any(|i| i.class == "TDataSource"));
     window.add("TButton", 40.0, 40.0);
     compile(&mut window);
-    let exe = window.view.workspace.project.as_ref().unwrap().executable.clone();
-    assert!(!exe.with_file_name("libSkiaSharp.dll").exists());
 
     // A mesma janela passa a um projeto do LMX, e a paleta acompanha
     let other = dir.join("outro");

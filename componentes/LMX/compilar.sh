@@ -7,8 +7,7 @@ L=target/release/source
 export PASCRAFT_FPC="$(pwd -W)/$P"
 export PATH="$PWD/$P/bin/x86_64-win64:$PATH"
 mkdir -p target/temp/lmx/units
-cp componentes/LMX/libSkiaSharp.dll target/temp/lmx/
 "$P/bin/x86_64-win64/fpc.exe" -MObjFPC -Scghi -O2 ${LMX_DEBUG:--Xs} -FcUTF8 -vew -l- \
-  -Fucomponentes/LMX -Fucomponentes/CraftDAC -Fucomponentes/PasCraftUI "-Fu$L/lcl/units/x86_64-win64" "-Fu$L/lcl/units/x86_64-win64/win32" \
+  -Fucomponentes/LMX -Fucomponentes/CraftSkia -Fucomponentes/CraftDAC -Fucomponentes/PasCraftUI "-Fu$L/lcl/units/x86_64-win64" "-Fu$L/lcl/units/x86_64-win64/win32" \
   "-Fu$L/componentes/lazutils/lib/x86_64-win64" "-Fu$L/componentes/freetype/lib/x86_64-win64" \
   -FUtarget/temp/lmx/units -FEtarget/temp/lmx "componentes/LMX/testes/$1.lpr"

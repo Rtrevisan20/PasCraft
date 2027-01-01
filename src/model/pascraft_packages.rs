@@ -89,7 +89,7 @@ pub fn own_package(name: &str) -> Option<PathBuf> {
 }
 
 /// Os pacotes da IDE sem componentes. Não há o que instalar: todo projeto os tem, e basta o `uses`.
-const LIBRARIES: [&str; 2] = ["CraftArgon2", "CraftLog"];
+const LIBRARIES: [&str; 3] = ["CraftArgon2", "CraftLog", "CraftSkia"];
 
 pub fn libraries() -> Vec<PackageRef> {
     LIBRARIES.iter().filter_map(|name| Some(((*name).to_owned(), Some(own_package(name)?)))).collect()
@@ -104,8 +104,7 @@ pub fn library_of(unit: &str) -> Option<PackageRef> {
 
 /// As DLLs que vêm na pasta de um pacote, e os textos de licença delas (`nome.LICENSE.txt`).
 /// O programa só as acha ao lado dele.
-pub fn copy_libraries(packages: &PackageUse, target: &Path) -> Result<usize, String> {
-    let mut count = 0;
+pub fn copy_libraries(packages: &PackageUse, target: &Path) -> Result<(), String> {
     for folder in &packages.sources {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().to_lowercase();
@@ -113,7 +112,6 @@ pub fn copy_libraries(packages: &PackageUse, target: &Path) -> Result<usize, Str
                 continue;
             }
             let (from, to) = (entry.path(), target.join(entry.file_name()));
-            count += usize::from(name.ends_with(".dll"));
             // Igual à que já está lá: o programa pode estar aberto, com ela em uso
             let seen = |path: &Path| std::fs::metadata(path).and_then(|m| Ok((m.len(), m.modified()?))).ok();
             if seen(&to).is_some_and(|to| Some(to) == seen(&from)) {
@@ -122,7 +120,7 @@ pub fn copy_libraries(packages: &PackageUse, target: &Path) -> Result<usize, Str
             std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
         }
     }
-    Ok(count)
+    Ok(())
 }
 
 impl PackageFinder {

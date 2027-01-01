@@ -90,7 +90,7 @@
     - `source/packager` e `source/images`: a lista dos pacotes do Lazarus e os ícones que eles usam.
     - `plugins` e `licencas`. As pastas `exemplos` e `ajuda` entram quando houver o que pôr nelas.
     - No repositório, os nossos pacotes ficam em `componentes`.
-19. **LMX no padrão da LCL.** Units `LMX.Skia.Api` e tipos `TLMXColor` (feito). Depois: cada componente na
+19. **LMX no padrão da LCL.** Units `LMX.Forms` e tipos `TLMXColor` (feito). Depois: cada componente na
     página da paleta em que a LCL põe o equivalente, `TCDDataSource` no CraftDAC, e as propriedades da LCL em todos.
     Paleta nas páginas da LCL e `TCDDataSource`: prontos. `Align`, `Anchors`, margens e
     aparência (cor, fonte, opacidade, cursor e dica), teclado e eventos: prontos.
@@ -99,11 +99,21 @@
 20. **CraftArgon2. Feito.** A HD-Argon2Lib4D do dono, em `componentes/CraftArgon2`. Basta o `uses`.
 21. **CraftLog. Feito.** Log próprio, com o log4pascal (MIT) só de referência: níveis, várias threads, arquivo
     por dia ou tamanho, exceções com a pilha e outros destinos.
+22. **CraftSkia. Feito.** O desenho do LMX em Pascal, sem a DLL do Skia, só com o que os controles usam.
+    O Skia4Delphi é só inspiração.
+23. **LMX em 32 bits. Feito.** O mesmo projeto compila para 32 e 64 bits.
+24. **LMX no Linux, em 32 e 64 bits.** Separar o que é do Windows na `LMX.Forms` (janela, teclado, mouse, área de transferência),
+    fazer a parte do Linux, e compilar para Linux pela IDE, com o "Executar" pelo WSL.
+25. **Imagem e SVG no LMX.** Sem data: há coisas mais importantes antes.
+   - `TLMXImage` com PNG, JPG, BMP e GIF sem animação, lidos pelo FPC. Falta ao CraftSkia desenhar a imagem:
+     redimensionar com qualidade, transparência e cantos arredondados.
+   - Formas livres, linhas com espessura, girar, escalar e degradês no CraftSkia. Servem também aos outros controles.
+   - SVG no mesmo `TLMXImage`, começando pelo que os ícones usam. Sem filtros, animações e CSS avançado.
 
 ## Como vamos trabalhar
 - Cada etapa termina com testes automáticos e com você testando antes do commit.
 - Se a etapa 1 falhar, paramos e revemos o designer antes de construir o resto.
-- Fora do plano por enquanto: compilador próprio, Linux e macOS.
+- Fora do plano por enquanto: compilador próprio, a IDE no Linux, macOS, Android e iOS.
 
 ## Decidido
 - Interface em egui, licença GPL-3.0 ou posterior.

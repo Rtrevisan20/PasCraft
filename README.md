@@ -13,6 +13,10 @@ arquivos `.pas` e `.lfm` normais, que o Lazarus também abre.
 **Estado: em desenvolvimento.** Já dá para criar um projeto, desenhar formulários, escrever
 código, compilar, executar e depurar. O plano está em [PLANO.md](PLANO.md).
 
+> **Atenção:** até a versão 1.0, uma versão nova pode mudar nomes, propriedades e pastas, e um projeto feito
+> em uma anterior pode precisar de ajustes, principalmente com o LMX e o CraftDAC. Guarde uma cópia do projeto
+> antes de atualizar.
+
 ## Instalar
 
 Precisa de Windows 10 ou mais novo, de 64 bits, e de uns 1,2 GB livres. Não precisa do Lazarus: o
@@ -291,7 +295,7 @@ para o lado dos programas que as usam. As de 32 bits vão em pastas com `-32` no
 
 ### Senhas e log: CraftArgon2 e CraftLog
 
-As duas bibliotecas vêm com a IDE e não precisam ser instaladas: ponha a unit no `uses`, e a IDE acrescenta
+As três bibliotecas vêm com a IDE e não precisam ser instaladas: ponha a unit no `uses`, e a IDE acrescenta
 o pacote ao projeto ao salvar.
 
 O [CraftArgon2](componentes/CraftArgon2) guarda e confere senhas com Argon2, em Pascal e sem DLL:
@@ -325,12 +329,15 @@ Log.AddTarget(TLogConsole.Create);                   // também no console
 Sem configurar nada, o log começa um arquivo novo a cada 5 MB e guarda os 5 últimos. Para outro destino,
 herde de `TLogTarget`.
 
+O [CraftSkia](componentes/CraftSkia/LEIAME.md) desenha formas, sombras e texto em uma imagem, em Pascal e sem DLL.
+É ele que desenha o LMX.
+
 ### LMX
 
-O [LMX](componentes/LMX/LEIAME.md) é um framework visual próprio, desenhado pelo Skia e sem a LCL. É um protótipo,
+O [LMX](componentes/LMX/LEIAME.md) é um framework visual próprio, desenhado pelo CraftSkia e sem a LCL. É um protótipo,
 com poucos controles: painel, rótulo, campo de texto, botão e uma grade que mostra e edita os dados de uma tabela.
-As propriedades e os eventos têm os nomes da LCL, e as cores, as linhas e os cantos se mudam no inspetor. Só faz
-programas de 64 bits.
+As propriedades e os eventos têm os nomes da LCL, e as cores, as linhas e os cantos se mudam no inspetor. O
+programa é um arquivo só, sem DLL, em 32 ou 64 bits.
 
 ### Componentes personalizáveis
 

@@ -4,7 +4,7 @@ program LMXBench;
 {$apptype console}
 
 {
-  Mede o desenho de um painel de 1920x1080 com sombra: LMX (Skia) e o protótipo da LCL.
+  Mede o desenho de um painel de 1920x1080 com sombra: LMX (CraftSkia) e o protótipo da LCL.
   Uso: LMXBench [arquivo.png]. O PNG mostra o painel do LMX, para conferir que saiu certo.
 }
 
@@ -99,7 +99,7 @@ begin
   Start := Now_;
   Canvas := LMXCreateSurface(Bits, W, H, W * 4, 1);
   DrawPanel(Canvas);
-  WriteLn(Format('LMX, primeiro desenho com a DLL: %.2f ms', [Now_ - Start]));
+  WriteLn(Format('LMX, primeiro desenho: %.2f ms', [Now_ - Start]));
   for I := 0 to Rounds - 1 do
   begin
     Start := Now_;

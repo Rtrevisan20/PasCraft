@@ -44,10 +44,6 @@ try {
         Copy-Item $file $target
     }
 
-    # A DLL do Skia, que o LMX usa, não está no Git
-    if (-not (Test-Path 'componentes\LMX\libSkiaSharp.dll')) { throw 'Falta a DLL do Skia. Rode: sh componentes/LMX/baixar-skia.sh' }
-    Copy-Item 'componentes\LMX\libSkiaSharp.dll' "$files\source\componentes\LMX"
-
     if (-not (Test-Path 'target\fpc32')) { & "$PSScriptRoot\montar-fpc32.ps1" -Fpc "$Lazarus\fpc\3.2.4\bin\x86_64-win64" }
     # O compilador, a LCL e os pacotes, para não precisar do Lazarus. As licenças vão lá dentro
     & "$PSScriptRoot\montar-pascal.ps1" -Lazarus $Lazarus -Pasta $files

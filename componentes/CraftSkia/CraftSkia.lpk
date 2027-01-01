@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="5">
+    <Name Value="CraftSkia"/>
+    <Type Value="RunTime"/>
+    <Author Value="PasCraft"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <SearchPaths>
+        <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
+      </SearchPaths>
+    </CompilerOptions>
+    <Description Value="CraftSkia: desenho em Pascal, sem DLL: formas, sombras, opacidade e texto com ClearType."/>
+    <License Value="MIT"/>
+    <Version Minor="1"/>
+    <Files>
+      <Item>
+        <Filename Value="CraftSkia.Hints.pas"/>
+        <UnitName Value="CraftSkia.Hints"/>
+      </Item>
+      <Item>
+        <Filename Value="CraftSkia.Fonts.pas"/>
+        <UnitName Value="CraftSkia.Fonts"/>
+      </Item>
+      <Item>
+        <Filename Value="CraftSkia.pas"/>
+        <UnitName Value="CraftSkia"/>
+      </Item>
+    </Files>
+    <RequiredPkgs>
+      <Item>
+        <PackageName Value="FCL"/>
+      </Item>
+    </RequiredPkgs>
+  </Package>
+</CONFIG>

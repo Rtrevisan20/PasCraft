@@ -10,7 +10,7 @@
         <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
       </SearchPaths>
     </CompilerOptions>
-    <Description Value="Protótipo do LMX, o framework visual do PasCraft, desenhado pelo Skia"/>
+    <Description Value="Protótipo do LMX, o framework visual do PasCraft, desenhado pelo CraftSkia"/>
     <License Value="MIT"/>
     <Version Minor="1"/>
     <Files>
@@ -21,10 +21,6 @@
       <Item>
         <Filename Value="LMX.Canvas.pas"/>
         <UnitName Value="LMX.Canvas"/>
-      </Item>
-      <Item>
-        <Filename Value="LMX.Skia.Api.pas"/>
-        <UnitName Value="LMX.Skia.Api"/>
       </Item>
       <Item>
         <Filename Value="LMX.Skia.Canvas.pas"/>
@@ -61,6 +57,9 @@
       </Item>
     </Files>
     <RequiredPkgs>
+      <Item>
+        <PackageName Value="CraftSkia"/>
+      </Item>
       <Item>
         <PackageName Value="FCL"/>
       </Item>

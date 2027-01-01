@@ -194,7 +194,15 @@ procedure ShowMessage(const AText: String);
 implementation
 
 uses
-  CommCtrl, LMX.Skia.Api;
+  CommCtrl;
+
+{ O ParamStr(0) vem na página de código do Windows, e o LMX conta com UTF-8 }
+function ProgramFile: UnicodeString;
+var
+  Path: array[0..32767] of WideChar;
+begin
+  SetString(Result, PWideChar(@Path[0]), GetModuleFileNameW(0, @Path[0], Length(Path)));
+end;
 
 const
   WindowClass = 'LMXForm';

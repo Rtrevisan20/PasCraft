@@ -46,10 +46,10 @@ const TEMPLATES: [Template; 5] = [
         kind: ProjectKind::Lmx,
         category: Category::Desktop,
         name: "Aplicativo com janelas (LMX)",
-        summary: "Desenhado pelo Skia, sem a LCL. Em teste.",
+        summary: "Desenhado pelo CraftSkia, sem a LCL. Em teste.",
         details: "Começa com um formulário vazio, aberto no designer. Usa só o LMX, o framework \
-                  visual do PasCraft, que ainda tem poucos componentes. O programa precisa da \
-                  libSkiaSharp.dll (13 MB), que a IDE põe ao lado dele. Só para 64 bits.",
+                  visual do PasCraft, que ainda tem poucos componentes. O programa é um \
+                  arquivo só, sem nenhuma DLL, em 32 ou 64 bits.",
         platforms: &["Windows"],
     },
     Template {

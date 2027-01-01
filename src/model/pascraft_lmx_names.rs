@@ -13,7 +13,6 @@ pub const COPY: &str = "antes-dos-nomes-novos-do-LMX";
 const UNITS: &[(&str, &str)] = &[
     ("LmxCanvas", "LMX.Canvas"),
     ("LmxCanvasSkia", "LMX.Skia.Canvas"),
-    ("LmxSkiaApi", "LMX.Skia.Api"),
     ("LmxControls", "LMX.Controls"),
     ("LmxForms", "LMX.Forms"),
     ("LmxDBGrid", "LMX.DBGrids"),

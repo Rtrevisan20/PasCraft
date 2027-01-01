@@ -142,7 +142,7 @@ pub fn build_host(lazarus: &Path, packages: &[PackageRef]) -> Result<PathBuf, St
 
     compile_apart(&exe, |work| {
         compile(&bin, lazarus, &lcl, work, &packages, &unit)?;
-        copy_libraries(&packages, work).map(|_| ())
+        copy_libraries(&packages, work)
     })
 }
 
