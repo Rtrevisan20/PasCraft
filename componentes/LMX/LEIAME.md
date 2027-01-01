@@ -113,15 +113,23 @@ O texto e o painel foram medidos ainda com a DLL do Skia.
 - **Painel de 1920x1080 com sombra:** 2,0 ms para desenhar, 2,5 ms com a cópia para a tela. O da LCL: 18 e 19 ms (`LMXBench`). Tudo pelo processador.
 - **Designer:** mostra, aninha, arrasta, redimensiona, edita e salva no `.lfm` (`tests/pascraft_lmx.rs`).
 
+O `LMXPartTest` compara o desenho só do que mudou com o da janela inteira, em várias escalas. O `LMXLinuxTest` roda no Linux, com uma janela de verdade.
+
+## Desenhar só o que mudou
+Um controle chama `Invalidate` quando pode mudar o que está fora dele, e a janela inteira é desenhada. Quando só o lugar dele muda, ele chama `Refresh`, que é mais rápido.
+
 ## Como está dividido
 - `LMX.Canvas`: a interface de desenho. `LMX.Skia.Canvas` a liga ao CraftSkia.
 - `LMX.Controls` e `LMX.Forms`: a base dos controles e a janela.
+- `LMX.Platform`: o que a janela pede ao sistema. `LMX.Platform.Windows` e `LMX.Platform.Linux` são as duas que existem, e o resto do LMX não sabe em qual está. `LMX.X11` conversa com o servidor de janelas do Linux pelo protocolo dele, sem a libX11: por isso o programa não pede nenhuma biblioteca.
+- `LMX.Keys`: os códigos das teclas, iguais aos da LCL e aos do Windows.
 - `LMX.StdCtrls`, `LMX.ExtCtrls` e `LMX.DBGrids`: os controles, separados como na LCL.
 - Até a 0.3.0, as units eram `LmxForms`, `LmxControls` e assim por diante. Ao abrir um projeto com esses nomes, a IDE oferece trocar e guarda uma cópia dos arquivos.
 - `LMX.Design`: o que o designer pede a um controle. A cópia dele está em `host/PasCraftHostForeign.pas`.
 
 ## O que falta resolver
 - O `LMXTest` travou 2 vezes, com a suíte da IDE rodando junto. Não se repetiu em cerca de 950 execuções, e a causa não é conhecida.
+- No Linux, falta testar fora do WSL. As teclas de alfabetos que não são o latino só funcionam nos teclados que mandam o código Unicode, e o editor de chinês e japonês não aparece.
 - No designer, o formulário é um `TForm` que faz o papel do `TLMXForm`, só com as propriedades que os dois têm. Os controles ainda não mudam de ordem.
 - Faltam temporizador, menus, caixas de diálogo e os outros controles. Para avisos há o `ShowMessage`.
 - Os emojis feitos de várias partes, como as famílias, saem separados, e o árabe sai sem ligar as letras.

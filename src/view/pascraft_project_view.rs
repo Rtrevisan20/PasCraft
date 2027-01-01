@@ -12,7 +12,7 @@ use crate::controller::pascraft_workspace::{Command, IconChange, PasCraftWorkspa
 use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_icon::{default_icon, preview};
 use crate::model::pascraft_outputs::{join_target, split_target};
-use crate::model::pascraft_project::{EXE_FOLDER, Macros, ProjectForm, UNIT_FOLDER, expand_macros};
+use crate::model::pascraft_project::{EXE_FOLDER, Macros, ProjectForm, UNIT_FOLDER, expand_output};
 use crate::model::pascraft_settings::{DPI, LEVELS, Settings, VERSION_TEXTS};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -423,7 +423,7 @@ impl Draft {
 
             ui.label("Nome do programa");
             ui.add(TextEdit::singleline(&mut self.exe_name).desired_width(380.0))
-                .on_hover_text("O nome do .exe. A pasta dele fica na página Pastas");
+                .on_hover_text("O nome do programa. A pasta dele fica na página Pastas");
             ui.end_row();
 
             ui.label("Plataforma");
@@ -541,7 +541,7 @@ impl Draft {
         let lazarus = lazarus_dir();
         let expand = |text: &str, platform: Platform, mode: &str| {
             let place = Macros { lazarus: &lazarus, platform, mode };
-            expand_macros(text, &place, "").map(|t| t.replace('/', "\\"))
+            expand_output(text, &place, "").map(|t| t.replace('/', "\\"))
         };
         let mut unknown = false;
         let mut field = |ui: &mut Ui, label: &str, value: &mut String, default: &str, place: (Platform, &str)| {
@@ -558,8 +558,7 @@ impl Draft {
         };
         egui::Grid::new("output").num_columns(3).spacing([10.0, 6.0]).show(ui, |ui| {
             for (output, value) in self.settings.outputs.iter().zip(&mut self.folders) {
-                let bits = if output.platform == Platform::Win32 { "32 bits" } else { "64 bits" };
-                let label = format!("{bits}, {}", output.mode);
+                let label = format!("{}, {}", output.platform.name(), output.mode);
                 field(ui, &label, value, EXE_FOLDER, (output.platform, &output.mode));
             }
             let place = (self.settings.platform, self.mode.as_str());

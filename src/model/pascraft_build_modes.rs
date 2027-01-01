@@ -14,37 +14,70 @@ pub enum Platform {
     Win32,
     #[default]
     Win64,
+    Linux32,
+    Linux64,
 }
 
 const CPU: [&str; 3] = ["CompilerOptions", "CodeGeneration", "TargetCPU"];
 const OS: [&str; 3] = ["CompilerOptions", "CodeGeneration", "TargetOS"];
 
 impl Platform {
-    pub const ALL: [Self; 2] = [Self::Win32, Self::Win64];
+    pub const ALL: [Self; 4] = [Self::Win32, Self::Win64, Self::Linux32, Self::Linux64];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Win32 => "Windows 32 bits",
             Self::Win64 => "Windows 64 bits",
+            Self::Linux32 => "Linux 32 bits",
+            Self::Linux64 => "Linux 64 bits",
+        }
+    }
+
+    pub fn is_linux(self) -> bool {
+        matches!(self, Self::Linux32 | Self::Linux64)
+    }
+
+    pub fn is_32(self) -> bool {
+        matches!(self, Self::Win32 | Self::Linux32)
+    }
+
+    /// A pasta do que sai dela. O FPC chama de `linux` os dois Linux, e um apagaria o outro.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Self::Win32 => "win32",
+            Self::Win64 => "win64",
+            Self::Linux32 => "linux32",
+            Self::Linux64 => "linux64",
         }
     }
 
     pub fn cpu(self) -> &'static str {
-        if self == Self::Win32 { "i386" } else { "x86_64" }
+        if self.is_32() { "i386" } else { "x86_64" }
     }
 
     pub fn os(self) -> &'static str {
-        if self == Self::Win32 { "win32" } else { "win64" }
+        if self.is_linux() { "linux" } else { self.folder() }
     }
 
     /// Como o FPC e o Lazarus chamam as pastas das units prontas.
     pub fn target(self) -> &'static str {
-        if self == Self::Win32 { "i386-win32" } else { "x86_64-win64" }
+        match self {
+            Self::Win32 => "i386-win32",
+            Self::Win64 => "x86_64-win64",
+            Self::Linux32 => "i386-linux",
+            Self::Linux64 => "x86_64-linux",
+        }
     }
 
     pub fn read(text: &str) -> Self {
         let is = |path: &[&str], name: &str| value(text, path).is_some_and(|v| v.eq_ignore_ascii_case(name));
-        if is(&CPU, "i386") || is(&OS, "win32") && !is(&CPU, "x86_64") { Self::Win32 } else { Self::Win64 }
+        let is_32 = is(&CPU, "i386") || is(&OS, "win32") && !is(&CPU, "x86_64");
+        match (is(&OS, "linux"), is_32) {
+            (true, true) => Self::Linux32,
+            (true, false) => Self::Linux64,
+            (false, true) => Self::Win32,
+            (false, false) => Self::Win64,
+        }
     }
 
     pub fn write(self, text: &str) -> Option<String> {
@@ -184,6 +217,18 @@ pub fn create_modes(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_platform_goes_and_comes_back() {
+        let text = "<CONFIG><CompilerOptions/></CONFIG>";
+        for platform in Platform::ALL {
+            let new = platform.write(text).unwrap();
+            assert_eq!(Platform::read(&new), platform, "{new}");
+            for other in Platform::ALL {
+                assert_eq!(Platform::read(&other.write(&new).unwrap()), other);
+            }
+        }
+    }
 
     const TEXT: &str = "<CONFIG>\n  <ProjectOptions>\n    <BuildModes>\n      <Item Name=\"Debug\" Default=\"True\"/>\n      \
         <Item Name=\"Release\">\n        <CompilerOptions>\n          <A Value=\"r\"/>\n        </CompilerOptions>\n      </Item>\n    \

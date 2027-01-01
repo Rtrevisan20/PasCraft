@@ -64,12 +64,12 @@ pub fn find_fpc(lazarus: &Path) -> Result<PathBuf, String> {
 }
 
 /// O compilador, pronto para receber as opções.
-pub fn fpc_command(bin: &Path) -> Result<Command, String> {
+pub fn fpc_command(bin: &Path, compiler: &str) -> Result<Command, String> {
     // Ele procura o fpcres no PATH
     let mut path = vec![bin.to_path_buf()];
     path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
     let path = std::env::join_paths(path).map_err(|e| e.to_string())?;
-    let mut command = Command::new(bin.join("fpc.exe"));
+    let mut command = Command::new(bin.join(compiler));
     // O fpc.cfg que vem com o PasCraft usa esta variável, e assim funciona em qualquer pasta
     let root = bin.parent().and_then(Path::parent).unwrap_or(bin);
     command.env("PATH", path).env("PASCRAFT_FPC", root);
@@ -83,7 +83,7 @@ pub fn run_fpc(
     what: &str,
     options: impl FnOnce(&mut Command),
 ) -> Result<(), String> {
-    let mut command = fpc_command(bin)?;
+    let mut command = fpc_command(bin, "fpc.exe")?;
     command
         .current_dir(folder)
         .args(["-MObjFPC", "-Scghi", "-O1", "-Xs", "-FcUTF8", "-vew"]);

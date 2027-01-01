@@ -3903,6 +3903,10 @@ impl PasCraftWorkspace {
             self.status = "O programa ainda está aberto. Pare-o antes de compilar.".into();
             return;
         }
+        if after == AfterBuild::Debug && self.project.as_ref().is_some_and(|p| p.platform.is_linux()) {
+            self.status = "A depuração só funciona no Windows. Troque a plataforma, ou use Executar.".into();
+            return;
+        }
         let retry = match after {
             AfterBuild::Nothing if rebuild => Command::Build,
             AfterBuild::Nothing => Command::Compile,
@@ -4195,9 +4199,10 @@ impl PasCraftWorkspace {
         }
 
         if let Some(code) = self.program.as_mut().and_then(Program::finished) {
-            self.program = None;
+            let program = self.program.take();
             let text = format!("O programa terminou com o código {code}.");
             self.messages.push(Message::new(Severity::Info, text));
+            self.messages.extend(program.map(|p| p.explain(code)).unwrap_or_default());
         }
     }
 }

@@ -21,6 +21,8 @@ type
   ILMXHost = interface
     ['{0C4B0B0B-5F0A-4C0E-8C55-1F1E6C9A7A02}']
     procedure Redraw;
+    // Só o lugar de AControl, que não desenha fora dele
+    procedure RedrawControl(AControl: TLMXControl);
     procedure Focus(AControl: TLMXControl);
     function Focused: TLMXControl;
     function CaretShown: Boolean;
@@ -354,6 +356,9 @@ type
     procedure GetChildren(AProc: TGetChildProc; ARoot: TComponent); override;
     procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); virtual;
     procedure Invalidate;
+    // Como o Invalidate, para o que só muda por dentro do controle. Quem desenha fora dele, ou
+    // muda os de dentro, usa o Invalidate
+    procedure Refresh;
     procedure PaintTree(const ACanvas: ILMXCanvas);
     // O controle mais à frente no ponto. X e Y saem relativos a ele
     function ControlAt(var AX, AY: Single): TLMXControl;
@@ -1268,6 +1273,15 @@ begin
   Shown := Host;
   if (Shown <> nil) and not (csDestroying in ComponentState) then
     Shown.Redraw;
+end;
+
+procedure TLMXControl.Refresh;
+var
+  Shown: ILMXHost;
+begin
+  Shown := Host;
+  if (Shown <> nil) and not (csDestroying in ComponentState) then
+    Shown.RedrawControl(Self);
 end;
 
 procedure TLMXControl.SetBounds(ALeft, ATop, AWidth, AHeight: Integer);

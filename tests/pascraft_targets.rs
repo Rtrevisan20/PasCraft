@@ -166,6 +166,81 @@ fn a_console_program_in_32_bits() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// O começo de um programa de Linux: a marca, e se é de 32 bits.
+fn elf_is_32(exe: &Path) -> bool {
+    let data = fs::read(exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
+    assert_eq!(data[..4], *b"\x7fELF", "{}", exe.display());
+    data[4] == 1
+}
+
+fn has_linux() -> bool {
+    let result = can_build(&lazarus_dir(), Platform::Linux64).and(can_build(&lazarus_dir(), Platform::Linux32));
+    if let Err(error) = &result {
+        assert!(std::env::var_os("PASCRAFT_EXIGE_LINUX").is_none(), "{error}");
+        eprintln!("pulado: {error}");
+    }
+    result.is_ok()
+}
+
+#[test]
+fn a_console_program_for_linux() {
+    if !has_linux() {
+        return;
+    }
+    let dir = temp_dir("para linux");
+    let mut window = console(&dir);
+    window.run(Command::CloseProject);
+    fs::write(dir.join("demo.lpr"), CONSOLE).unwrap();
+    window.run(Command::Open(dir.join("demo.lpi")));
+    compile(&mut window);
+    for (platform, folder, line) in
+        [(Platform::Linux64, "linux64", "64 10 0.100"), (Platform::Linux32, "linux32", "32 12 0.100")]
+    {
+        window.run(Command::SetPlatform(platform));
+        assert_eq!(window.view.workspace.status, "");
+        compile(&mut window);
+        let exe = dir.join(folder).join("Debug").join("demo");
+        assert_eq!(elf_is_32(&exe), platform.is_32());
+        let wsl = Process::new("wsl.exe").current_dir(exe.parent().unwrap()).args(["--exec", "./demo"]).output();
+        match wsl {
+            Ok(out) if !out.stdout.is_empty() => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                // O tamanho do Extended muda com o alinhamento de cada um
+                let parts: Vec<_> = text.split_whitespace().take(3).collect();
+                assert_eq!((parts[0], parts[2]), (&line[..2], "0.100"), "{text}");
+            }
+            _ => eprintln!("sem o WSL, o programa não foi executado"),
+        }
+    }
+    // Depurar não serve aqui, e a IDE diz isso em vez de tentar
+    window.run(Command::Debug);
+    assert!(window.view.workspace.status.contains("só funciona no Windows"), "{}", window.view.workspace.status);
+    // O do Windows continua no lugar dele
+    assert!(!is_32(&dir.join(r"win64\Debug\demo.exe")));
+    let project = dir.join("demo.lpi");
+    window.run(Command::CleanProject(project));
+    assert!(!dir.join("linux32").join("Debug").join("demo").exists());
+    assert!(dir.join("linux64").join("Debug").join("demo").exists());
+    drop(window);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_lcl_window_is_not_for_linux() {
+    if !has_linux() {
+        return;
+    }
+    let dir = temp_dir("lcl no linux");
+    let mut window = Window::new_project(&dir);
+    window.run(Command::SetPlatform(Platform::Linux64));
+    window.run(Command::Compile);
+    window.settle();
+    let messages = &window.view.workspace.messages;
+    assert!(messages.iter().any(|m| m.severity == Severity::Error && m.text.contains("LMX")), "{messages:?}");
+    drop(window);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_window_in_32_bits() {
     if !has_32() {
@@ -212,7 +287,7 @@ fn each_platform_and_mode_has_its_folder() {
     window.view.project_options.open(&window.ctx.clone(), &window.view.workspace);
     window.settle();
     let draft = window.view.project_options.draft.as_mut().unwrap();
-    assert_eq!(draft.folders, ["", "", "", ""], "o padrão aparece vazio");
+    assert_eq!(draft.folders, [""; 8], "o padrão aparece vazio");
     // 32 Debug, 32 Release, 64 Debug, e o último fica no padrão
     draft.folders[0] = "teste32".into();
     draft.folders[1] = "entrega\\x86".into();
@@ -237,7 +312,7 @@ fn each_platform_and_mode_has_its_folder() {
     }
     window.view.project_options.open(&window.ctx.clone(), &window.view.workspace);
     let draft = window.view.project_options.draft.as_ref().unwrap();
-    assert_eq!(draft.folders, ["teste32", "entrega\\x86", ".", ""]);
+    assert_eq!(draft.folders, ["teste32", "entrega\\x86", ".", "", "", "", "", ""]);
     if let Some(copy) = std::env::var_os("PASCRAFT_COPIA") {
         fs::copy(dir.join("demo.lpi"), copy).unwrap();
     }

@@ -47,6 +47,8 @@ try {
     if (-not (Test-Path 'target\fpc32')) { & "$PSScriptRoot\montar-fpc32.ps1" -Fpc "$Lazarus\fpc\3.2.4\bin\x86_64-win64" }
     # O compilador, a LCL e os pacotes, para não precisar do Lazarus. As licenças vão lá dentro
     & "$PSScriptRoot\montar-pascal.ps1" -Lazarus $Lazarus -Pasta $files
+    # O que gera programas de Linux
+    & "$PSScriptRoot\montar-linux.ps1" -Fpc "$Lazarus\fpc\3.2.4\bin\x86_64-win64" -Destino "$files\compilador\3.2.4"
 
     # As licenças das bibliotecas pedem que o texto delas acompanhe o programa
     $used = cargo tree --locked -e normal --target x86_64-pc-windows-msvc --prefix none --format '{p}' |

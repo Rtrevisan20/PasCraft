@@ -461,7 +461,7 @@ end;
 procedure TLMXButton.MouseDown(AX, AY: Single; AExtend: Boolean);
 begin
   FPressed := True;
-  Invalidate;
+  Refresh;
 end;
 
 procedure TLMXButton.MouseMove(AX, AY: Single);
@@ -472,14 +472,14 @@ begin
   if Inside = FHover then
     Exit;
   FHover := Inside;
-  Invalidate;
+  Refresh;
 end;
 
 procedure TLMXButton.MouseUp(AX, AY: Single);
 begin
   MouseMove(AX, AY);
   FPressed := False;
-  Invalidate;
+  Refresh;
 end;
 
 procedure TLMXButton.MouseCancel;
@@ -491,7 +491,7 @@ procedure TLMXButton.MouseLeave;
 begin
   FHover := False;
   FPressed := False;
-  Invalidate;
+  Refresh;
 end;
 
 procedure TLMXButton.KeyDown(AKey: TLMXKey; AExtend: Boolean);
@@ -655,7 +655,7 @@ begin
   FText := InCase(UTF8Decode(AValue));
   FCaret := Length(FText);
   FAnchor := FCaret;
-  Invalidate;
+  Refresh;
 end;
 
 function TLMXEdit.GetSelected: UnicodeString;
@@ -712,7 +712,7 @@ begin
   FCaret := AIndex;
   if not AExtend then
     FAnchor := AIndex;
-  Invalidate;
+  Refresh;
 end;
 
 procedure TLMXEdit.Replace(const AText: UnicodeString);

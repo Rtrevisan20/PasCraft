@@ -14,6 +14,8 @@ use super::pascraft_text::Pos;
 const RTL: &[&str] = &[
     "win64", "win", "win/wininc", "objpas", "objpas/sysutils", "objpas/classes", "inc", "x86_64",
 ];
+/// As do Linux, que a RTL dele usa no lugar das três primeiras.
+const RTL_LINUX: &[&str] = &["linux", "unix"];
 /// Pastas de outros sistemas, e as que não são código para usar.
 const IGNORED: &[&str] = &[
     "aix", "amicommon", "amiga", "android", "arm", "aros", "atari", "beos", "bsd", "darwin",
@@ -69,7 +71,11 @@ impl Library {
             library.add_folder(folder);
         }
         let is_32 = library.defines.iter().any(|d| d == "cpui386");
-        for folder in RTL {
+        let is_linux = library.defines.iter().any(|d| d == "linux");
+        for folder in RTL_LINUX.iter().filter(|_| is_linux) {
+            library.add_folder(&fpc_source.join("rtl").join(folder));
+        }
+        for folder in RTL.iter().skip(if is_linux { 3 } else { 0 }) {
             let folder = match *folder {
                 "win64" if is_32 => "win32",
                 "x86_64" if is_32 => "i386",

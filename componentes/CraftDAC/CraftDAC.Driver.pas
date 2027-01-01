@@ -14,7 +14,8 @@ unit CraftDAC.Driver;
 interface
 
 uses
-  Classes, SysUtils, DB, sqldb, CraftDAC.Trace;
+  // No Linux, a conversão dos textos com acento, sem depender de bibliotecas do sistema
+  {$IFDEF UNIX}fpwidestring, cp1252, {$ENDIF}Classes, SysUtils, DB, sqldb, CraftDAC.Trace;
 
 type
   /// <summary>O tipo de um erro do banco, o mesmo em todos os bancos.</summary>
@@ -604,4 +605,9 @@ begin
   Result := '';
 end;
 
+{$IFDEF UNIX}
+initialization
+  // Os textos dos bancos vêm em UTF-8, mesmo com o sistema sem língua escolhida
+  SetMultiByteConversionCodePage(CP_UTF8);
+{$ENDIF}
 end.

@@ -43,10 +43,34 @@ fn bundled() -> Option<PathBuf> {
     check_lazarus(&folder).is_ok().then_some(folder)
 }
 
-/// Diz por que esta pasta não compila para este Windows.
+/// O programa que compila para ela. O fpc.exe só sabe escolher pelo processador, e o Linux de 64 bits
+/// tem um próprio, que faz as contas de 80 bits.
+pub fn compiler_name(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Win32 | Platform::Win64 => "fpc.exe",
+        Platform::Linux32 => "ppcross386.exe",
+        Platform::Linux64 => "ppcrossx64.exe",
+    }
+}
+
+/// Diz por que esta pasta não compila para esta plataforma.
 pub fn can_build(lazarus: &Path, platform: Platform) -> Result<(), String> {
     if platform == Platform::Win64 {
         return Ok(());
+    }
+    if platform.is_linux() {
+        let ready = find_fpc(lazarus).is_ok_and(|bin| {
+            let root = bin.join("..").join("..");
+            let unit = root.join("units").join(platform.target()).join("rtl").join("system.ppu");
+            bin.join(compiler_name(platform)).is_file() && unit.is_file()
+        });
+        return match ready {
+            true => Ok(()),
+            false => Err(format!(
+                "O Free Pascal de {} não traz o compilador para Linux. O que vem com o PasCraft traz.",
+                lazarus.display()
+            )),
+        };
     }
     let compiler = find_fpc(lazarus).is_ok_and(|bin| bin.join("ppcross386.exe").is_file());
     let lcl = lcl(lazarus).join("units").join(platform.target()).join("forms.ppu");

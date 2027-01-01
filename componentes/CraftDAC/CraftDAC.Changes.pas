@@ -197,7 +197,9 @@ var
     Format.LongTimeFormat := 'hh:nn:ss';
     if AField.DataType = ftTime then
       Exit(TryStrToTime(Text, Moment, Format) or TryStrToTime(Text, Moment));
-    Result := TryStrToDate(Text, Moment, Format) or TryStrToDateTime(Text, Moment, Format)
+    // Só com o ano de quatro algarismos: 31-12-26 é o dia 31
+    Result := (Pos('-', Text) = 5)
+      and (TryStrToDate(Text, Moment, Format) or TryStrToDateTime(Text, Moment, Format))
       or TryStrToDate(Text, Moment) or TryStrToDateTime(Text, Moment);
   end;
 

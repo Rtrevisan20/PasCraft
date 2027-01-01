@@ -59,6 +59,10 @@ const DEFINES: &[&str] = &[
     "fpc_has_unicodestring", "fpc_has_cpstring", "fpc_has_type_single", "fpc_has_type_double",
     "fpc_has_winlike_resources", "fpc_currency_is_int64", "lclwin32",
 ];
+/// Os que mudam no Linux. Quem chama pede esse com o define `linux`.
+const ONLY_WINDOWS: &[&str] =
+    &["windows", "win32", "win64", "mswindows", "fpc_has_winlike_resources", "lclwin32"];
+const ONLY_LINUX: &[&str] = &["linux", "unix"];
 /// Os que mudam no de 32 bits. Quem chama pede esse com o define `cpui386`.
 const ONLY_64: &[&str] = &["win64", "cpux86_64", "cpuamd64", "cpux64", "cpu64"];
 pub const ONLY_32: &[&str] =
@@ -94,10 +98,14 @@ pub fn read(
     find: FindInclude,
 ) -> Source {
     let is_32 = defines.iter().any(|d| d.eq_ignore_ascii_case("cpui386"));
-    let all = DEFINES.iter().filter(|d| !is_32 || !ONLY_64.contains(d)).map(|d| (*d).to_owned());
+    let is_linux = defines.iter().any(|d| d.eq_ignore_ascii_case("linux"));
+    let fits = |d: &str| !(is_linux && ONLY_WINDOWS.contains(&d));
+    let all = DEFINES.iter().filter(|d| !is_32 || !ONLY_64.contains(d)).filter(|d| fits(d));
+    let all = all.chain(ONLY_LINUX.iter().filter(|_| is_linux)).map(|d| (*d).to_owned());
+    let asked = defines.iter().map(|d| d.to_lowercase()).filter(|d| fits(d));
     let mut lexer = Lexer {
         source: Source { files: vec![path.to_owned()], tokens: Vec::new(), inactive: Vec::new() },
-        defines: all.chain(defines.iter().map(|d| d.to_lowercase())).collect(),
+        defines: all.chain(asked).collect(),
         conditions: Vec::new(),
         nested_comments: true,
         interface_only,
@@ -443,6 +451,19 @@ mod tests {
         };
         let source = read(Path::new("u.pas"), text, &["Meu".into()], false, &mut find);
         source.tokens.iter().map(|t| &*t.text).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn linux_is_not_windows() {
+        let text = "{$ifdef windows}a{$else}b{$endif}{$ifdef unix}c{$endif}{$ifdef cpu64}d{$endif}{$ifdef win32}e{$endif}";
+        let words = |defines: &[&str]| {
+            let defines: Vec<String> = defines.iter().map(|d| (*d).to_owned()).collect();
+            let source = read(Path::new("u.pas"), text, &defines, false, &mut |_, _| None);
+            source.tokens.iter().map(|t| &*t.text).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(words(&[]), "a d");
+        assert_eq!(words(&["linux"]), "b c d");
+        assert_eq!(words(&["linux", "win32", "cpui386"]), "b c");
     }
 
     #[test]

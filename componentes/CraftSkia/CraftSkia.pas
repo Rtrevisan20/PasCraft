@@ -892,6 +892,9 @@ begin
   begin
     Line := FTarget.Bits + (Y - FTarget.Top) * FTarget.Stride - FTarget.Left;
     X := Max(StartX, Floor(FNow.Clip.Left + 0.5));
+    // A letra toda fica antes do recorte
+    if X >= StartX + Masks[Index].Width then
+      Exit;
     Source := @Masks[Index].Bits[((Y - StartY) * Masks[Index].Width + X - StartX) * 3];
     for X := X to Min(StartX + Masks[Index].Width, Floor(FNow.Clip.Right + 0.5)) - 1 do
     begin

@@ -53,6 +53,7 @@ type
     FStem: string;     // o nome sem a extensão, com o número quando outro programa usa o primeiro
     FCurrent: string;
     FStream: TFileStream;
+    {$IFDEF LINUX}FReserved: LongInt;{$ENDIF}
     FDay: TDateTime;
     FLimit: Int64;
     FRotation: TLogRotation;
@@ -178,6 +179,10 @@ implementation
 {$IFDEF MSWINDOWS}
 uses
   Windows;
+{$ENDIF}
+{$IFDEF LINUX}
+uses
+  fpwidestring, cp1252, BaseUnix, Sockets;
 {$ENDIF}
 
 const
@@ -315,6 +320,10 @@ end;
 
 procedure TLogFile.Close;
 begin
+  {$IFDEF LINUX}
+  if FStream <> nil then
+    fpClose(FReserved);
+  {$ENDIF}
   FreeAndNil(FStream);
   FCurrent := '';
 end;
@@ -357,6 +366,36 @@ begin
   Result := Result + ExtractFileExt(FName);
 end;
 
+{$IFDEF LINUX}
+{ No Linux, o fmShareDenyWrite deixa dois programas gravarem no mesmo arquivo, e uma trava no arquivo
+  depende do disco em que ele está. Esta reserva um nome no sistema, feito do disco e do número do
+  arquivo. Quem lê não a percebe, e ela some com o programa. Devolve -1 se já há quem grave. }
+function ReserveFile(aHandle: THandle): cint;
+const
+  SOCK_CLOEXEC = $80000; // um programa aberto por este não a herda
+var
+  Info: TStat;
+  Address: sockaddr_un;
+  Name: string;
+begin
+  Result := -1;
+  if fpFStat(aHandle, Info) <> 0 then
+    Exit;
+  Name := Format('CraftLog-%d-%d', [Int64(Info.st_dev), Int64(Info.st_ino)]);
+  FillChar(Address, SizeOf(Address), 0);
+  Address.sun_family := AF_UNIX;
+  // O zero no começo diz que não é um arquivo
+  Move(Name[1], Address.sun_path[1], Length(Name));
+  Result := fpSocket(AF_UNIX, SOCK_DGRAM or SOCK_CLOEXEC, 0);
+  if (Result >= 0)
+    and (fpBind(Result, @Address, SizeOf(Address.sun_family) + 1 + Length(Name)) <> 0) then
+  begin
+    fpClose(Result);
+    Result := -1;
+  end;
+end;
+{$ENDIF}
+
 function TLogFile.TryOpen(const aName: string): Boolean;
 var
   Mode: Word;
@@ -372,6 +411,14 @@ begin
     on EStreamError do
       FreeAndNil(FStream);
   end;
+  {$IFDEF LINUX}
+  if FStream <> nil then
+  begin
+    FReserved := ReserveFile(FStream.Handle);
+    if FReserved < 0 then
+      FreeAndNil(FStream);
+  end;
+  {$ENDIF}
   Result := FStream <> nil;
   if Result then
     FCurrent := aName;

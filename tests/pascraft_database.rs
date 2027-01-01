@@ -32,7 +32,7 @@ fn run(program: &str, folder: &str) -> (String, u32) {
         "$(LazarusDir)/components/freetype/lib/x86_64-win64",
         "$(LazarusDir)/packager/units/x86_64-win64",
     ];
-    let compiled = fpc_command(&bin)
+    let compiled = fpc_command(&bin, "fpc.exe")
         .unwrap()
         .args(["-O1", "-gl", "-vew"])
         .args(lcl.map(|folder| format!("-Fu{}", expand_lazarus(folder, &lazarus))))

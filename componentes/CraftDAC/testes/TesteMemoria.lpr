@@ -296,7 +296,7 @@ begin
   AssertEquals('água', Other.FieldByName('b').AsString);
   AssertEquals(-7, Other.FieldByName('c').AsInteger);
   AssertTrue(Other.FieldByName('d').AsLargeInt = 9007199254740993);
-  AssertTrue(Other.FieldByName('e').AsFloat = 0.1);
+  AssertTrue(Other.FieldByName('e').AsFloat = Double(0.1));
   AssertTrue(Other.FieldByName('f').AsCurrency = 1234.5678);
   AssertEquals(FloatToStr(12.345678), Other.FieldByName('g').AsString);
   AssertTrue(Other.FieldByName('h').AsBoolean);

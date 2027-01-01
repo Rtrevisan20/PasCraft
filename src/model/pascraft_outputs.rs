@@ -40,7 +40,7 @@ fn names(text: &str) -> Vec<String> {
 }
 
 fn key(platform: Platform, mode: &str) -> String {
-    format!("PasCraft.{}.{mode}", platform.os())
+    format!("PasCraft.{}.{mode}", platform.folder())
 }
 
 /// O que a IDE guardou no projeto com este nome, e a posição.
@@ -158,11 +158,11 @@ mod tests {
     #[test]
     fn each_platform_and_mode_has_a_folder() {
         let text = split_modes(ONE).unwrap();
-        assert_eq!(folders(&text), ["bin", "bin", "bin", "bin"], "tudo como estava");
+        assert_eq!(folders(&text), ["bin"; 8], "tudo como estava");
         assert_eq!(write(&text, &read(&text)).unwrap(), text, "sem mudar nada, nada é escrito");
 
         let mut outputs = read(&text);
-        for (output, folder) in outputs.iter_mut().zip(["a32", "", "C:\\x & y", "d64"]) {
+        for (output, folder) in outputs.iter_mut().zip(["a32", "", "C:\\x & y", "d64", "l32", "", "l64", "r"]) {
             output.folder = folder.into();
         }
         let text = write(&text, &outputs).unwrap();
@@ -202,7 +202,7 @@ mod tests {
         outputs[0].folder = "x32".into();
         let text = write(&text, &outputs).unwrap();
         assert_eq!(data(&text, "Outro"), Some((0, "valor".into())));
-        assert_eq!(folders(&text), ["x32", "bin"]);
+        assert_eq!(folders(&text), ["x32", "bin", "bin", "bin"]);
         assert!(text.contains("<CustomData Count=\"2\">"), "{text}");
     }
 }

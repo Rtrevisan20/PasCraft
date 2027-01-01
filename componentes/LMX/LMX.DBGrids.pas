@@ -583,7 +583,7 @@ end;
 
 procedure TLMXGridLink.RecordChanged(AField: TField);
 begin
-  FGrid.Invalidate;
+  FGrid.Refresh;
 end;
 
 procedure TLMXGridLink.EditingChanged;
@@ -1058,7 +1058,7 @@ begin
     FRecNo := FLink.DataSet.RecNo;
   end;
   UpdateRows;
-  Invalidate;
+  Refresh;
 end;
 
 { Pede à tabela as linhas que cabem na tela }
@@ -1132,7 +1132,7 @@ procedure TLMXDBGrid.SetScrollX(AValue: Integer);
 begin
   FScrollX := EnsureRange(AValue, 0, Max(TotalWidth - ViewWidth, 0));
   PlaceEditor;
-  Invalidate;
+  Refresh;
 end;
 
 procedure TLMXDBGrid.ScrollToColumn;
@@ -1154,7 +1154,7 @@ begin
   CloseEditor;
   FColumn := EnsureRange(AValue, 0, Max(High(FShown), 0));
   ScrollToColumn;
-  Invalidate;
+  Refresh;
 end;
 
 function TLMXDBGrid.MoveRows(ACount: Integer): Integer;
@@ -1326,7 +1326,7 @@ procedure TLMXDBGrid.MouseCancel;
 begin
   FDrag := ldNone;
   FDrop := -1;
-  Invalidate;
+  Refresh;
 end;
 
 procedure TLMXDBGrid.MouseDown(AX, AY: Single; AExtend: Boolean);
@@ -1440,7 +1440,7 @@ begin
       if (dgColumnMove in FOptions) and ((FDrop >= 0) or (Abs(AX - FDragFrom) >= DragStart)) then
       begin
         FDrop := ColumnAt(EnsureRange(AX, Origin, Origin + Min(ViewWidth, TotalWidth - FScrollX) - 1));
-        Invalidate;
+        Refresh;
       end;
     ldVertical:
     begin
@@ -1470,7 +1470,7 @@ begin
   FDrop := -1;
   if Drag <> ldTitle then
     Exit;
-  Invalidate;
+  Refresh;
   if Drop >= 0 then
     MoveColumn(FDragColumn, Drop)
   else if (ColumnAt(AX) = FDragColumn) and (FDragColumn <= High(FShown)) and (AY >= 0)
@@ -1679,7 +1679,7 @@ begin
   if (Host <> nil) and (Host.Focused = FEditor) then
     Host.Focus(Self);
   FEditor.Parent := nil;
-  Invalidate;
+  Refresh;
 end;
 
 procedure TLMXDBGrid.CloseEditor;

@@ -66,13 +66,19 @@ pub struct Macros<'a> {
     pub mode: &'a str,
 }
 
+/// Como `expand_macros`, para as pastas do que o projeto gera.
+pub fn expand_output(text: &str, build: &Macros, output: &str) -> Option<String> {
+    let os = if text.contains("$(TargetCPU)") { build.platform.os() } else { build.platform.folder() };
+    expand_macros(&text.replace("$(TargetOS)", os), build, output)
+}
+
 /// Troca as variáveis do Lazarus. None se sobrar alguma que a IDE não conhece.
 pub fn expand_macros(text: &str, build: &Macros, output: &str) -> Option<String> {
     let text = text
         .replace("$(TargetCPU)", build.platform.cpu())
         .replace("$(TargetOS)", build.platform.os())
-        .replace("$(SrcOS)", "win")
-        .replace("$(LCLWidgetType)", "win32")
+        .replace("$(SrcOS)", if build.platform.is_linux() { "unix" } else { "win" })
+        .replace("$(LCLWidgetType)", if build.platform.is_linux() { "gtk2" } else { "win32" })
         .replace("$(BuildMode)", build.mode)
         .replace("$(ProjOutDir)", output)
         .replace("$(ProjPath)", "");
@@ -194,7 +200,7 @@ impl Project {
             .collect();
 
         let output = value(&["SearchPaths", "UnitOutputDirectory"])
-            .and_then(|v| expand_macros(&v, lazarus, ""))
+            .and_then(|v| expand_output(&v, lazarus, ""))
             .unwrap_or_default();
         let paths = |tag: &str| {
             value(&["SearchPaths", tag])
@@ -203,12 +209,14 @@ impl Project {
         };
 
         let target = value(&["Target", "Filename"])
-            .and_then(|v| expand_macros(&v, lazarus, &output))
+            .and_then(|v| expand_output(&v, lazarus, &output))
             .filter(|v| !v.is_empty())
             .map_or_else(|| main.with_extension(""), |v| folder.join(v.replace('/', "\\")));
         let has_exe = target.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+        let on_linux = platform.is_linux();
+        let target = if has_exe && on_linux { target.with_extension("") } else { target };
         let mut executable = target.into_os_string();
-        if !has_exe {
+        if !has_exe && !on_linux {
             executable.push(".exe");
         }
 

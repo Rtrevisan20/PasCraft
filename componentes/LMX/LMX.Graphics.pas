@@ -144,7 +144,7 @@ function IdentToColor(const AIdent: String; var AValue: LongInt): Boolean;
 implementation
 
 uses
-  Windows, TypInfo;
+  {$ifdef WINDOWS}Windows, {$endif}TypInfo;
 
 const
   DefaultName = 'default';
@@ -229,6 +229,25 @@ begin
   Result := ARed or (AGreen shl 8) or (ABlue shl 16);
 end;
 
+const
+  ButtonFace = 15;
+
+{$ifndef WINDOWS}
+{ As cores do sistema. Fora do Windows, são as de um Windows novo }
+function GetSysColor(AIndex: Integer): TColor;
+const
+  Values: array[0..30] of TColor = (
+    $C8C8C8, $000000, $D1B499, $DBCDBF, $F0F0F0, $FFFFFF, $646464, $000000,
+    $000000, $000000, $B4B4B4, $FCF7F4, $ABABAB, $D77800, $FFFFFF, $F0F0F0,
+    $A0A0A0, $6D6D6D, $000000, $000000, $FFFFFF, $696969, $E3E3E3, $000000,
+    $E1FFFF, $000000, $CC6600, $EAD1B9, $F2E4D7, $FF9933, $F0F0F0);
+begin
+  Result := 0;
+  if AIndex <= High(Values) then
+    Result := Values[AIndex];
+end;
+{$endif}
+
 function ColorToRGB(AColor: TColor): TColor;
 var
   Index: Integer;
@@ -238,7 +257,7 @@ begin
     Exit;
   Index := AColor and $FF;
   if Index = FormColor then
-    Index := COLOR_BTNFACE;
+    Index := ButtonFace;
   Result := GetSysColor(Index) and $FFFFFF;
 end;
 

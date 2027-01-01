@@ -145,6 +145,57 @@ fn compiles_and_runs_without_the_lcl() {
         assert_eq!(data[header + 4..header + 6], [0x4c, 0x01], "não saiu em 32 bits");
         stays_open(&exe);
     }
+    // E para Linux, sem nenhuma biblioteca: nem a do sistema
+    for platform in [Platform::Linux64, Platform::Linux32] {
+        if let Err(error) = can_build(&lazarus_dir(), platform) {
+            eprintln!("Linux pulado: {error}");
+            continue;
+        }
+        window.run(Command::SetPlatform(platform));
+        compile(&mut window);
+        let exe = window.view.workspace.project.as_ref().unwrap().executable.clone();
+        let data = std::fs::read(&exe).unwrap();
+        assert_eq!(data[..5], [0x7f, b'E', b'L', b'F', if platform.is_32() { 1 } else { 2 }]);
+        assert!(!data.windows(8).any(|w| w == b"ld-linux"), "pede a libc");
+        // Com o WSL, ele abre e fica
+        let folder = exe.parent().unwrap();
+        let name = format!("./{}", exe.file_name().unwrap().to_string_lossy());
+        let run = std::process::Command::new("wsl.exe").current_dir(folder)
+            .args(["--exec", "timeout", "3", &name]).output();
+        let Ok(run) = run else { continue };
+        println!("{platform:?}: {run:?}");
+        if run.status.code() != Some(127) {
+            assert_eq!(run.status.code(), Some(124), "{run:?}");
+            // Pelo Executar da IDE, e o Parar encerra também do outro lado
+            window.run(Command::Run);
+            window.settle();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            window.frame(vec![]);
+            assert!(window.view.workspace.is_running(), "{:?}", window.view.workspace.messages);
+            window.run(Command::Stop);
+            assert!(!window.view.workspace.is_running());
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let left = std::process::Command::new("wsl.exe").args(["--exec", "pgrep", "-x", &name[2..]]).output().unwrap();
+            assert!(left.stdout.is_empty(), "ficou aberto: {left:?}");
+            // Um erro que ninguém tratou aparece nas mensagens
+            let main = window.view.workspace.project.as_ref().unwrap().main.clone();
+            let code = std::fs::read_to_string(&main).unwrap();
+            let at = code.rfind("begin").unwrap() + 5;
+            std::fs::write(&main, format!("{}\n  TObject.Create.Free; Assert(False, 'parou aqui'); RunError(201);{}", &code[..at], &code[at..])).unwrap();
+            window.frame(vec![]);
+            window.run(Command::Run);
+            window.settle();
+            let start = std::time::Instant::now();
+            while window.view.workspace.is_running() && start.elapsed().as_secs() < 10 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                window.frame(vec![]);
+            }
+            let messages = &window.view.workspace.messages;
+            assert!(messages.iter().any(|m| m.severity == Severity::Error && m.text.contains("201")), "{messages:?}");
+            std::fs::write(&main, code).unwrap();
+            window.frame(vec![]);
+        }
+    }
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

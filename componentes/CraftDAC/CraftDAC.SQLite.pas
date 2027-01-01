@@ -203,9 +203,39 @@ begin
     {$ENDIF}
     if Works(Sqlite3Lib) then
       Exit;
+    {$IFDEF UNIX}
+    // O nome sem número só existe onde há o pacote de desenvolvimento
+    if Works('libsqlite3.so.0') then
+      Exit;
+    {$ENDIF}
   end;
   raise ECDDatabaseError.Create(ekLibrary, 'Não achei uma DLL do SQLite de '
     + {$IFDEF CPU64}'64'{$ELSE}'32'{$ENDIF} + ' bits. Procurei em:' + Tried);
+end;
+
+{ O arquivo do banco. No Linux, um caminho escrito no Windows também vale: a barra vira a de lá e, no WSL,
+  o disco D: é a pasta /mnt/d. }
+function DatabaseFile(const AName: String): String;
+{$IFDEF UNIX}
+var
+  Drive: String;
+{$ENDIF}
+begin
+  Result := AName;
+  {$IFDEF UNIX}
+  // Uma barra invertida também pode fazer parte do nome de um arquivo do Linux
+  if FileExists(AName) then
+    Exit;
+  Result := StringReplace(AName, '\', '/', [rfReplaceAll]);
+  if (Length(Result) > 2) and (Result[1] in ['A'..'Z', 'a'..'z']) and (Result[2] = ':') and (Result[3] = '/') then
+  begin
+    Drive := '/mnt/' + LowerCase(Result[1]);
+    if DirectoryExists(Drive) then
+      Result := Drive + Copy(Result, 3, MaxInt)
+    else
+      Result := AName;
+  end;
+  {$ENDIF}
 end;
 
 procedure TCDSQLiteDriver.Prepare(ANative: TSQLConnection; const ASettings: TCDSettings);
@@ -213,9 +243,11 @@ const
   Journals: array[TCDSQLiteJournal] of String = ('', 'DELETE', 'WAL');
 var
   Native: TSQLite3Connection;
+  FileName: String;
   Name: RawByteString;
 begin
   Native := TSQLite3Connection(ANative);
+  FileName := DatabaseFile(ASettings.DatabaseName);
   if Trim(ASettings.DatabaseName) = '' then
     raise ECDDatabaseError.Create(ekOption,
       'Informe o arquivo do banco em DatabaseName, ou ":memory:" para um banco só na memória');
@@ -224,14 +256,14 @@ begin
   if FOptions.ReadOnly and FOptions.CreateIfMissing then
     raise ECDDatabaseError.Create(ekOption, 'ReadOnly e CreateIfMissing não podem ser usados juntos');
   if (ASettings.DatabaseName <> ':memory:') and not FOptions.CreateIfMissing
-    and not FileExists(ASettings.DatabaseName) then
+    and not FileExists(FileName) then
     raise ECDDatabaseError.Create(ekConnection, 'O arquivo do banco não existe: '
-      + ExpandFileName(ASettings.DatabaseName)
+      + {$IFDEF UNIX}FileName{$ELSE}ExpandFileName(FileName){$ENDIF}
       + '. Para criar um banco novo, ligue SQLite.CreateIfMissing');
   FindLibrary;
 
   // O SQLite espera o caminho em UTF-8, seja qual for a página de código do programa
-  Name := UTF8Encode(UnicodeString(ASettings.DatabaseName));
+  Name := UTF8Encode(UnicodeString(FileName));
   SetCodePage(Name, DefaultSystemCodePage, False);
   Native.DatabaseName := Name;
   Native.CharSet := 'UTF8';

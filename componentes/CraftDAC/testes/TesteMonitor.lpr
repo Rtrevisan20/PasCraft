@@ -207,7 +207,7 @@ begin
     AssertTrue(Pos('delete from x', List[1]) > 0);
     Refused := False;
     try
-      M.FileName := Name + '\nada\x.txt';
+      M.FileName := Name + PathDelim + 'nada' + PathDelim + 'x.txt';
     except
       on E: ECDDatabaseError do
         Refused := Pos('não conseguiu gravar', E.Message) > 0;

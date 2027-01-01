@@ -48,6 +48,19 @@ pub fn remove_compiled(folder: &Path, unit: &str) {
     }
 }
 
+/// O FPC que acabou de ser cancelado pode levar um instante para soltar os arquivos.
+fn insist(action: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    for _ in 0..10 {
+        match action() {
+            // Acesso negado, ou em uso por outro programa
+            Err(error) if matches!(error.raw_os_error(), Some(5 | 32)) => {}
+            result => return result,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    action()
+}
+
 fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
     if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
         return Ok(());
@@ -101,15 +114,15 @@ impl PasCraftCheck {
         let mut keep = Vec::new();
         for file in std::iter::once(main).chain(others) {
             let copy = sources.join(name(&file.path));
-            write_if_changed(&copy, &file.text)?;
+            insist(|| write_if_changed(&copy, &file.text))?;
             if let Some(lfm) = &file.lfm {
                 let form = copy.with_extension("lfm");
-                write_if_changed(&form, lfm)?;
+                insist(|| write_if_changed(&form, lfm))?;
                 keep.push(form);
             }
             let resource = copy.with_extension("res");
             if !resource.exists() {
-                std::fs::write(&resource, project_resource(true))?;
+                insist(|| std::fs::write(&resource, project_resource(true)))?;
             }
             keep.extend([copy.clone(), resource]);
             copies.push((copy, file.path));
@@ -117,7 +130,7 @@ impl PasCraftCheck {
         // Cópias de arquivos já salvos esconderiam os do projeto
         for entry in std::fs::read_dir(&sources)?.flatten() {
             if !keep.contains(&entry.path()) {
-                std::fs::remove_file(entry.path())?;
+                insist(|| std::fs::remove_file(entry.path()))?;
             }
         }
 

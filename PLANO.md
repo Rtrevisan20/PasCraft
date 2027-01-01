@@ -102,8 +102,10 @@
 22. **CraftSkia. Feito.** O desenho do LMX em Pascal, sem a DLL do Skia, só com o que os controles usam.
     O Skia4Delphi é só inspiração.
 23. **LMX em 32 bits. Feito.** O mesmo projeto compila para 32 e 64 bits.
-24. **LMX no Linux, em 32 e 64 bits.** Separar o que é do Windows na `LMX.Forms` (janela, teclado, mouse, área de transferência),
-    fazer a parte do Linux, e compilar para Linux pela IDE, com o "Executar" pelo WSL.
+24. **LMX no Linux, em 32 e 64 bits. Feito.** A `LMX.Forms` fala com uma plataforma, que é a do Windows ou a do Linux.
+    A do Linux conversa direto com o X11, e o programa não pede nenhuma biblioteca. A IDE compila para Linux e
+    executa pelo WSL. Junto veio o redesenho só do que mudou. Falta: depurar, o formato das datas do sistema,
+    e testar em um Linux fora do WSL.
 25. **Imagem e SVG no LMX.** Sem data: há coisas mais importantes antes.
    - `TLMXImage` com PNG, JPG, BMP e GIF sem animação, lidos pelo FPC. Falta ao CraftSkia desenhar a imagem:
      redimensionar com qualidade, transparência e cantos arredondados.

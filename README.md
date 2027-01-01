@@ -38,7 +38,8 @@ Desinstalar mantém as suas opções, em `%LOCALAPPDATA%\PasCraft`.
 Compilada assim, e sem as pastas dela, a IDE usa um Lazarus instalado. Para montar as pastas, rode
 `versao/montar-fpc32.ps1`, que compila o Free Pascal de 32 bits, e depois
 `versao/montar-pascal.ps1`, que põe as pastas `compilador` e `source` em `target/release`, ao lado
-do `pascraft.exe`. Nos testes, a variável
+do `pascraft.exe`. O `versao/montar-linux.ps1` completa com o que gera programas de Linux, e pede o
+WSL com o pacote `gcc-mingw-w64-x86-64`. Nos testes, a variável
 `PASCRAFT_LAZARUS` escolhe outro Lazarus. `versao/gerar.ps1` faz tudo e cria o instalador e o
 `.zip`, com o Inno Setup 6 ou 7.
 
@@ -114,7 +115,7 @@ Clicar em um erro leva até a linha. No designer:
 ## Novo projeto
 
 **Arquivo > Novo projeto** pergunta o tipo, o nome e o local: um aplicativo com janelas da LCL ou do
-[LMX](#lmx), ou um programa de console, por enquanto só para Windows. O projeto ganha uma pasta com o nome dele e o ícone do
+[LMX](#lmx), ou um programa de console, para [Windows ou Linux](#programas-para-linux). O projeto ganha uma pasta com o nome dele e o ícone do
 PasCraft, que pode ser trocado nas opções.
 
 Também dá para criar o que estende a própria IDE:
@@ -162,7 +163,7 @@ Em **Projeto > Opções do projeto** ficam:
 
 Tudo é guardado no `.lpi`, do jeito do Lazarus.
 
-## 32 ou 64 bits, Debug ou Release
+## Windows ou Linux, 32 ou 64 bits, Debug ou Release
 
 As duas escolhas ficam na barra, ao lado de **Compilar**. Em um projeto novo, o programa sai como no
 Delphi, em uma pasta para cada combinação:
@@ -177,7 +178,27 @@ Delphi, em uma pasta para cada combinação:
 - Um projeto antigo continua como estava. Para dividi-lo, abra a lista do modo e escolha **Criar
   Debug e Release**.
 
-O compilador de 32 bits vem com o PasCraft.
+Os compiladores de 32 bits e de Linux vêm com o PasCraft.
+
+### Programas para Linux
+
+Escolha **Linux 64 bits** ou **Linux 32 bits** na mesma lista. O programa sai em `linux64` ou `linux32`,
+sem `.exe`, feito no próprio Windows.
+
+- Valem os projetos de console e os do [LMX](#lmx). As telas da LCL são só para Windows.
+- Um programa do LMX é um arquivo só, e não pede nenhuma biblioteca: nem as do sistema. Ele precisa de
+  uma área de trabalho com X11, ou com XWayland, que as de Wayland costumam trazer.
+- Um programa com banco de dados usa as bibliotecas do Linux, como o pacote `libpq5` do PostgreSQL ou o
+  `libsqlite3-0`. Elas têm de ser do mesmo tamanho do programa, 32 ou 64 bits.
+- **Executar** abre o programa pelo WSL, no mesmo computador. Sem o WSL, copie o arquivo para um Linux e
+  dê a ele a permissão de executar: `chmod +x projeto1`.
+- Pelo WSL, um banco SQLite em `D:\pasta\dados.db` também abre: o CraftDAC o procura em `/mnt/d`.
+- Um programa de 32 bits com banco pede as bibliotecas de 32 bits. No Ubuntu:
+  `sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install libc6:i386 libsqlite3-0:i386 libpq5:i386`
+- Se o programa fechar com um erro que ele não tratou, a mensagem e a linha aparecem em **Mensagens**.
+- A depuração, por enquanto, é só no Windows. Como o resto do código é o mesmo, depure nele.
+- O Free Pascal não lê do Linux o formato das datas e dos números. Ajuste o `DefaultFormatSettings` no
+  começo do programa, se ele mostrar datas.
 
 ## Pastas de busca e Boss
 
@@ -337,7 +358,7 @@ O [CraftSkia](componentes/CraftSkia/LEIAME.md) desenha formas, sombras e texto e
 O [LMX](componentes/LMX/LEIAME.md) é um framework visual próprio, desenhado pelo CraftSkia e sem a LCL. É um protótipo,
 com poucos controles: painel, rótulo, campo de texto, botão e uma grade que mostra e edita os dados de uma tabela.
 As propriedades e os eventos têm os nomes da LCL, e as cores, as linhas e os cantos se mudam no inspetor. O
-programa é um arquivo só, sem DLL, em 32 ou 64 bits.
+programa é um arquivo só, sem DLL, em 32 ou 64 bits, para Windows e para Linux.
 
 ### Componentes personalizáveis
 

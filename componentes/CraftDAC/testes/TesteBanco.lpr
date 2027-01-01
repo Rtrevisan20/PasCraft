@@ -34,6 +34,9 @@ type
     procedure WrongOptions;
     procedure MissingLibrary;
     procedure AccentsInTheFileNameAndInTheData;
+    {$IFDEF UNIX}
+    procedure APathFromWindows;
+    {$ENDIF}
     procedure ParametersAndTypes;
     procedure CommandsAreSavedAtOnce;
     procedure CommitAndRollback;
@@ -271,6 +274,32 @@ begin
   AssertEquals('São João', Value('select nome from cidade where id = 2'));
   AssertEquals('8', Value('select length(nome) from cidade where id = 2'));
 end;
+
+{$IFDEF UNIX}
+procedure TSQLiteTest.APathFromWindows;
+var
+  Folder: String;
+begin
+  Folder := ExtractFilePath(ExpandFileName(ParamStr(0))) + 'pasta de teste/';
+  ForceDirectories(Folder);
+  Other.SQLite.CreateIfMissing := True;
+  Other.DatabaseName := ExtractFilePath(ExpandFileName(ParamStr(0))) + 'pasta de teste\a.db';
+  Other.Open;
+  AssertTrue('a barra invertida', FileExists(Folder + 'a.db'));
+  Other.Close;
+  // Só no WSL, com o teste em um disco do Windows
+  if Copy(Folder, 1, 7) = '/mnt/d/' then
+  begin
+    Other.DatabaseName := 'D:\' + StringReplace(Copy(Folder, 8, MaxInt), '/', '\', [rfReplaceAll]) + 'b.db';
+    Other.Open;
+    AssertTrue('o disco D:', FileExists(Folder + 'b.db'));
+    Other.Close;
+    DeleteFile(Folder + 'b.db');
+  end;
+  DeleteFile(Folder + 'a.db');
+  RemoveDir(Folder);
+end;
+{$ENDIF}
 
 procedure TSQLiteTest.ParametersAndTypes;
 begin

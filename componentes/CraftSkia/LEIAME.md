@@ -2,7 +2,7 @@
 
 Desenho em Pascal, sem nenhuma DLL: retângulos arredondados, linhas, sombras, recortes, opacidade e texto com ClearType. É o que desenha o [LMX](../LMX/LEIAME.md), e serve também em qualquer outro programa.
 
-O resultado segue o do [Skia](https://skia.org), do Google, mas não é uma tradução dele: tem só o que o LMX usa. Funciona no Windows, em 32 e 64 bits, e no Linux em 64 bits.
+O resultado segue o do [Skia](https://skia.org), do Google, mas não é uma tradução dele: tem só o que o LMX usa. Funciona no Windows e no Linux, em 32 e 64 bits.
 
 ## Como usar
 A biblioteca vem com a IDE: basta o `uses`. O desenho vai para uma imagem na memória, com 32 bits por ponto.

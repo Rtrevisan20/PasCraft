@@ -1,19 +1,18 @@
 unit LMX.Forms;
 
 {$mode objfpc}{$H+}
-// As mensagens do Windows trazem números que não cabem, de propósito
-{$R-}{$Q-}
 
 {
-  A janela e o programa do LMX, sem LCL. TLMXForm é uma janela do Windows que desenha a árvore
-  de controles; Application a cria, mostra a primeira e atende as mensagens.
+  A janela e o programa do LMX, sem LCL. TLMXForm é uma janela do sistema que desenha a árvore
+  de controles; Application a cria, mostra a primeira e atende os eventos. O que muda de um
+  sistema para outro fica em LMX.Platform.
 }
 
 interface
 
 uses
-  Windows, Messages, Classes, SysUtils, Math, LMX.Canvas, LMX.Skia.Canvas, LMX.Graphics,
-  LMX.Controls;
+  Classes, SysUtils, Types, Math, LMX.Canvas, LMX.Skia.Canvas, LMX.Graphics, LMX.Controls,
+  LMX.Platform;
 
 type
   TCloseAction = (caNone, caHide, caFree, caMinimize);
@@ -22,15 +21,11 @@ type
 
   { TLMXForm }
 
-  TLMXForm = class(TLMXControl, ILMXHost)
+  TLMXForm = class(TLMXControl, ILMXHost, ILMXWindowOwner)
   private
-    FHandle: HWND;
-    FScale: Single;
-    FBits: Pointer;
-    FBitmap, FOldBitmap: HBITMAP;
-    FMemory: HDC;
-    FPixelWidth, FPixelHeight: Integer;
+    FWindow: TLMXWindow;
     FSurface: ILMXCanvas;
+    FWhole: Boolean;        // o próximo desenho precisa ser da janela toda
     FFocused, FHover, FCaptured: TLMXControl;
     FEntered: TLMXControl;  // o último que recebeu o OnEnter. O formulário: nenhum
     FHeld: TLMXControl;     // o de antes, enquanto o foco anda
@@ -38,19 +33,15 @@ type
     FTarget: TLMXControl;   // quem está recebendo um evento: fica nil se ele for liberado
     FMoving: Boolean;       // os eventos do foco estão sendo chamados
     FSilent: Boolean;       // o mouse está sobre um desabilitado
-    FSkipChar: Boolean;     // o OnKeyDown ficou com a tecla: a letra dela não entra
     FKeyPreview: Boolean;
     FModal, FEnded: Boolean;  // dentro do ShowModal, e ele já pode terminar
     FModalResult: TModalResult;
-    FOwnerWindow: HWND;       // a janela que fica atrás desta no ShowModal
+    FOwnerWindow: PtrUInt;    // a janela que fica atrás desta no ShowModal
     FCaretShown: Boolean;
-    FSurrogate: WideChar;
     FWheel: Integer;
     FFrameMs: Double;
     FReady: Boolean; // a janela já tem o tamanho do formulário, e passa a mandar nele
     FSizing: Boolean;
-    FTip: HWND;
-    FTipText: String;
     FOnCreate, FOnShow, FOnDestroy, FOnHide, FOnActivate, FOnDeactivate: TNotifyEvent;
     FOnClose: TCloseEvent;
     FOnCloseQuery: TCloseQueryEvent;
@@ -58,31 +49,46 @@ type
     function GetClientHeight: Integer;
     procedure SetClientWidth(AValue: Integer);
     procedure SetClientHeight(AValue: Integer);
-    procedure FreeSurface;
     procedure NeedSurface;
-    procedure PaintWindow;
-    procedure ResizeWindow(AFrame: PRect);
-    procedure WindowResized;
-    procedure LimitWindow(AInfo: PMinMaxInfo);
-    procedure Mouse(AMessage: UINT; AKeys: WPARAM; AParam: LPARAM);
+    procedure ResizeWindow;
+    procedure RedrawPlace(AControl: TLMXControl);
     procedure SetHover(AControl: TLMXControl);
-    procedure Wheel(ADelta: Integer; AKeys: WPARAM; AParam: LPARAM);
     function Target(AControl: TLMXControl): TLMXControl;
     procedure MoveFocus;
-    function KeyEvent(var AKey: Word; AUp: Boolean): Boolean;
-    procedure Typed(AText: UnicodeString);
-    procedure CloseWindow;
+    function KeyEvent(var AKey: Word; AShift: TShiftState; AUp: Boolean): Boolean;
     procedure EndModal;
     function ClickAnswer(AParent: TLMXControl; AKey: TLMXKey): Boolean;
     procedure SetModalResult(AValue: TModalResult);
-    function SetPointer: Boolean;
-    procedure Key(ACode: WPARAM);
+    procedure Key(ACode: Word; AShift: TShiftState);
     procedure FocusNext(AStep: Integer);
-    procedure ShowTip(const AText: String);
     procedure CollectFocusable(AParent: TLMXControl; AList: TFPList);
-    function HandleMessage(AMessage: UINT; AWParam: WPARAM; ALParam: LPARAM; out AResult: LRESULT): Boolean;
+    // ILMXWindowOwner
+    procedure WindowPaint(const AArea: TRect);
+    procedure WindowResized;
+    procedure WindowScaled;
+    procedure WindowMouse(AAction: TLMXMouseAction; AButton: TMouseButton; AShift: TShiftState;
+      ADouble, AHeld: Boolean; AX, AY: Integer);
+    procedure WindowWheel(ADelta: Integer; AShift: TShiftState; AX, AY: Integer);
+    procedure WindowLeave;
+    procedure WindowCancel;
+    function WindowCursor(AX, AY: Integer): TCursor;
+    function WindowKeyDown(var AKey: Word; AShift: TShiftState; ASystem, ARepeated: Boolean): Boolean;
+    function WindowKeyUp(var AKey: Word; AShift: TShiftState): Boolean;
+    procedure WindowText(const AText: UnicodeString);
+    procedure WindowActive(AActive: Boolean);
+    procedure WindowBlink;
+    procedure WindowClose;
+    procedure WindowTask(ATask: TLMXTask);
+    procedure WindowGone;
+    procedure WindowLimits(out AMin, AMax: TPoint);
+    function GetHandle: PtrUInt;
+    function GetScale: Single;
+    function GetBits: Pointer;
+    function GetPixelWidth: Integer;
+    function GetPixelHeight: Integer;
     // ILMXHost
     procedure Redraw;
+    procedure RedrawControl(AControl: TLMXControl);
     procedure Focus(AControl: TLMXControl);
     function GetFocused: TLMXControl;
     function ILMXHost.Focused = GetFocused;
@@ -116,12 +122,13 @@ type
     procedure FocusControl(AControl: TLMXControl);
     // O controle com o teclado, ou nil
     property ActiveControl: TLMXControl read FFocused write FocusControl;
-    property Handle: HWND read FHandle;
-    property Scale: Single read FScale;
+    // A janela no sistema, ou zero enquanto ela não existe
+    property Handle: PtrUInt read GetHandle;
+    property Scale: Single read GetScale;
     // O último desenho: BGRA, de cima para baixo
-    property Bits: Pointer read FBits;
-    property PixelWidth: Integer read FPixelWidth;
-    property PixelHeight: Integer read FPixelHeight;
+    property Bits: Pointer read GetBits;
+    property PixelWidth: Integer read GetPixelWidth;
+    property PixelHeight: Integer read GetPixelHeight;
     property FrameMs: Double read FFrameMs;
   published
     property Caption;
@@ -172,7 +179,8 @@ type
   TLMXApplication = class(TComponent)
   private
     FMainForm: TLMXForm;
-    FTitle: String;
+    function GetTitle: String;
+    procedure SetTitle(const AValue: String);
   protected
     procedure Notification(AComponent: TComponent; AOperation: TOperation); override;
   public
@@ -183,7 +191,7 @@ type
     procedure Run;
     procedure Terminate;
     property MainForm: TLMXForm read FMainForm;
-    property Title: String read FTitle write FTitle;
+    property Title: String read GetTitle write SetTitle;
   end;
 
 var
@@ -194,36 +202,24 @@ procedure ShowMessage(const AText: String);
 implementation
 
 uses
-  CommCtrl;
-
-{ O ParamStr(0) vem na página de código do Windows, e o LMX conta com UTF-8 }
-function ProgramFile: UnicodeString;
-var
-  Path: array[0..32767] of WideChar;
-begin
-  SetString(Result, PWideChar(@Path[0]), GetModuleFileNameW(0, @Path[0], Length(Path)));
-end;
+  {$ifdef WINDOWS}
+  LMX.Platform.Windows,
+  {$else}
+  LMX.Platform.Linux,
+  {$endif}
+  LMX.Keys;
 
 const
-  WindowClass = 'LMXForm';
-  CaretTimer = 1;
   FormColor = $FFF3F3F3;
-  WM_DPICHANGED = $02E0;
-  WM_LMXRELEASE = WM_APP + $4C4;
-  WM_LMXENDMODAL = WM_LMXRELEASE + 1;
-  ButtonKeys = MK_LBUTTON or MK_RBUTTON or MK_MBUTTON or $20 or $40; // os dois últimos: XBUTTON1 e 2
+  FormData = PChar(10);  // o RT_RCDATA
+  WheelStep = 120;
 
 type
-  TGetDpiForWindow = function(AWindow: HWND): UINT; stdcall;
-
   { Pula o que só existe no TForm, como LCLVersion }
   TSkipper = class
     procedure PropertyNotFound(AReader: TReader; AInstance: TPersistent;
       var APropName: String; AIsPath: Boolean; var AHandled, ASkip: Boolean);
   end;
-
-var
-  Registered: Boolean = False;
 
 procedure TSkipper.PropertyNotFound(AReader: TReader; AInstance: TPersistent;
   var APropName: String; AIsPath: Boolean; var AHandled, ASkip: Boolean);
@@ -236,68 +232,27 @@ begin
   end;
 end;
 
-function WindowProc(AWindow: HWND; AMessage: UINT; AWParam: WPARAM;
-  ALParam: LPARAM): LRESULT; stdcall;
-var
-  Window: TLMXForm;
-begin
-  if AMessage = WM_NCCREATE then
-    SetWindowLongPtr(AWindow, GWLP_USERDATA,
-      LONG_PTR(PCreateStruct(ALParam)^.lpCreateParams));
-  Window := TLMXForm(GetWindowLongPtr(AWindow, GWLP_USERDATA));
-  try
-    if (Window <> nil) and Window.HandleMessage(AMessage, AWParam, ALParam, Result) then
-      Exit;
-  except
-    // Uma exceção não pode atravessar o Windows: ele fecharia o programa sem aviso
-    on E: Exception do
-    begin
-      if AMessage = WM_PAINT then
-        ValidateRect(AWindow, nil);
-      // O Abort desiste sem aviso, como na LCL
-      if E is EAbort then
-        Exit(0);
-      if IsConsole then
-        WriteLn('ERRO ', E.ClassName, ': ', E.Message, ' ', BackTraceStrFunc(ExceptAddr))
-      else
-        MessageBoxW(AWindow, PWideChar(UTF8Decode(E.Message)),
-          PWideChar(UTF8Decode(Application.Title)), MB_ICONERROR);
-      Exit(0);
-    end;
-  end;
-  Result := DefWindowProcW(AWindow, AMessage, AWParam, ALParam);
-end;
-
-procedure RegisterWindow;
-var
-  Info: TWndClassExW;
-begin
-  if Registered then
-    Exit;
-  Info := Default(TWndClassExW);
-  Info.cbSize := SizeOf(Info);
-  Info.style := CS_DBLCLKS;
-  Info.lpfnWndProc := @WindowProc;
-  Info.hInstance := HInstance;
-  Info.hCursor := LoadCursor(0, IDC_ARROW);
-  Info.lpszClassName := WindowClass;
-  if RegisterClassExW(Info) = 0 then
-    RaiseLastOSError;
-  Registered := True;
-end;
-
 procedure ShowMessage(const AText: String);
 begin
-  MessageBoxW(GetActiveWindow, PWideChar(UTF8Decode(AText)),
-    PWideChar(UTF8Decode(Application.Title)), MB_OK);
+  LMXPlatform.ShowMessage(AText);
 end;
 
 { TLMXApplication }
 
 procedure TLMXApplication.Initialize;
 begin
-  if FTitle = '' then
-    FTitle := ChangeFileExt(ExtractFileName(String(ProgramFile)), '');
+  if Title = '' then
+    Title := ChangeFileExt(ExtractFileName(LMXPlatform.ProgramFile), '');
+end;
+
+function TLMXApplication.GetTitle: String;
+begin
+  Result := LMXPlatform.Title;
+end;
+
+procedure TLMXApplication.SetTitle(const AValue: String);
+begin
+  LMXPlatform.Title := AValue;
 end;
 
 procedure TLMXApplication.Notification(AComponent: TComponent; AOperation: TOperation);
@@ -325,22 +280,16 @@ begin
 end;
 
 procedure TLMXApplication.Run;
-var
-  Message: TMsg;
 begin
   if FMainForm = nil then
     Exit;
   FMainForm.Show;
-  while Integer(GetMessageW(@Message, 0, 0, 0)) > 0 do
-  begin
-    TranslateMessage(Message);
-    DispatchMessageW(Message);
-  end;
+  while LMXPlatform.NextEvent do;
 end;
 
 procedure TLMXApplication.Terminate;
 begin
-  PostQuitMessage(0);
+  LMXPlatform.Quit;
 end;
 
 { TLMXForm }
@@ -353,15 +302,15 @@ var
 begin
   FEntered := Self;
   inherited Create(AOwner);
-  FScale := 1;
+  FWindow := LMXPlatform.NewWindow(Self);
   SetBounds(300, 200, 480, 320);
-  if FindResource(HInstance, PChar(UpperCase(ClassName)), RT_RCDATA) = 0 then
+  if FindResource(HInstance, PChar(UpperCase(ClassName)), FormData) = 0 then
   begin
     if Assigned(FOnCreate) then
       FOnCreate(Self);
     Exit;
   end;
-  Stream := TResourceStream.Create(HInstance, UpperCase(ClassName), RT_RCDATA);
+  Stream := TResourceStream.Create(HInstance, UpperCase(ClassName), FormData);
   Skipper := TSkipper.Create;
   Reader := TReader.Create(Stream, 4096);
   try
@@ -382,9 +331,8 @@ begin
     FOnDestroy(Self);
   // Daqui em diante, fechar a janela não chama mais os eventos
   Destroying;
-  if FHandle <> 0 then
-    DestroyWindow(FHandle);
-  FreeSurface;
+  FSurface := nil;
+  FreeAndNil(FWindow);
   inherited Destroy;
 end;
 
@@ -432,8 +380,8 @@ end;
 procedure TLMXForm.SetCaption(const AValue: String);
 begin
   inherited SetCaption(AValue);
-  if FHandle <> 0 then
-    SetWindowTextW(FHandle, PWideChar(UTF8Decode(AValue)));
+  if Handle <> 0 then
+    FWindow.SetTitle(AValue);
 end;
 
 function TLMXForm.Host: ILMXHost;
@@ -450,22 +398,11 @@ begin
 end;
 
 procedure TLMXForm.Show;
-var
-  GetDpi: TGetDpiForWindow;
 begin
-  if FHandle = 0 then
+  if Handle = 0 then
   begin
-    RegisterWindow;
-    FHandle := CreateWindowExW(0, WindowClass, PWideChar(UTF8Decode(Caption)),
-      WS_OVERLAPPEDWINDOW, Left, Top, 100, 100, FOwnerWindow, 0,
-      HInstance, Self);
-    if FHandle = 0 then
-      RaiseLastOSError;
-    // Só existe a partir do Windows 10
-    Pointer(GetDpi) := GetProcAddress(GetModuleHandle('user32.dll'), 'GetDpiForWindow');
-    if GetDpi <> nil then
-      FScale := GetDpi(FHandle) / 96;
-    ResizeWindow(nil);
+    FWindow.Open(Caption, Left, Top, FOwnerWindow);
+    ResizeWindow;
     FReady := True;
     ResizeTree;
   end;
@@ -474,33 +411,33 @@ begin
   // O OnCreate ou o OnShow podem ter escolhido outro
   if FFocused = nil then
     FocusNext(1);
-  ShowWindow(FHandle, SW_SHOWNORMAL);
+  FWindow.Show;
 end;
 
 procedure TLMXForm.Hide;
 begin
-  if (FHandle = 0) or not IsWindowVisible(FHandle) then
+  if not FWindow.Visible then
     Exit;
-  ShowWindow(FHandle, SW_HIDE);
+  FWindow.Hide;
   if Assigned(FOnHide) then
     FOnHide(Self);
 end;
 
 procedure TLMXForm.Close;
 begin
-  if FHandle <> 0 then
-    PostMessageW(FHandle, WM_CLOSE, 0, 0);
+  if Handle <> 0 then
+    FWindow.PostClose;
 end;
 
 procedure TLMXForm.Release;
 begin
-  if FHandle <> 0 then
-    PostMessageW(FHandle, WM_LMXRELEASE, 0, 0)
+  if Handle <> 0 then
+    FWindow.Post(ltRelease)
   else
     Free;
 end;
 
-procedure TLMXForm.CloseWindow;
+procedure TLMXForm.WindowClose;
 var
   Can: Boolean;
   Action: TCloseAction;
@@ -522,11 +459,11 @@ begin
     FOnClose(Self, Action);
   case Action of
     caNone: ;
-    caMinimize: ShowWindow(FHandle, SW_MINIMIZE);
+    caMinimize: FWindow.Minimize;
   else
     if Self = Application.MainForm then
-      // O WM_DESTROY encerra o programa
-      DestroyWindow(FHandle)
+      // O WindowGone encerra o programa
+      FWindow.Close
     else
     begin
       Hide;
@@ -544,136 +481,134 @@ begin
   H := Height;
   inherited SetBounds(ALeft, ATop, AWidth, AHeight);
   if FReady and not FSizing and ((W <> Width) or (H <> Height)) then
-    ResizeWindow(nil);
+    ResizeWindow;
 end;
 
 { A pessoa mudou o tamanho da janela: os controles acompanham }
 procedure TLMXForm.WindowResized;
 var
-  Client: TRect;
+  Client: TSize;
 begin
-  if not FReady or FSizing or IsIconic(FHandle) then
+  if not FReady or FSizing or FWindow.Minimized then
     Exit;
-  GetClientRect(FHandle, Client);
+  Client := FWindow.ClientSize;
   FSizing := True;
   try
-    SetBounds(Left, Top, Max(Round(Client.Right / FScale), 1), Max(Round(Client.Bottom / FScale), 1));
+    SetBounds(Left, Top, Max(Round(Client.cx / Scale), 1), Max(Round(Client.cy / Scale), 1));
   finally
     FSizing := False;
   end;
 end;
 
-procedure TLMXForm.LimitWindow(AInfo: PMinMaxInfo);
-var
-  Client, Frame: TRect;
-
-  function Whole(ASize, AFrame: Integer): Integer;
-  begin
-    Result := Round(ASize * FScale) + AFrame;
-  end;
-
+procedure TLMXForm.WindowLimits(out AMin, AMax: TPoint);
 begin
-  if not FReady or IsIconic(FHandle) then
+  AMin := Point(0, 0);
+  AMax := Point(0, 0);
+  if not FReady then
     Exit;
-  GetClientRect(FHandle, Client);
-  GetWindowRect(FHandle, Frame);
-  Dec(Frame.Right, Frame.Left + Client.Right);
-  Dec(Frame.Bottom, Frame.Top + Client.Bottom);
   with Constraints do
   begin
-    if MinWidth > 0 then
-      AInfo^.ptMinTrackSize.x := Whole(MinWidth, Frame.Right);
-    if MinHeight > 0 then
-      AInfo^.ptMinTrackSize.y := Whole(MinHeight, Frame.Bottom);
-    if MaxWidth > 0 then
-      AInfo^.ptMaxTrackSize.x := Whole(MaxWidth, Frame.Right);
-    if MaxHeight > 0 then
-      AInfo^.ptMaxTrackSize.y := Whole(MaxHeight, Frame.Bottom);
+    AMin := Point(Round(MinWidth * Scale), Round(MinHeight * Scale));
+    AMax := Point(Round(MaxWidth * Scale), Round(MaxHeight * Scale));
   end;
 end;
 
-{ AFrame: o lugar que o Windows sugeriu ao mudar de tela, ou nil }
-procedure TLMXForm.ResizeWindow(AFrame: PRect);
-var
-  Client, Frame: TRect;
-  W, H: Integer;
+procedure TLMXForm.ResizeWindow;
 begin
-  GetClientRect(FHandle, Client);
-  GetWindowRect(FHandle, Frame);
-  // A moldura é o que sobra entre a janela e a área cliente
-  W := Round(Width * FScale) + Frame.Right - Frame.Left - Client.Right;
-  H := Round(Height * FScale) + Frame.Bottom - Frame.Top - Client.Bottom;
-  if AFrame = nil then
-    SetWindowPos(FHandle, 0, 0, 0, W, H, SWP_NOMOVE or SWP_NOZORDER or SWP_NOACTIVATE)
-  else
-    SetWindowPos(FHandle, 0, AFrame^.Left, AFrame^.Top, W, H,
-      SWP_NOZORDER or SWP_NOACTIVATE);
-  FreeSurface;
+  FWindow.Resize(Round(Width * Scale), Round(Height * Scale));
+  // A escala pode ser outra
+  FSurface := nil;
   Redraw;
 end;
 
-procedure TLMXForm.FreeSurface;
+procedure TLMXForm.WindowScaled;
 begin
-  FSurface := nil;
-  if FMemory = 0 then
-    Exit;
-  SelectObject(FMemory, FOldBitmap);
-  DeleteObject(FBitmap);
-  DeleteDC(FMemory);
-  FMemory := 0;
-  FBits := nil;
+  ResizeWindow;
+end;
+
+function TLMXForm.GetHandle: PtrUInt;
+begin
+  if FWindow = nil then
+    Result := 0
+  else
+    Result := FWindow.Handle;
+end;
+
+function TLMXForm.GetScale: Single;
+begin
+  Result := FWindow.Scale;
+end;
+
+function TLMXForm.GetBits: Pointer;
+begin
+  Result := FWindow.Bits;
+end;
+
+function TLMXForm.GetPixelWidth: Integer;
+begin
+  Result := FWindow.PixelWidth;
+end;
+
+function TLMXForm.GetPixelHeight: Integer;
+begin
+  Result := FWindow.PixelHeight;
 end;
 
 procedure TLMXForm.NeedSurface;
-var
-  Info: Windows.TBitmapInfo;
-  Client: TRect;
 begin
-  Client := Rect(0, 0, 1, 1);
-  if FHandle <> 0 then
-    GetClientRect(FHandle, Client);
-  if Client.Right < 1 then
-    Client.Right := 1;
-  if Client.Bottom < 1 then
-    Client.Bottom := 1;
-  if (FSurface <> nil) and (Client.Right = FPixelWidth) and (Client.Bottom = FPixelHeight) then
-    Exit;
-  FreeSurface;
-  FPixelWidth := Client.Right;
-  FPixelHeight := Client.Bottom;
-  Info := Default(Windows.TBitmapInfo);
-  Info.bmiHeader.biSize := SizeOf(Info.bmiHeader);
-  Info.bmiHeader.biWidth := FPixelWidth;
-  Info.bmiHeader.biHeight := -FPixelHeight; // de cima para baixo
-  Info.bmiHeader.biPlanes := 1;
-  Info.bmiHeader.biBitCount := 32;
-  FMemory := CreateCompatibleDC(0);
-  FBitmap := CreateDIBSection(FMemory, Info, DIB_RGB_COLORS, FBits, 0, 0);
-  if FBitmap = 0 then
-    RaiseLastOSError;
-  FOldBitmap := SelectObject(FMemory, FBitmap);
-  FSurface := LMXCreateSurface(FBits, FPixelWidth, FPixelHeight, FPixelWidth * 4, FScale);
+  // Uma imagem nova vem vazia: o próximo desenho é inteiro
+  if FWindow.NeedBits or (FSurface = nil) then
+  begin
+    FSurface := LMXCreateSurface(Bits, PixelWidth, PixelHeight, PixelWidth * 4, Scale);
+    FWhole := True;
+  end;
 end;
 
-procedure TLMXForm.PaintWindow;
+{ Desenha só AArea, um pouco maior: as bordas dela caem em pontos inteiros nas duas medidas, a da
+  tela e a do formulário. Assim o desenho fica igual ao inteiro }
+procedure TLMXForm.WindowPaint(const AArea: TRect);
 var
-  Info: TPaintStruct;
-  DC: HDC;
-  Frequency, Start, Stop: Int64;
-begin
-  DC := BeginPaint(FHandle, Info);
-  try
-    QueryPerformanceFrequency(Frequency);
-    QueryPerformanceCounter(Start);
-    NeedSurface;
-    PaintTree(FSurface);
-    BitBlt(DC, 0, 0, FPixelWidth, FPixelHeight, FMemory, 0, 0, SRCCOPY);
-    GdiFlush;
-    QueryPerformanceCounter(Stop);
-    FFrameMs := (Stop - Start) * 1000 / Frequency;
-  finally
-    EndPaint(FHandle, Info);
+  Start: Double;
+  Step, Dpi, Rest, Left_, Top_, Right_, Bottom_: Integer;
+
+  procedure Snap(AFrom, ATo: Integer; out AFirst, ALast: Integer);
+  begin
+    AFirst := Floor(AFrom / Scale / Step) * Step;
+    ALast := Ceil(ATo / Scale / Step) * Step;
   end;
+
+begin
+  Start := LMXPlatform.Milliseconds;
+  NeedSurface;
+  Dpi := Round(Scale * 96);
+  Step := 96;
+  Rest := Dpi mod Step;
+  // O maior divisor comum
+  while Rest <> 0 do
+  begin
+    Dpi := Step;
+    Step := Rest;
+    Rest := Dpi mod Step;
+  end;
+  Step := 96 div Step;
+  if FWhole or (AArea.Right <= AArea.Left) or (AArea.Bottom <= AArea.Top) then
+  begin
+    FWhole := False;
+    PaintTree(FSurface);
+  end
+  else
+  begin
+    Snap(AArea.Left, AArea.Right, Left_, Right_);
+    Snap(AArea.Top, AArea.Bottom, Top_, Bottom_);
+    FSurface.Save;
+    try
+      FSurface.ClipRect(LMXRect(Left_, Top_, Right_, Bottom_));
+      PaintTree(FSurface);
+    finally
+      FSurface.Restore;
+    end;
+  end;
+  FFrameMs := LMXPlatform.Milliseconds - Start;
 end;
 
 procedure TLMXForm.SetModalResult(AValue: TModalResult);
@@ -702,104 +637,58 @@ begin
     Release;
 end;
 
-type
-  TWindowList = class
-    Items: array of HWND;
-  end;
-
-{ As janelas do programa que o ShowModal tem que parar }
-function StopWindow(AWindow: HWND; AList: LPARAM): WINBOOL; stdcall;
-begin
-  Result := True;
-  if not IsWindowVisible(AWindow) or not IsWindowEnabled(AWindow) then
-    Exit;
-  with TWindowList(AList) do
-  begin
-    SetLength(Items, Length(Items) + 1);
-    Items[High(Items)] := AWindow;
-  end;
-end;
-
 function TLMXForm.ShowModal: Integer;
 var
-  Message: TMsg;
-  Stopped: TWindowList;
-  Window, Behind: HWND;
+  Stopped: TObject;
+  Behind: PtrUInt;
 begin
-  if FModal or (FHandle <> 0) and IsWindowVisible(FHandle) then
+  if FModal or FWindow.Visible then
     raise EInvalidOperation.CreateFmt('%s já está aberto.', [Name]);
-  Behind := GetActiveWindow;
+  Behind := LMXPlatform.ActiveWindow;
   if (Behind = 0) and (Application.MainForm <> nil) and (Application.MainForm <> Self) then
     Behind := Application.MainForm.Handle;
-  Stopped := TWindowList.Create;
+  Stopped := nil;
   FModal := True;
   FEnded := False;
   FModalResult := mrNone;
   try
-    EnumThreadWindows(GetCurrentThreadId, @StopWindow, LPARAM(Stopped));
-    for Window in Stopped.Items do
-      EnableWindow(Window, False);
+    Stopped := LMXPlatform.StopWindows;
     FOwnerWindow := Behind;
-    if FHandle <> 0 then
-      SetWindowLongPtr(FHandle, GWLP_HWNDPARENT, LONG_PTR(Behind));
+    if Handle <> 0 then
+      FWindow.SetBehind(Behind);
     Show;
-    while FHandle <> 0 do
+    while Handle <> 0 do
     begin
       if FModalResult <> mrNone then
       begin
-        // Por uma mensagem, um erro no OnClose aparece como os outros
-        SendMessageW(FHandle, WM_LMXENDMODAL, 0, 0);
+        // Por um evento, um erro no OnClose aparece como os outros
+        FWindow.Send(ltEndModal);
         if FEnded then
           Break;
         FModalResult := mrNone;
       end;
-      if Integer(GetMessageW(@Message, 0, 0, 0)) <= 0 then
+      if not LMXPlatform.NextEvent then
       begin
         // O programa está terminando: o Run também precisa saber
-        PostQuitMessage(Message.wParam);
+        LMXPlatform.Quit;
         Break;
       end;
-      TranslateMessage(Message);
-      DispatchMessageW(Message);
     end;
     if FModalResult = mrNone then
       FModalResult := mrCancel;
     Result := FModalResult;
   finally
-    // Antes de esconder: senão o Windows ativaria a janela de outro programa
-    for Window in Stopped.Items do
-      EnableWindow(Window, True);
-    Stopped.Free;
+    // Antes de esconder: senão o sistema ativaria a janela de outro programa
+    if Stopped <> nil then
+      LMXPlatform.ResumeWindows(Stopped);
     FModal := False;
     FOwnerWindow := 0;
     Hide;
-    if FHandle <> 0 then
-      SetWindowLongPtr(FHandle, GWLP_HWNDPARENT, 0);
+    if Handle <> 0 then
+      FWindow.SetBehind(0);
     if Behind <> 0 then
-      SetActiveWindow(Behind);
+      LMXPlatform.Activate(Behind);
   end;
-end;
-
-{ Shift, Ctrl, Alt e os botões do mouse. AKeys: o que veio com a mensagem do mouse }
-function ShiftState(AKeys: WPARAM): TShiftState;
-begin
-  Result := [];
-  if GetKeyState(VK_SHIFT) < 0 then
-    Include(Result, ssShift);
-  if GetKeyState(VK_CONTROL) < 0 then
-    Include(Result, ssCtrl);
-  if GetKeyState(VK_MENU) < 0 then
-    Include(Result, ssAlt);
-  if AKeys and MK_LBUTTON <> 0 then
-    Include(Result, ssLeft);
-  if AKeys and MK_RBUTTON <> 0 then
-    Include(Result, ssRight);
-  if AKeys and MK_MBUTTON <> 0 then
-    Include(Result, ssMiddle);
-  if AKeys and $20 <> 0 then
-    Include(Result, ssExtra1);
-  if AKeys and $40 <> 0 then
-    Include(Result, ssExtra2);
 end;
 
 { Guarda quem vai receber um evento. Se ele for liberado no evento, FTarget fica nil }
@@ -831,17 +720,14 @@ begin
     AControl.DoMouseEnter;
 end;
 
-procedure TLMXForm.Mouse(AMessage: UINT; AKeys: WPARAM; AParam: LPARAM);
+procedure TLMXForm.WindowMouse(AAction: TLMXMouseAction; AButton: TMouseButton; AShift: TShiftState;
+  ADouble, AHeld: Boolean; AX, AY: Integer);
 var
   X, Y: Single;
   Hit, Up: TLMXControl;
-  Track: TTrackMouseEvent;
-  Button: TMouseButton;
-  Shift: TShiftState;
-  Double: Boolean;
 begin
-  X := SmallInt(LoWord(DWORD(AParam))) / FScale;
-  Y := SmallInt(HiWord(DWORD(AParam))) / FScale;
+  X := AX / Scale;
+  Y := AY / Scale;
   if FCaptured <> nil then
   begin
     Hit := FCaptured;
@@ -856,7 +742,7 @@ begin
   else
   begin
     Hit := ControlAt(X, Y);
-    ShowTip(Hit.ShownHint);
+    FWindow.Tip(Hit.ShownHint);
     // Um desabilitado segura o mouse, e não faz nada com ele
     FSilent := not Hit.IsEnabled;
     if FSilent then
@@ -865,32 +751,14 @@ begin
   SetHover(Hit);
   if FHover <> Hit then
     Exit;
-  Button := mbLeft;
-  case AMessage of
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_RBUTTONDBLCLK: Button := mbRight;
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MBUTTONDBLCLK: Button := mbMiddle;
-    WM_XBUTTONDOWN, WM_XBUTTONUP, WM_XBUTTONDBLCLK:
-      if HiWord(DWORD(AKeys)) = 1 then
-        Button := mbExtra1
-      else
-        Button := mbExtra2;
-  end;
-  Shift := ShiftState(AKeys);
-  Double := False;
-  case AMessage of
-    WM_LBUTTONDBLCLK, WM_RBUTTONDBLCLK, WM_MBUTTONDBLCLK, WM_XBUTTONDBLCLK:
-    begin
-      Double := Hit.TakesDblClick;
-      if Double then
-        Include(Shift, ssDouble);
-    end;
-  end;
-  case AMessage of
-    WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN,
-    WM_LBUTTONDBLCLK, WM_RBUTTONDBLCLK, WM_MBUTTONDBLCLK, WM_XBUTTONDBLCLK:
+  ADouble := ADouble and Hit.TakesDblClick;
+  if ADouble then
+    Include(AShift, ssDouble);
+  case AAction of
+    maDown:
     begin
       Target(Hit);
-      if Button = mbLeft then
+      if AButton = mbLeft then
       begin
         FClicked := nil;
         if Hit.CanFocus then
@@ -902,33 +770,33 @@ begin
         end;
       end;
       FCaptured := Hit;
-      SetCapture(FHandle);
+      FWindow.Capture(True);
       if FSilent then
         Exit;
-      if Button = mbLeft then
+      if AButton = mbLeft then
       begin
-        Hit.MouseDown(X, Y, ssShift in Shift);
+        Hit.MouseDown(X, Y, ssShift in AShift);
         if FTarget <> Hit then
           Exit;
-        if not Double and Hit.Clickable and (FCaptured = Hit) then
+        if not ADouble and Hit.Clickable and (FCaptured = Hit) then
           FClicked := Hit;
       end;
-      Hit.DoMouseDown(Button, Shift, X, Y);
-      if Double and (Button = mbLeft) and (FTarget = Hit) and Hit.Clickable then
+      Hit.DoMouseDown(AButton, AShift, X, Y);
+      if ADouble and (AButton = mbLeft) and (FTarget = Hit) and Hit.Clickable then
         Hit.DblClick;
     end;
-    WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP, WM_XBUTTONUP:
+    maUp:
     begin
       Target(Hit);
       // Antes de soltar: o clique pode fechar a janela
-      if AKeys and ButtonKeys = 0 then
+      if not AHeld then
       begin
         FCaptured := nil;
-        ReleaseCapture;
+        FWindow.Capture(False);
       end;
       if FSilent then
         Exit;
-      if Button = mbLeft then
+      if AButton = mbLeft then
       begin
         Up := FClicked;
         FClicked := nil;
@@ -937,27 +805,21 @@ begin
           Hit.Click;
       end;
       if FTarget = Hit then
-        Hit.DoMouseUp(Button, Shift, X, Y);
+        Hit.DoMouseUp(AButton, AShift, X, Y);
     end;
   else
-    Track := Default(TTrackMouseEvent);
-    Track.cbSize := SizeOf(Track);
-    Track.dwFlags := TME_LEAVE;
-    Track.hwndTrack := FHandle;
-    Windows.TrackMouseEvent(@Track);
     if FSilent then
       Exit;
     Target(Hit);
     Hit.MouseMove(X, Y);
     if FTarget = Hit then
-      Hit.DoMouseMove(Shift, X, Y);
+      Hit.DoMouseMove(AShift, X, Y);
   end;
 end;
 
 { A roda vai para quem está debaixo do mouse, e não para quem tem o foco }
-procedure TLMXForm.Wheel(ADelta: Integer; AKeys: WPARAM; AParam: LPARAM);
+procedure TLMXForm.WindowWheel(ADelta: Integer; AShift: TShiftState; AX, AY: Integer);
 var
-  P: TPoint;
   X, Y: Single;
   Hit: TLMXControl;
   Steps: Integer;
@@ -966,13 +828,10 @@ begin
   if (FWheel > 0) <> (ADelta > 0) then
     FWheel := 0;
   Inc(FWheel, ADelta);
-  Steps := FWheel div WHEEL_DELTA;
-  Dec(FWheel, Steps * WHEEL_DELTA);
-  P.X := SmallInt(LoWord(DWORD(AParam)));
-  P.Y := SmallInt(HiWord(DWORD(AParam)));
-  ScreenToClient(FHandle, P);
-  X := P.X / FScale;
-  Y := P.Y / FScale;
+  Steps := FWheel div WheelStep;
+  Dec(FWheel, Steps * WheelStep);
+  X := AX / Scale;
+  Y := AY / Scale;
   Hit := ControlAt(X, Y);
   while Hit <> nil do
   begin
@@ -980,7 +839,7 @@ begin
     begin
       Target(Hit);
       // O evento vem a cada movimento, mesmo que ainda não complete um passo
-      if Hit.DoMouseWheel(ShiftState(LoWord(DWORD(AKeys))), ADelta, X, Y) or (FTarget <> Hit)
+      if Hit.DoMouseWheel(AShift, ADelta, X, Y) or (FTarget <> Hit)
         or (Steps <> 0) and Hit.MouseWheel(-Steps) then
         Exit;
     end;
@@ -990,49 +849,37 @@ begin
   end;
 end;
 
-function TLMXForm.SetPointer: Boolean;
-var
-  P: TPoint;
-  X, Y: Single;
-  Hit: TLMXControl;
-  Shape: TCursor;
-  Arrow: PChar;
+procedure TLMXForm.WindowLeave;
 begin
-  GetCursorPos(P);
-  ScreenToClient(FHandle, P);
-  X := P.X / FScale;
-  Y := P.Y / FScale;
-  Hit := ControlAt(X, Y);
-  Result := Hit.IsEnabled;
-  if not Result then
-    Exit;
-  Shape := Hit.CursorAt(X, Y);
-  Arrow := IDC_ARROW;
-  case Shape of
-    crDefault: Exit(False);
-    crNone:
-    begin
-      SetCursor(0);
-      Exit;
-    end;
-    crCross: Arrow := IDC_CROSS;
-    crIBeam: Arrow := IDC_IBEAM;
-    crSizeNESW, crSizeNE, crSizeSW: Arrow := IDC_SIZENESW;
-    crSizeNWSE, crSizeNW, crSizeSE: Arrow := IDC_SIZENWSE;
-    crSizeNS, crSizeN, crSizeS, crVSplit: Arrow := IDC_SIZENS;
-    crSizeWE, crSizeW, crSizeE, crHSplit: Arrow := IDC_SIZEWE;
-    crSizeAll: Arrow := IDC_SIZEALL;
-    crUpArrow: Arrow := IDC_UPARROW;
-    crHourGlass, crSQLWait: Arrow := IDC_WAIT;
-    crAppStart: Arrow := IDC_APPSTARTING;
-    crNo, crNoDrop: Arrow := IDC_NO;
-    crHelp: Arrow := IDC_HELP;
-    crHandPoint: Arrow := IDC_HAND;
-  end;
-  SetCursor(LoadCursor(0, Arrow));
+  SetHover(nil);
 end;
 
-procedure TLMXForm.Key(ACode: WPARAM);
+procedure TLMXForm.WindowCancel;
+var
+  Lost: TLMXControl;
+begin
+  if FCaptured = nil then
+    Exit;
+  Lost := FCaptured;
+  FCaptured := nil;
+  FClicked := nil;
+  Lost.MouseCancel;
+end;
+
+function TLMXForm.WindowCursor(AX, AY: Integer): TCursor;
+var
+  X, Y: Single;
+  Hit: TLMXControl;
+begin
+  X := AX / Scale;
+  Y := AY / Scale;
+  Hit := ControlAt(X, Y);
+  Result := crDefault;
+  if Hit.IsEnabled then
+    Result := Hit.CursorAt(X, Y);
+end;
+
+procedure TLMXForm.Key(ACode: Word; AShift: TShiftState);
 var
   Shift, Control: Boolean;
 
@@ -1054,9 +901,9 @@ var
   end;
 
 begin
-  Shift := GetKeyState(VK_SHIFT) < 0;
+  Shift := ssShift in AShift;
   // AltGr chega como Ctrl com Alt, e escreve
-  Control := (GetKeyState(VK_CONTROL) < 0) and not (GetKeyState(VK_MENU) < 0);
+  Control := (ssCtrl in AShift) and not (ssAlt in AShift);
   case ACode of
     VK_TAB:
       if (FFocused <> nil) and FFocused.KeyTab(Shift) then
@@ -1087,21 +934,19 @@ begin
 end;
 
 { O OnKeyDown ou o OnKeyUp do formulário e do controle. Falso: um deles ficou com a tecla }
-function TLMXForm.KeyEvent(var AKey: Word; AUp: Boolean): Boolean;
+function TLMXForm.KeyEvent(var AKey: Word; AShift: TShiftState; AUp: Boolean): Boolean;
 var
-  Shift: TShiftState;
   Old, Taker: TLMXControl;
 
   procedure Send(AControl: TLMXControl);
   begin
     if AUp then
-      AControl.DoKeyUp(AKey, Shift)
+      AControl.DoKeyUp(AKey, AShift)
     else
-      AControl.DoKeyDown(AKey, Shift);
+      AControl.DoKeyDown(AKey, AShift);
   end;
 
 begin
-  Shift := ShiftState(0);
   Old := FFocused;
   if FKeyPreview or (FFocused = nil) then
     Send(Self);
@@ -1114,20 +959,36 @@ begin
   Result := (AKey <> 0) and (FFocused = Old);
 end;
 
+function TLMXForm.WindowKeyDown(var AKey: Word; AShift: TShiftState;
+  ASystem, ARepeated: Boolean): Boolean;
+begin
+  Result := KeyEvent(AKey, AShift, False);
+  // Segurar o Enter que abriu um formulário não pode fechá-lo
+  if Result and not ASystem and not (((AKey = VK_RETURN) or (AKey = VK_ESCAPE)) and ARepeated) then
+    Key(AKey, AShift);
+end;
+
+function TLMXForm.WindowKeyUp(var AKey: Word; AShift: TShiftState): Boolean;
+begin
+  Result := KeyEvent(AKey, AShift, True);
+end;
+
 { Uma letra ou, abaixo de 32, uma tecla como o Enter, que já fez o que tinha que fazer em Key }
-procedure TLMXForm.Typed(AText: UnicodeString);
+procedure TLMXForm.WindowText(const AText: UnicodeString);
 var
   Old: TLMXControl;
+  Text: UnicodeString;
 begin
+  Text := AText;
   Old := FFocused;
   if FKeyPreview or (FFocused = nil) then
-    DoKeyPress(AText);
+    DoKeyPress(Text);
   if (FFocused = nil) or (FFocused <> Old) then
     Exit;
-  FFocused.KeyTarget.DoKeyPress(AText);
-  if (AText <> '') and (FFocused <> nil) and (FFocused = Old) and (Ord(AText[1]) >= 32)
-    and (Ord(AText[1]) <> 127) then
-    FFocused.KeyText(AText);
+  FFocused.KeyTarget.DoKeyPress(Text);
+  if (Text <> '') and (FFocused <> nil) and (FFocused = Old) and (Ord(Text[1]) >= 32)
+    and (Ord(Text[1]) <> 127) then
+    FFocused.KeyText(Text);
 end;
 
 function CanTake(AControl: TLMXControl): Boolean;
@@ -1220,7 +1081,7 @@ begin
   if Inside(FCaptured) then
   begin
     FCaptured := nil;
-    ReleaseCapture;
+    FWindow.Capture(False);
   end;
   if Inside(FClicked) then
     FClicked := nil;
@@ -1230,63 +1091,54 @@ begin
     FocusNext(1);
 end;
 
-type
-  // Sem o lpReserved, que só a comctl32 6 conhece: o programa pode não ter o manifesto dela
-  TTipInfo = record
-    Size, Flags: UINT;
-    Window: HWND;
-    Id: PtrUInt;
-    Area: TRect;
-    Instance: HINST;
-    Text: PWideChar;
-    Param: LPARAM;
-  end;
-
-{ A dica é a janelinha do Windows, que cuida do tempo e do lugar. Vazio: nenhuma }
-procedure TLMXForm.ShowTip(const AText: String);
-var
-  Info: TTipInfo;
-  Wide: UnicodeString;
-begin
-  if (AText = FTipText) or (FHandle = 0) then
-    Exit;
-  FTipText := AText;
-  Wide := UTF8Decode(AText);
-  Info := Default(TTipInfo);
-  Info.Size := SizeOf(Info);
-  Info.Flags := TTF_IDISHWND or TTF_SUBCLASS;
-  Info.Window := FHandle;
-  Info.Id := FHandle;
-  Info.Text := PWideChar(Wide);
-  if FTip = 0 then
-  begin
-    InitCommonControls;
-    FTip := CreateWindowExW(WS_EX_TOPMOST, 'tooltips_class32', nil,
-      WS_POPUP or TTS_ALWAYSTIP or TTS_NOPREFIX, 0, 0, 0, 0, FHandle, 0, HInstance, nil);
-    SendMessageW(FTip, TTM_ADDTOOLW, 0, LPARAM(@Info));
-    // Com uma largura, a dica aceita mais de uma linha
-    SendMessageW(FTip, TTM_SETMAXTIPWIDTH, 0, Round(400 * FScale));
-  end
-  else
-  begin
-    // A anterior some, e o tempo de espera recomeça
-    SendMessageW(FTip, TTM_POP, 0, 0);
-    SendMessageW(FTip, TTM_UPDATETIPTEXTW, 0, LPARAM(@Info));
-  end;
-end;
-
 procedure TLMXForm.Redraw;
 begin
   // Qualquer mudança deixa o cursor aceso, para ele não sumir enquanto se digita
   FCaretShown := True;
-  if FHandle = 0 then
+  if Handle = 0 then
     Exit;
-  SetTimer(FHandle, CaretTimer, 530, nil);
-  InvalidateRect(FHandle, nil, False);
+  FWindow.StartBlink;
+  FWhole := True;
+  FWindow.Redraw(Rect(0, 0, FWindow.ClientSize.cx, FWindow.ClientSize.cy));
+end;
+
+procedure TLMXForm.RedrawControl(AControl: TLMXControl);
+begin
+  if Handle = 0 then
+    Exit;
+  // O cursor de texto é de quem tem o foco: os outros não mexem com ele
+  if AControl = FFocused then
+  begin
+    FCaretShown := True;
+    FWindow.StartBlink;
+  end;
+  RedrawPlace(AControl);
+end;
+
+{ O lugar de um controle que desenha só dentro dele }
+procedure TLMXForm.RedrawPlace(AControl: TLMXControl);
+var
+  X, Y: Integer;
+  Up: TLMXControl;
+begin
+  X := 0;
+  Y := 0;
+  Up := AControl;
+  while (Up <> nil) and (Up <> Self) do
+  begin
+    Inc(X, Up.Left);
+    Inc(Y, Up.Top);
+    Up := Up.Parent;
+  end;
+  FWindow.Redraw(Rect(Floor(X * Scale), Floor(Y * Scale), Ceil((X + AControl.Width) * Scale),
+    Ceil((Y + AControl.Height) * Scale)));
 end;
 
 procedure TLMXForm.Focus(AControl: TLMXControl);
+var
+  Old: TLMXControl;
 begin
+  Old := FFocused;
   if (FFocused <> nil) and (FFocused <> AControl) then
     FFocused.FocusLeft;
   if not FMoving then
@@ -1295,7 +1147,10 @@ begin
   // O controle pode ser de outro dono, e sair sem o formulário saber
   if (AControl <> nil) and (AControl <> Self) then
     AControl.FreeNotification(Self);
-  Redraw;
+  if Old <> nil then
+    RedrawControl(Old);
+  if (AControl <> nil) and (AControl <> Old) then
+    RedrawControl(AControl);
   // Um evento do foco escolheu outro controle: quem o chamou segue para ele
   if not FMoving then
     MoveFocus;
@@ -1380,184 +1235,54 @@ begin
 end;
 
 procedure TLMXForm.CopyText(const AText: UnicodeString);
-var
-  Memory: HGLOBAL;
-  Size: SizeUInt;
 begin
-  if not OpenClipboard(FHandle) then
-    Exit;
-  try
-    EmptyClipboard;
-    Size := (Length(AText) + 1) * SizeOf(WideChar);
-    Memory := GlobalAlloc(GMEM_MOVEABLE, Size);
-    if Memory = 0 then
-      Exit;
-    Move(PWideChar(AText)^, GlobalLock(Memory)^, Size);
-    GlobalUnlock(Memory);
-    if SetClipboardData(CF_UNICODETEXT, Memory) = 0 then
-      GlobalFree(Memory);
-  finally
-    CloseClipboard;
-  end;
+  LMXPlatform.CopyText(Handle, AText);
 end;
 
 function TLMXForm.PasteText: UnicodeString;
-var
-  Memory: HGLOBAL;
 begin
-  Result := '';
-  if not OpenClipboard(FHandle) then
-    Exit;
-  try
-    Memory := GetClipboardData(CF_UNICODETEXT);
-    if Memory = 0 then
-      Exit;
-    Result := PWideChar(GlobalLock(Memory));
-    GlobalUnlock(Memory);
-  finally
-    CloseClipboard;
-  end;
+  Result := LMXPlatform.PasteText;
 end;
 
 function TLMXForm.Confirm(const AText: String): Boolean;
 begin
-  Result := MessageBoxW(FHandle, PWideChar(UTF8Decode(AText)), PWideChar(UTF8Decode(Application.Title)),
-    MB_YESNO or MB_ICONQUESTION) = IDYES;
+  Result := LMXPlatform.Confirm(Handle, AText);
 end;
 
-function TLMXForm.HandleMessage(AMessage: UINT; AWParam: WPARAM; ALParam: LPARAM;
-  out AResult: LRESULT): Boolean;
-var
-  Text: UnicodeString;
-  Code: Word;
-  Lost: TLMXControl;
+procedure TLMXForm.WindowActive(AActive: Boolean);
 begin
-  Result := True;
-  AResult := 0;
-  case AMessage of
-    WM_PAINT: PaintWindow;
-    WM_ERASEBKGND: AResult := 1;
-    WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONDBLCLK,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MBUTTONDBLCLK: Mouse(AMessage, AWParam, ALParam);
-    WM_RBUTTONUP:
-    begin
-      Mouse(AMessage, AWParam, ALParam);
-      // O Windows ainda a troca pelo pedido do menu
-      Result := False;
-    end;
-    WM_XBUTTONDOWN, WM_XBUTTONUP, WM_XBUTTONDBLCLK:
-    begin
-      Mouse(AMessage, AWParam, ALParam);
-      AResult := 1;
-    end;
-    WM_CAPTURECHANGED:
-      if (FCaptured <> nil) and (HWND(ALParam) <> FHandle) then
-      begin
-        Lost := FCaptured;
-        FCaptured := nil;
-        FClicked := nil;
-        Lost.MouseCancel;
-      end;
-    WM_MOUSELEAVE:
-    begin
-      ShowTip('');
-      SetHover(nil);
-    end;
-    WM_MOUSEWHEEL: Wheel(SmallInt(HiWord(DWORD(AWParam))), AWParam, ALParam);
-    WM_SETCURSOR:
-      if (LoWord(DWORD(ALParam)) = HTCLIENT) and SetPointer then
-        AResult := 1
-      else
-        Result := False;
-    WM_KEYDOWN, WM_SYSKEYDOWN:
-    begin
-      FSkipChar := False;
-      Code := AWParam;
-      if not KeyEvent(Code, False) then
-      begin
-        FSkipChar := True;
-        Exit;
-      end;
-      // Com outra tecla no lugar, a letra desta não vale mais
-      FSkipChar := Code <> AWParam;
-      if AMessage = WM_KEYDOWN then
-      begin
-        // Segurar o Enter que abriu um formulário não pode fechá-lo
-        if not ((Code = VK_RETURN) or (Code = VK_ESCAPE)) or (ALParam and $40000000 = 0) then
-          Key(Code);
-      end
-      else
-        // Alt+F4 e os outros do Windows
-        Result := FSkipChar;
-    end;
-    WM_KEYUP, WM_SYSKEYUP:
-    begin
-      Code := AWParam;
-      if KeyEvent(Code, True) then
-        Result := AMessage = WM_KEYUP;
-    end;
-    WM_CHAR:
-    begin
-      // O Tab já levou o foco
-      if FSkipChar or (AWParam = VK_TAB) then
-        Exit;
-      if (AWParam >= $D800) and (AWParam <= $DBFF) then
-      begin
-        FSurrogate := WideChar(AWParam);
-        Exit;
-      end;
-      Text := WideChar(AWParam);
-      if (AWParam >= $DC00) and (AWParam <= $DFFF) then
-        Text := FSurrogate + Text;
-      Typed(Text);
-    end;
-    WM_ACTIVATE:
-    begin
-      if csDestroying in ComponentState then
-        Exit(False);
-      if LoWord(DWORD(AWParam)) = WA_INACTIVE then
-      begin
-        if Assigned(FOnDeactivate) then
-          FOnDeactivate(Self);
-      end
-      else if Assigned(FOnActivate) then
-        FOnActivate(Self);
-      // O Windows dá o teclado à janela
-      Result := False;
-    end;
-    WM_TIMER:
-    begin
-      FCaretShown := not FCaretShown;
-      InvalidateRect(FHandle, nil, False);
-    end;
-    WM_SIZE:
-    begin
-      WindowResized;
-      InvalidateRect(FHandle, nil, False);
-    end;
-    WM_GETMINMAXINFO: LimitWindow(PMinMaxInfo(ALParam));
-    WM_DPICHANGED:
-    begin
-      FScale := LoWord(DWORD(AWParam)) / 96;
-      ResizeWindow(PRect(ALParam));
-    end;
-    WM_CLOSE: CloseWindow;
-    WM_LMXRELEASE: Free;
-    WM_LMXENDMODAL: EndModal;
-    WM_DESTROY:
-    begin
-      KillTimer(FHandle, CaretTimer);
-      FHandle := 0;
-      // O Windows a destrói junto com a dona
-      FTip := 0;
-      FTipText := '';
-      FReady := False;
-      if Self = Application.MainForm then
-        PostQuitMessage(0);
-    end;
-  else
-    Result := False;
+  if csDestroying in ComponentState then
+    Exit;
+  if AActive then
+  begin
+    if Assigned(FOnActivate) then
+      FOnActivate(Self);
+  end
+  else if Assigned(FOnDeactivate) then
+    FOnDeactivate(Self);
+end;
+
+{ O cursor de texto acende e apaga, e só o controle com o foco é desenhado }
+procedure TLMXForm.WindowBlink;
+begin
+  FCaretShown := not FCaretShown;
+  if FFocused <> nil then
+    RedrawPlace(FFocused);
+end;
+
+procedure TLMXForm.WindowTask(ATask: TLMXTask);
+begin
+  case ATask of
+    ltRelease: Free;
+    ltEndModal: EndModal;
   end;
+end;
+
+procedure TLMXForm.WindowGone;
+begin
+  FReady := False;
+  if (Application <> nil) and (Self = Application.MainForm) then
+    LMXPlatform.Quit;
 end;
 
 { O DataModule1 de "DataSet = DataModule1.CDQuery1", no .lfm de um formulário }

@@ -139,7 +139,7 @@ impl Setup {
     }
 
     pub(super) fn platform_name(&self) -> &'static str {
-        if self.platform == Platform::Win32 { "win32" } else { "win64" }
+        self.platform.folder()
     }
 
     pub(super) fn library(&self, lazarus: &Path) -> Library {
@@ -150,7 +150,10 @@ impl Setup {
         let mut folders = self.folders.clone();
         folders.extend(packages.sources);
         let mut defines = self.defines.clone();
-        if self.platform == Platform::Win32 {
+        if self.platform.is_linux() {
+            defines.push("linux".into());
+        }
+        if self.platform.is_32() {
             defines.extend(ONLY_32.iter().map(|d| (*d).to_owned()));
         }
         if packages.uses_lcl {

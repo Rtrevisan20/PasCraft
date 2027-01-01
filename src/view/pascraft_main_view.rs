@@ -754,10 +754,9 @@ impl PasCraftMainView {
             return; // um programa sem .lpi
         }
         ui.add_enabled_ui(enabled, |ui| {
-            let short = |p: Platform| if p == Platform::Win32 { "32 bits" } else { "64 bits" };
             egui::ComboBox::from_id_salt("platform")
-                .width(70.0)
-                .selected_text(short(project.platform))
+                .width(120.0)
+                .selected_text(project.platform.name())
                 .show_ui(ui, |ui| {
                     for platform in Platform::ALL {
                         let current = platform == project.platform;
@@ -767,7 +766,7 @@ impl PasCraftMainView {
                     }
                 })
                 .response
-                .on_hover_text("Para qual Windows o programa é compilado");
+                .on_hover_text("Para qual sistema o programa é compilado");
             egui::ComboBox::from_id_salt("build mode")
                 .width(80.0)
                 .selected_text(&project.mode)

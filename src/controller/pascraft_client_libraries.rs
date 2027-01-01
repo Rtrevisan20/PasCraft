@@ -7,7 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::pascraft_host_build::data_dir;
-use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_messages::{Message, Severity};
 use crate::model::pascraft_project::Project;
 
@@ -43,14 +42,17 @@ fn used(project: &Project) -> Vec<&'static str> {
 /// Copia para o lado do programa as DLLs dos bancos que ele usa. Uma que já está lá fica como está.
 pub fn copy_beside(project: &Project, folder: &Path) -> Vec<Message> {
     let Some(target) = project.executable.parent() else { return Vec::new() };
+    if project.platform.is_linux() {
+        return Vec::new(); // lá elas vêm dos pacotes do sistema
+    }
     if !project.packages.iter().any(|(name, _)| name.eq_ignore_ascii_case("CraftDAC")) {
         return Vec::new();
     }
     let mut messages = Vec::new();
     for name in used(project) {
-        let source = match project.platform {
-            Platform::Win64 => folder.join(name),
-            Platform::Win32 => folder.join(format!("{name}-32")),
+        let source = match project.platform.is_32() {
+            false => folder.join(name),
+            true => folder.join(format!("{name}-32")),
         };
         let mut copied = 0;
         for file in fs::read_dir(source).into_iter().flatten().flatten().map(|e| e.path()) {

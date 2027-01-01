@@ -51,6 +51,29 @@
         <UnitName Value="LMX.DBGrids"/>
       </Item>
       <Item>
+        <Filename Value="LMX.Keys.pas"/>
+        <UnitName Value="LMX.Keys"/>
+      </Item>
+      <Item>
+        <Filename Value="LMX.Platform.pas"/>
+        <UnitName Value="LMX.Platform"/>
+      </Item>
+      <Item>
+        <Filename Value="LMX.Platform.Windows.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="LMX.Platform.Windows"/>
+      </Item>
+      <Item>
+        <Filename Value="LMX.Platform.Linux.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="LMX.Platform.Linux"/>
+      </Item>
+      <Item>
+        <Filename Value="LMX.X11.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="LMX.X11"/>
+      </Item>
+      <Item>
         <Filename Value="LMX.Reg.pas"/>
         <HasRegisterProc Value="True"/>
         <UnitName Value="LMX.Reg"/>
