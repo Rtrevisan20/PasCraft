@@ -130,6 +130,16 @@ impl Project {
         self
     }
 
+    /// Junta os pacotes que o projeto ainda não pede.
+    pub fn with_packages(mut self, packages: Vec<(String, Option<PathBuf>)>) -> Self {
+        for package in packages {
+            if !self.packages.iter().any(|(name, _)| name.eq_ignore_ascii_case(&package.0)) {
+                self.packages.push(package);
+            }
+        }
+        self
+    }
+
     pub fn folder(&self) -> &Path {
         self.file.parent().unwrap_or(Path::new(""))
     }

@@ -38,7 +38,7 @@ use crate::model::pascraft_component_rename::{method_renames, rename_members, re
 use crate::model::pascraft_icon;
 use crate::model::pascraft_lfm::{FormRename, components, form_name, inherited_class, keep_links, linked_forms, remove_classes, rename_form, unlink};
 use crate::model::pascraft_messages::{Message, Severity};
-use crate::model::pascraft_packages::{PackageFinder, PackageRef};
+use crate::model::pascraft_packages::{PackageFinder, PackageRef, libraries, library_of};
 use crate::model::pascraft_plugin_api::{Event, PluginRequest};
 use crate::model::pascraft_project::{remove_packages, FormOrigin, LMX, NewForm, NewUnit, Project, ProjectForm, ProjectKind, add_packages, create_project, lmx_unit, project_to_open};
 use crate::model::pascraft_project_list::{
@@ -1770,13 +1770,14 @@ impl PasCraftWorkspace {
     fn project_of(&self, path: &Path) -> Option<Project> {
         let Some(project) = &self.project else { 
             let library = &self.options.options.library;
-            return Some(Project::for_program(path).with_library(library));
+            return Some(Project::for_program(path).with_library(library).with_packages(libraries()));
         };
         let folder = path.parent()?;
         let known = project.units.iter().any(|unit| same_file(unit, path))
             || same_file(folder, project.folder())
             || project.unit_paths.iter().any(|p| same_file(p, folder));
-        known.then(|| project.clone())
+        // Ao verificar antes de salvar, o projeto ainda não pede as da IDE que o código já usa
+        known.then(|| project.clone().with_packages(libraries()))
     }
 
     fn poll_check(&mut self) {
@@ -3803,14 +3804,46 @@ impl PasCraftWorkspace {
         }
     }
 
+    /// Uma biblioteca da IDE no `uses` faz o projeto depender do pacote dela, menos se o projeto tem uma
+    /// unit com esse nome.
+    fn require_libraries(&mut self) {
+        let Some(project) = &self.project else { return };
+        let mut new: Vec<PackageRef> = Vec::new();
+        for document in self.documents.iter().filter(|d| d.language == Language::Pascal) {
+            if self.project_of(&document.path).is_none() {
+                continue;
+            }
+            for (unit, _) in used_units(&document.buffer.text()) {
+                let Some(package) = library_of(&unit) else { continue };
+                let file = format!("{unit}.pas");
+                let own = project.unit_paths.iter().any(|p| p.join(&file).is_file())
+                    || project.folder().join(&file).is_file()
+                    || project.units.iter().any(|u| {
+                        u.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(unit.as_str()))
+                    });
+                let has = |list: &[PackageRef]| list.iter().any(|(n, _)| n.eq_ignore_ascii_case(&package.0));
+                if !own && !has(&project.packages) && !has(&new) {
+                    new.push(package);
+                }
+            }
+        }
+        if let Some(project) = &mut self.project {
+            project.packages.extend(new.iter().cloned());
+        }
+        self.new_packages.extend(new);
+    }
+
     /// Grava no .lpi os pacotes novos que algum formulário ou `uses` aberto ainda usa: a unit fica no
     /// código quando o componente é apagado.
     fn save_packages(&mut self) -> Result<(), String> {
+        self.require_libraries();
         let Some(project) = &self.project else { return Ok(()) };
         if self.new_packages.is_empty() {
             return Ok(());
         }
-        let owners = PackageFinder::for_user(&lazarus_dir()).resolve(&self.packages.refs()).owners;
+        let mut packages = self.packages.refs();
+        packages.extend(libraries());
+        let owners = PackageFinder::for_user(&lazarus_dir()).resolve(&packages).owners;
         let mut units: Vec<String> =
             self.documents.iter().flat_map(|d| self.designer.units(d.id)).map(|u| u.to_lowercase()).collect();
         for document in &self.documents {
@@ -3897,6 +3930,7 @@ impl PasCraftWorkspace {
             (None, Some(document)) if document.language == Language::Pascal => {
                 Project::for_program(&document.path)
                     .with_library(&self.options.options.library)
+                    .with_packages(libraries())
             }
             _ => {
                 self.status = "Abra um projeto ou um programa para compilar.".into();

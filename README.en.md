@@ -37,6 +37,8 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
 - Project groups with several programs, saved in the `.lpg` format of Lazarus, and a right-click menu on
   each project to compile, build, clean, reorder and more.
 - CraftDAC, database components for SQLite, PostgreSQL, Firebird, MySQL and MariaDB, and data modules.
+- CraftArgon2 (password hashing with Argon2) and CraftLog (logging), ready in any project: just add the unit
+  to `uses`.
 - LMX, an early prototype of a visual framework drawn with Skia, without the LCL.
 - Component packages (`.lpk`) and plugins, which can be written in Pascal.
 - Themes, colors, fonts and keyboard shortcuts, in Delphi, Lazarus or VS Code style.

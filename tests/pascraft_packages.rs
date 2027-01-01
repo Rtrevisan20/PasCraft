@@ -405,6 +405,78 @@ fn starts_with_the_common_packages() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+const USES_BOTH: &str = "program Usa;\n{$mode objfpc}{$H+}\nuses\n  SysUtils, CraftArgon2, CraftLog;\n\
+    begin\n  Log.Info('a senha confere: %s',\n    \
+    [BoolToStr(TCraftArgon2.VerifyPassword(TCraftArgon2.HashPassword('abc'), 'abc'), True)]);\nend.\n";
+
+fn wrote_the_log(exe: &Path) {
+    assert!(std::process::Command::new(exe).status().unwrap().success());
+    let log = std::fs::read_to_string(exe.with_extension("log")).unwrap();
+    assert!(log.contains("INFO ") && log.contains("a senha confere: True"), "{log}");
+}
+
+/// O CraftArgon2 e o CraftLog não têm componentes: basta o `uses`, e o projeto passa a pedir o pacote.
+#[test]
+fn uses_the_libraries_of_the_ide() {
+    let dir = temp_dir("bibliotecas");
+    let project = dir.join("projeto");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut window = Window::with_config(&dir.join("config"));
+    window.run(Command::NewProject(project, ProjectKind::Console));
+    window.settle();
+    assert!(!lpi(&window).contains("CraftLog"));
+    // Antes do `uses`, a IDE já sabe que elas existem, para completar e procurar units
+    let start = Instant::now();
+    while window.view.workspace.units.index().origin("craftlog").is_none() {
+        assert!(start.elapsed() < Duration::from_secs(30), "a IDE não achou o CraftLog");
+        std::thread::sleep(Duration::from_millis(50));
+        window.frame(vec![]);
+    }
+    let index = window.view.workspace.active.unwrap();
+    let buffer = &mut window.view.workspace.documents[index].buffer;
+    buffer.select_all();
+    buffer.insert(USES_BOTH);
+    compile(&mut window);
+    let saved = lpi(&window);
+    assert!(saved.contains("CraftArgon2") && saved.contains("CraftLog"), "{saved}");
+    wrote_the_log(&window.view.workspace.project.as_ref().unwrap().executable.clone());
+    drop(window);
+
+    // Um programa sozinho, sem projeto
+    let program = dir.join("usa.pas");
+    std::fs::write(&program, USES_BOTH).unwrap();
+    let mut window = Window::with_config(&dir.join("config2"));
+    window.run(Command::Open(program.clone()));
+    compile(&mut window);
+    wrote_the_log(&program.with_extension("exe"));
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Uma unit do projeto com o mesmo nome vale mais do que a da IDE.
+#[test]
+fn prefers_a_unit_of_the_project_over_a_library() {
+    let dir = temp_dir("biblioteca-propria");
+    let project = dir.join("projeto");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        dir.join("CraftLog.pas"),
+        "unit CraftLog;\n{$mode objfpc}{$H+}\ninterface\nconst MINHA = 1;\nimplementation\nend.\n",
+    )
+    .unwrap();
+    let mut window = Window::with_config(&dir.join("config"));
+    window.run(Command::NewProject(project, ProjectKind::Console));
+    window.settle();
+    let index = window.view.workspace.active.unwrap();
+    let buffer = &mut window.view.workspace.documents[index].buffer;
+    buffer.select_all();
+    buffer.insert("program Usa;\nuses\n  CraftLog;\nbegin\n  WriteLn(MINHA);\nend.\n");
+    compile(&mut window);
+    assert!(!lpi(&window).contains("CraftLog.lpk"), "{}", lpi(&window));
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// O projeto guarda onde o pacote de banco estava, e a IDE pode ter mudado de pasta.
 #[test]
 fn finds_the_database_package_after_a_move() {

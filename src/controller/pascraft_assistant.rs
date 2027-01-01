@@ -12,7 +12,7 @@ use crate::model::pascraft_lexer::ONLY_32;
 use crate::model::pascraft_analysis::{Analysis, Completion, Target};
 use crate::model::pascraft_library::{Library, Overlay};
 use crate::model::pascraft_name_info::NameInfo;
-use crate::model::pascraft_packages::PackageFinder;
+use crate::model::pascraft_packages::{PackageFinder, libraries};
 use crate::model::pascraft_project::Project;
 use crate::model::pascraft_text::Pos;
 
@@ -143,7 +143,10 @@ impl Setup {
     }
 
     pub(super) fn library(&self, lazarus: &Path) -> Library {
-        let packages = PackageFinder::for_user(lazarus).for_platform(self.platform).resolve(&self.packages);
+        // As da IDE servem a qualquer projeto: completar e o Ctrl+clique já as acham
+        let mut packages = self.packages.clone();
+        packages.extend(libraries());
+        let packages = PackageFinder::for_user(lazarus).for_platform(self.platform).resolve(&packages);
         let mut folders = self.folders.clone();
         folders.extend(packages.sources);
         let mut defines = self.defines.clone();

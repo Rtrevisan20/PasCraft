@@ -286,6 +286,42 @@ As DLLs dos outros bancos não vêm junto. Guarde as de 64 bits uma vez em
 `%LOCALAPPDATA%\PasCraft\clientes`, nas pastas `postgresql`, `firebird` e `mariadb`, e a IDE as copia
 para o lado dos programas que as usam. As de 32 bits vão em pastas com `-32` no fim, como `firebird-32`.
 
+### Senhas e log: CraftArgon2 e CraftLog
+
+As duas bibliotecas vêm com a IDE e não precisam ser instaladas: ponha a unit no `uses`, e a IDE acrescenta
+o pacote ao projeto ao salvar.
+
+O [CraftArgon2](componentes/CraftArgon2) guarda e confere senhas com Argon2, em Pascal e sem DLL:
+
+```pascal
+uses CraftArgon2;
+
+Hash := TCraftArgon2.HashPassword(Senha);            // guarde este texto no banco
+if TCraftArgon2.VerifyPassword(Hash, Senha) then ...
+```
+
+O [CraftLog](componentes/CraftLog) grava um `.log` ao lado do programa, e várias threads podem usá-lo:
+
+```pascal
+uses CraftLog;
+
+Log.Info('Pedido %d gravado', [Id]);
+try
+  Gravar;
+except
+  on E: Exception do
+    Log.Error(E, 'Ao gravar o pedido');              // com a classe, a mensagem e a pilha
+end;
+
+Log.Level := llInfo;                                 // sem Trace e Debug
+Log.FileLog.Rotation := lrDaily;                     // um arquivo por dia
+Log.FileLog.MaxFiles := 30;                          // guarda os últimos 30
+Log.AddTarget(TLogConsole.Create);                   // também no console
+```
+
+Sem configurar nada, o log começa um arquivo novo a cada 5 MB e guarda os 5 últimos. Para outro destino,
+herde de `TLogTarget`.
+
 ### LMX
 
 O [LMX](componentes/LMX/LEIAME.md) é um framework visual próprio, desenhado pelo Skia e sem a LCL. É um protótipo,

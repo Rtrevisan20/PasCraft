@@ -6,3 +6,7 @@
 *.exe
 lib/
 backup/
+
+# O assembly do CraftArgon2 já montado: quem compila não precisa do montador
+!/componentes/CraftArgon2/*.o
+!/componentes/CraftArgon2/*.obj

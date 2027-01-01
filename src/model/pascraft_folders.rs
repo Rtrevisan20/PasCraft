@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 const VARIABLE: &str = "$(LazarusDir)";
 
 /// Os pacotes da própria IDE, cada um na pasta com o nome dele.
-const OWN: [&str; 3] = ["CraftDAC", "LMX", "PasCraftUI"];
+const OWN: [&str; 5] = ["CraftArgon2", "CraftDAC", "CraftLog", "LMX", "PasCraftUI"];
 
 /// O código que vem com a IDE: a LCL e os pacotes. `ide`: a pasta dela.
 pub fn bundled_source(ide: &Path) -> PathBuf {

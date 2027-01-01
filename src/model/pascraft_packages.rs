@@ -88,6 +88,20 @@ pub fn own_package(name: &str) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
+/// Os pacotes da IDE sem componentes. Não há o que instalar: todo projeto os tem, e basta o `uses`.
+const LIBRARIES: [&str; 2] = ["CraftArgon2", "CraftLog"];
+
+pub fn libraries() -> Vec<PackageRef> {
+    LIBRARIES.iter().filter_map(|name| Some(((*name).to_owned(), Some(own_package(name)?)))).collect()
+}
+
+/// A biblioteca da IDE que tem esta unit: `CraftArgon2.Api` é do CraftArgon2.
+pub fn library_of(unit: &str) -> Option<PackageRef> {
+    let start = unit.split('.').next()?;
+    let name = LIBRARIES.iter().find(|name| name.eq_ignore_ascii_case(start))?;
+    Some(((*name).to_owned(), Some(own_package(name)?)))
+}
+
 /// As DLLs que vêm na pasta de um pacote, e os textos de licença delas (`nome.LICENSE.txt`).
 /// O programa só as acha ao lado dele.
 pub fn copy_libraries(packages: &PackageUse, target: &Path) -> Result<usize, String> {

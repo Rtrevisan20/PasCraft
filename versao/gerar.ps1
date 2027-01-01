@@ -37,7 +37,7 @@ try {
     New-Item -ItemType Directory "$files\source\componentes", "$files\plugins\organizar" | Out-Null
     # Só o que está no repositório, sem o que o Lazarus tenha compilado ali
     foreach ($file in git ls-files --cached --others --exclude-standard componentes plugins) {
-        if ($file -match '^componentes/LMX/(testes/|.*\.sh$|\.gitignore$)') { continue }
+        if ($file -match '^componentes/[^/]+/(testes/|.*\.sh$|\.gitignore$)') { continue }
         # No repositório, os pacotes da IDE ficam em componentes
         $target = Join-Path $files ($file -replace '^componentes/', 'source/componentes/')
         New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null

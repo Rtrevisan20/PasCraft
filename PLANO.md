@@ -92,9 +92,9 @@
     - No repositório, os nossos pacotes ficam em `componentes`.
 19. **LMX no padrão da LCL.** Units `LMX.Skia.Api` e tipos `TLMXColor` (feito). Depois: cada componente na
     página da paleta em que a LCL põe o equivalente, `TCDDataSource` no CraftDAC, e as propriedades da LCL em todos.
-20. **CraftArgon2.** A HD-Argon2Lib4D do dono, em `componentes/CraftArgon2`, instalada por padrão.
-21. **Biblioteca de log.** Nossa, com o log4pascal (MIT) só de referência: níveis, várias threads, arquivo por
-    dia ou tamanho, exceções com a pilha e outros destinos.
+20. **CraftArgon2. Feito.** A HD-Argon2Lib4D do dono, em `componentes/CraftArgon2`. Basta o `uses`.
+21. **CraftLog. Feito.** Log próprio, com o log4pascal (MIT) só de referência: níveis, várias threads, arquivo
+    por dia ou tamanho, exceções com a pilha e outros destinos.
 
 ## Como vamos trabalhar
 - Cada etapa termina com testes automáticos e com você testando antes do commit.
