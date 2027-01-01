@@ -57,6 +57,7 @@ do `pascraft.exe`. Nos testes, a variável
 | F11, Ctrl+Alt+F11, Shift+Alt+F11 | Inspetor, projeto, estrutura |
 | Ctrl+Alt+M, F, L, S, W | Mensagens, resultados, variáveis locais, pilha de chamadas, expressões |
 | Arrastar da paleta | Pôr o componente no formulário; clicar nele e no formulário também serve |
+| Arrastar na Estrutura | Pôr um ou vários componentes dentro de outro, ou de volta no formulário |
 | Botão direito em uma unit sublinhada no `uses` | Tirar a unit que o código não usa, ou todas elas. As que executam código ao iniciar têm um aviso à parte e só saem uma a uma |
 | Ctrl+Espaço, Ctrl+Shift+Espaço | Autocompletar. O PowerToys Peek usa o Ctrl+Espaço: com ele ligado, use Ctrl+Shift+Espaço |
 | Ctrl+J | Inserir um template, os da IDE e os seus |

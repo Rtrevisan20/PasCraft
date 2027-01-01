@@ -38,6 +38,8 @@ pub enum Action {
     Place { items: Vec<Placement>, selected: String, gesture: u64 },
     /// Entre os irmãos: "first", "last", "up" ou "down".
     Reorder { name: String, step: &'static str },
+    /// Põe um ou vários dentro de outro componente. Vazio: direto no formulário.
+    Reparent { names: String, parent: String },
     /// Um item de uma coleção: "add", "delete", "up" ou "down".
     EditItem { name: String, prop: String, step: &'static str, index: usize },
     /// Campos novos em uma tabela.
@@ -459,6 +461,9 @@ impl PasCraftDesigner {
             }
             Action::Reorder { name, step } => {
                 json!({"cmd": "order", "name": name, "step": step, "selected": selected})
+            }
+            Action::Reparent { names, parent } => {
+                json!({"cmd": "parent", "name": names, "parent": parent, "selected": names})
             }
             Action::EditItem { name, prop, step, index } => {
                 json!({"cmd": "item", "name": name, "prop": prop, "step": step, "index": index,

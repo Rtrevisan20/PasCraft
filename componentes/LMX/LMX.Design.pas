@@ -18,6 +18,7 @@ type
     function DesignParent: TComponent;
     function AddDesignChild(AChild: TComponent): Boolean;
     function AcceptsDesignChildren: Boolean;
+    procedure LeaveDesignParent;
     procedure DesignArrange(AWidth, AHeight: Integer);
     procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer);
   end;

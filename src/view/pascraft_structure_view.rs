@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use eframe::egui::{self, Align, Align2, EventFilter, Key, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{self, Align, Align2, CursorIcon, EventFilter, Key, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::pascraft_icons as icons;
 use super::pascraft_inspector_view::is_ordered;
@@ -19,6 +19,8 @@ pub struct PasCraftStructureView {
     closed: HashSet<(String, String)>,
     /// O selecionado do último quadro. Quando muda, a árvore vai até ele.
     last: Option<(String, String)>,
+    /// Os que estão sendo arrastados para dentro de outro.
+    dragged: Option<Vec<String>>,
 }
 
 /// Uma linha da árvore. Sem componente, é o próprio formulário.
@@ -101,9 +103,11 @@ impl PasCraftStructureView {
         ui.interact(ui.available_rect_before_wrap(), focus, Sense::focusable_noninteractive());
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for row in &rows {
-                self.row(ui, row, controller, moved, focus, actions);
-            }
+            let places: Vec<(Rect, &str)> = rows
+                .iter()
+                .map(|row| (self.row(ui, row, controller, moved, focus, actions), row.name()))
+                .collect();
+            self.drag(ui, design, &places, actions);
         });
         if ui.memory(|m| m.has_focus(focus)) {
             // Sem isto, as setas levariam o foco para outro lugar
@@ -113,6 +117,48 @@ impl PasCraftStructureView {
         }
     }
 
+    /// Mostra onde os arrastados vão cair e, ao soltar, os põe lá.
+    fn drag(&mut self, ui: &mut Ui, design: &Design, places: &[(Rect, &str)], actions: &mut Vec<Action>) {
+        let Some(names) = &self.dragged else { return };
+        let (pos, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+        let Some(pos) = pos.filter(|_| !ui.input(|i| i.key_pressed(Key::Escape))) else {
+            self.dragged = None;
+            return;
+        };
+        let clip = ui.clip_rect();
+        // Abaixo da última linha é o formulário
+        let over = places.iter().find(|(rect, _)| rect.y_range().contains(pos.y)).map_or("", |(_, name)| name);
+        let parent = if clip.contains(pos) { design.drop_parent(names, over) } else { None };
+        if !down {
+            if let Some(parent) = parent {
+                let names: Vec<_> = design.carried(names).iter().map(|c| c.name.clone()).collect();
+                self.set_closed(design, &parent, false);
+                actions.push(Action::Reparent { names: names.join(","), parent });
+            }
+            self.dragged = None;
+            return;
+        }
+        if let Some((rect, _)) = places.iter().find(|(_, name)| parent.as_deref() == Some(*name)) {
+            ui.painter().rect_filled(*rect, 4.0, theme::accent().gamma_multiply(0.25));
+            ui.painter().rect_stroke(*rect, 4.0, Stroke::new(1.5, theme::accent()), StrokeKind::Inside);
+        }
+        let text = if let [name] = &names[..] { name.clone() } else { format!("{} componentes", names.len()) };
+        let layer = egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("dragged"));
+        let painter = ui.ctx().layer_painter(layer);
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text = painter.layout_no_wrap(text, font, theme::text());
+        let label = Rect::from_min_size(pos + vec2(14.0, 10.0), text.size() + vec2(12.0, 6.0));
+        painter.rect_filled(label, 4.0, theme::raised());
+        painter.rect_stroke(label, 4.0, Stroke::new(1.0, theme::accent()), StrokeKind::Inside);
+        painter.galley(label.min + vec2(6.0, 3.0), text, theme::text());
+        ui.ctx().set_cursor_icon(if parent.is_some() { CursorIcon::Grabbing } else { CursorIcon::NotAllowed });
+        // Perto da borda, a árvore rola
+        let edge = if pos.y < clip.top() + ROW { 1.0 } else if pos.y > clip.bottom() - ROW { -1.0 } else { 0.0 };
+        ui.scroll_with_delta(vec2(0.0, edge * 6.0));
+        ui.ctx().request_repaint();
+    }
+
+    /// Devolve o lugar da linha.
     fn row(
         &mut self,
         ui: &mut Ui,
@@ -121,7 +167,7 @@ impl PasCraftStructureView {
         moved: bool,
         focus: egui::Id,
         actions: &mut Vec<Action>,
-    ) {
+    ) -> Rect {
         let design = &controller.design;
         let (name, class) = match row.component {
             Some(c) => (c.name.as_str(), c.class.as_str()),
@@ -132,7 +178,7 @@ impl PasCraftStructureView {
         let text = ui.painter().layout_no_wrap(name.to_owned(), font.clone(), theme::text());
         let left = row.depth as f32 * STEP;
         let width = (left + 44.0 + text.size().x).max(ui.available_width());
-        let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::TreeItem, true, selected, name));
         if moved && selected && row.name() == design.selected {
             ui.scroll_to_rect(rect, None::<Align>);
@@ -175,10 +221,18 @@ impl PasCraftStructureView {
         } else if response.secondary_clicked() && !selected {
             actions.push(Action::Select(row.name().to_owned()));
         }
+        if response.drag_started_by(egui::PointerButton::Primary) && row.component.is_some() {
+            // Um dos selecionados leva os outros
+            let names = if selected { design.selection.clone() } else { vec![name.to_owned()] };
+            self.dragged = Some(names).filter(|names| !design.carried(names).is_empty());
+        }
         response.context_menu(|ui| menu(ui, controller, actions));
         let inherited = row.component.is_some_and(|c| c.inherited);
         let hint = if inherited { "\nVem do formulário de origem" } else { "" };
-        response.on_hover_text(format!("{name}: {class}{hint}"));
+        if self.dragged.is_none() {
+            response.on_hover_text(format!("{name}: {class}{hint}"));
+        }
+        rect
     }
 
     fn keyboard(&mut self, ui: &Ui, design: &Design, rows: &[Row], actions: &mut Vec<Action>) {

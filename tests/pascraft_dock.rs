@@ -693,3 +693,140 @@ fn drags_over_messages_from_anywhere() {
     drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }
+
+fn structure_window(folder: &std::path::Path, kind: ProjectKind) -> Window {
+    let mut window = Window::with_config(&folder.join("config"));
+    window.run(Command::NewProject(folder.join("demo.lpi"), kind));
+    window.settle();
+    assert_eq!(window.designer().status, pascraft::controller::pascraft_designer::HostStatus::Ready);
+    let layout = &mut window.view.workspace.options.options.layout;
+    layout.close(Panel::Inspector); // sobra a altura toda para a árvore
+    layout.open(Panel::Structure);
+    window
+}
+
+fn add_to(window: &mut Window, class: &str, parent: &str, left: i32, top: i32) {
+    use pascraft::controller::pascraft_designer::Action;
+    let (class, parent) = (class.to_owned(), parent.to_owned());
+    window.run(Command::Design(Action::Add { class, parent, left, top }));
+    window.settle();
+    assert_eq!(window.designer().message, "");
+}
+
+/// O pai, e o lugar dentro dele.
+fn lives(window: &Window, name: &str) -> (String, i32, i32) {
+    let c = window.designer().design.find(name).expect(name);
+    (c.parent.clone(), c.left, c.top)
+}
+
+fn drag_row(window: &mut Window, name: &str, to: &str) {
+    let from = tree_row(window, name).unwrap_or_else(|| panic!("sem {name}"));
+    let to = tree_row(window, to).unwrap_or_else(|| panic!("sem {to}"));
+    drag(window, from, to);
+    window.settle();
+}
+
+#[test]
+fn drags_a_component_into_another_in_the_structure() {
+    use eframe::egui::Key;
+    use pascraft::controller::pascraft_designer::Action;
+    let folder = temp_dir("estrutura arrastar");
+    let mut window = structure_window(&folder, ProjectKind::Window);
+    add_to(&mut window, "TPanel", "", 100, 40);
+    add_to(&mut window, "TPanel", "", 100, 150);
+    add_to(&mut window, "TButton", "", 120, 50);
+    add_to(&mut window, "TEdit", "", 10, 200);
+    let before = window.lfm();
+
+    // Fica no mesmo lugar da tela
+    drag_row(&mut window, "Button1", "Panel1");
+    let (parent, left, top) = lives(&window, "Button1");
+    assert_eq!(parent, "Panel1");
+    assert!((18..=20).contains(&left) && (8..=10).contains(&top), "{left},{top}");
+    assert_eq!(window.designer().design.selected, "Button1");
+    window.run(Command::Design(Action::Undo));
+    window.settle();
+    assert_eq!(window.lfm(), before);
+    window.run(Command::Design(Action::Redo));
+    window.settle();
+    assert_eq!(lives(&window, "Button1").0, "Panel1");
+
+    // Longe do painel: entra pela borda, à vista
+    drag_row(&mut window, "Edit1", "Button1");
+    let (parent, left, _) = lives(&window, "Edit1");
+    assert_eq!((parent.as_str(), left), ("Panel1", 0), "sobre quem não aceita, vale o painel em volta");
+
+    // Um painel com tudo dentro; ele não entra no próprio filho
+    drag_row(&mut window, "Panel1", "Panel2");
+    assert_eq!((lives(&window, "Panel1").0, lives(&window, "Button1").0), ("Panel2".into(), "Panel1".into()));
+    let same = window.lfm();
+    drag_row(&mut window, "Panel2", "Panel1");
+    drag_row(&mut window, "Panel2", "Button1");
+    assert_eq!(window.lfm(), same);
+
+    // Vários de uma vez, de volta para o formulário
+    window.run(Command::Design(Action::Select("Button1,Edit1".into())));
+    window.settle();
+    drag_row(&mut window, "Edit1", "Form1");
+    assert_eq!((lives(&window, "Button1").0, lives(&window, "Edit1").0), ("Form1".into(), "Form1".into()));
+    assert_eq!(window.designer().design.selected_names(), "Button1,Edit1");
+
+    // Esc desiste
+    let (from, to) = (tree_row(&mut window, "Edit1").unwrap(), tree_row(&mut window, "Panel2").unwrap());
+    let same = window.lfm();
+    window.frame(vec![Event::PointerMoved(from)]);
+    window.button(from, true);
+    window.frame(vec![Event::PointerMoved((from + to.to_vec2()) / 2.0)]);
+    window.frame(vec![Event::PointerMoved(to)]);
+    window.key(Key::Escape);
+    window.button(to, false);
+    window.settle();
+    assert_eq!(window.lfm(), same);
+
+    // Uma aba só entra em outro TPageControl, e um item de menu em outro menu
+    add_to(&mut window, "TPageControl", "", 0, 0);
+    add_to(&mut window, "TPageControl", "", 0, 100);
+    add_to(&mut window, "TTabSheet", "PageControl1", 0, 0);
+    add_to(&mut window, "TMainMenu", "", 300, 10);
+    add_to(&mut window, "TPopupMenu", "", 300, 50);
+    add_to(&mut window, "TMenuItem", "MainMenu1", 0, 0);
+    drag_row(&mut window, "TabSheet1", "Panel2");
+    assert_eq!(lives(&window, "TabSheet1").0, "PageControl1");
+    drag_row(&mut window, "TabSheet1", "PageControl2");
+    assert_eq!(lives(&window, "TabSheet1").0, "PageControl2");
+    drag_row(&mut window, "Edit1", "TabSheet1");
+    assert_eq!(lives(&window, "Edit1").0, "TabSheet1");
+    drag_row(&mut window, "MenuItem1", "PopupMenu1");
+    assert!(window.lfm().contains("object PopupMenu1: TPopupMenu"));
+    assert_eq!(lives(&window, "MenuItem1").0, "PopupMenu1");
+    // Um menu não fica dentro de ninguém
+    drag_row(&mut window, "MainMenu1", "Panel2");
+    assert_eq!(window.designer().message, "");
+
+    window.run(Command::Compile);
+    window.settle();
+    let errors: Vec<_> = window.view.workspace.messages.iter().filter(|m| m.severity == Severity::Error).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn drags_lmx_controls_in_the_structure() {
+    let folder = temp_dir("estrutura lmx");
+    let mut window = structure_window(&folder, ProjectKind::Lmx);
+    add_to(&mut window, "TLMXPanel", "", 100, 40);
+    add_to(&mut window, "TLMXPanel", "", 20, 180);
+    add_to(&mut window, "TLMXButton", "", 120, 60);
+    drag_row(&mut window, "LMXButton1", "LMXPanel1");
+    assert_eq!(lives(&window, "LMXButton1"), ("LMXPanel1".into(), 20, 20));
+    drag_row(&mut window, "LMXPanel1", "LMXPanel2");
+    assert_eq!(lives(&window, "LMXPanel1"), ("LMXPanel2".into(), 0, 0));
+    let same = window.lfm();
+    drag_row(&mut window, "LMXPanel2", "LMXButton1");
+    assert_eq!(window.lfm(), same);
+    drag_row(&mut window, "LMXButton1", "Form1");
+    assert_eq!(lives(&window, "LMXButton1"), ("Form1".into(), 40, 200));
+    drop(window);
+    let _ = std::fs::remove_dir_all(folder);
+}

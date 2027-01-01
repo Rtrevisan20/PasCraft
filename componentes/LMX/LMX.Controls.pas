@@ -129,6 +129,7 @@ type
     procedure SetDesignBounds(ALeft, ATop, AWidth, AHeight: Integer);
     function DesignParent: TComponent;
     function AddDesignChild(AChild: TComponent): Boolean;
+    procedure LeaveDesignParent;
     procedure DesignArrange(AWidth, AHeight: Integer);
     procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer);
   protected
@@ -628,6 +629,11 @@ begin
   Result := AcceptsDesignChildren and (AChild is TLMXControl);
   if Result then
     TLMXControl(AChild).Parent := Self;
+end;
+
+procedure TLMXControl.LeaveDesignParent;
+begin
+  Parent := nil;
 end;
 
 { Os que estão soltos no formulário do designer não têm pai: são os outros do mesmo dono }

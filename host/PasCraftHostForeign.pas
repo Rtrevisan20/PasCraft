@@ -25,6 +25,8 @@ type
     // False: não aceita este componente dentro dele
     function AddDesignChild(AChild: TComponent): Boolean;
     function AcceptsDesignChildren: Boolean;
+    // Sai de dentro do pai e fica solto no formulário
+    procedure LeaveDesignParent;
     // Põe no lugar este e os outros soltos no formulário, que tem este tamanho por dentro
     procedure DesignArrange(AWidth, AHeight: Integer);
     // Desenha a si e aos filhos. ABits: BGRA, de cima para baixo

@@ -13,7 +13,7 @@ unit PasCraftHostForm;
 interface
 
 uses
-  Classes, SysUtils, StrUtils, Types, TypInfo, Controls, StdCtrls, ComCtrls, Menus, ActnList, Forms,
+  Classes, SysUtils, StrUtils, Math, Types, TypInfo, Controls, StdCtrls, ComCtrls, Menus, ActnList, Forms,
   Graphics, LResources, LCLProc, LCLVersion, fpjson, DB, PasCraftHostForeign;
 
 type
@@ -66,6 +66,7 @@ type
     procedure PlaceForm(AContainer: TWinControl);
     procedure ForgetEvents(AInstance: TPersistent);
     procedure DeleteComponent(AComponent: TComponent);
+    procedure ReparentControl(AControl, AParent: TComponent);
     function UniqueName(const AClass: String): String;
     procedure Resolve(const AName, AProp: String; out AInstance: TPersistent;
       out AInfo: PPropInfo);
@@ -93,6 +94,8 @@ type
     function Add(const AClass, AParent: String; ALeft, ATop: Integer): String;
     procedure Delete(const AName: String);
     procedure Move(const AName: String; ALeft, ATop, AWidth, AHeight: Integer);
+    { Põe componentes dentro de outro, ou direto no formulário }
+    procedure Reparent(const AName, AParent: String);
     procedure Reorder(const AName, AStep: String);
     function AddFields(const AName: String; AItems: TJSONArray): String;
     procedure EditItem(const AName, AProp, AStep: String; AIndex: Integer);
@@ -935,6 +938,113 @@ begin
     if FForm.FindComponent(New) = nil then
       Field.Name := New;
   end;
+end;
+
+{ O lugar, em um espaço deste tamanho, mais perto de onde o controle estava }
+function Fit(APlace, ASize, ASpace: Integer): Integer;
+begin
+  Result := Min(APlace, ASpace - ASize);
+  if Result < 0 then
+    Result := 0;
+end;
+
+{ Muda o pai de um controle. Na tela ele fica onde está, se couber no novo }
+procedure TPasCraftFormModel.ReparentControl(AControl, AParent: TComponent);
+var
+  Control: TControl;
+  Parent: TWinControl;
+  Foreign, Inside: IPasCraftDesigned;
+  Place: TPoint;
+  X, Y, L, T, W, H, SpaceW, SpaceH: Integer;
+begin
+  if Designed(AControl, Foreign) then
+  begin
+    DesignOrigin(Foreign, X, Y);
+    Foreign.GetDesignBounds(L, T, W, H);
+    if AParent = FForm then
+    begin
+      Foreign.LeaveDesignParent;
+      SpaceW := FForm.ClientWidth;
+      SpaceH := FForm.ClientHeight;
+    end
+    else
+    begin
+      if not Designed(AParent, Inside) or not Inside.AddDesignChild(AControl) then
+        raise EPasCraftHost.CreateFmt('%s não aceita este componente.', [AParent.Name]);
+      Inside.GetDesignBounds(L, T, SpaceW, SpaceH);
+      DesignOrigin(Inside, L, T);
+      Dec(X, L);
+      Dec(Y, T);
+    end;
+    Foreign.SetDesignBounds(Fit(X, W, SpaceW), Fit(Y, H, SpaceH), W, H);
+    Exit;
+  end;
+  if not (AControl is TControl) or (TControl(AControl).Parent = nil) then
+    raise EPasCraftHost.CreateFmt('%s não pode mudar de lugar.', [AControl.Name]);
+  if not (AParent is TControl) or not AcceptsControls(TControl(AParent)) then
+    raise EPasCraftHost.CreateFmt('%s não aceita outros componentes.', [AParent.Name]);
+  Control := TControl(AControl);
+  Parent := TWinControl(AParent);
+  W := Control.Width;
+  H := Control.Height;
+  Place := Parent.ScreenToClient(Control.Parent.ClientToScreen(Point(Control.Left, Control.Top)));
+  Control.Parent := Parent;
+  Control.SetBounds(Fit(Place.X, W, Parent.ClientWidth), Fit(Place.Y, H, Parent.ClientHeight), W, H);
+end;
+
+{ AName: um ou vários, separados por vírgulas }
+procedure TPasCraftFormModel.Reparent(const AName, AParent: String);
+var
+  Component, Parent: TComponent;
+  Name: String;
+
+  // O pai na árvore da IDE. Um controle solto do LMX não tem nenhum
+  function Above(AComponent: TComponent): TComponent;
+  var
+    Foreign: IPasCraftDesigned;
+  begin
+    if Designed(AComponent, Foreign) then
+      Result := Foreign.DesignParent
+    else
+      Result := AComponent.GetParentComponent;
+  end;
+
+  procedure CheckOutside;
+  var
+    Outer: TComponent;
+  begin
+    Outer := Parent;
+    while (Outer <> nil) and (Outer <> FForm) do
+    begin
+      if Outer = Component then
+        raise EPasCraftHost.CreateFmt('%s não pode ir para dentro dele mesmo.', [Component.Name]);
+      Outer := Above(Outer);
+    end;
+  end;
+
+begin
+  Parent := Find(AParent);
+  // Confere tudo antes, para não mudar só metade
+  for Name in AName.Split([',']) do
+  begin
+    Component := Find(Name);
+    if (Component = FForm) or (Component.Owner <> FForm) then
+      raise EPasCraftHost.CreateFmt('%s não pode mudar de lugar.', [Name]);
+    if csAncestor in Component.ComponentState then
+      raise EPasCraftHost.CreateFmt('%s vem do formulário de origem. Mude o lugar dele lá.', [Name]);
+    CheckOutside;
+  end;
+  for Name in AName.Split([',']) do
+  begin
+    Component := Find(Name);
+    // Um item de menu precisa antes sair do menu em que está
+    if (Component is TMenuItem) and (TMenuItem(Component).Parent <> nil)
+      and ((Parent is TMenu) or (Parent is TMenuItem)) then
+      TMenuItem(Component).Parent.Remove(TMenuItem(Component));
+    if not AddItem(Component, Parent) then
+      ReparentControl(Component, Parent);
+  end;
+  RevealPages(AName);
 end;
 
 procedure TPasCraftFormModel.Reorder(const AName, AStep: String);

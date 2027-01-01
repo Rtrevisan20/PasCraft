@@ -50,7 +50,24 @@ pub struct Component {
     pub shown: bool,
 }
 
+/// Pode ficar direto no formulário.
+fn is_loose(class: &str) -> bool {
+    !matches!(class, "TMenuItem" | "TTabSheet" | "TToolButton" | "TAction") && !is_field(class)
+}
+
 impl Component {
+    /// Um componente desta classe pode ficar dentro deste.
+    fn accepts(&self, class: &str) -> bool {
+        match class {
+            "TMenuItem" => matches!(self.class.as_str(), "TMainMenu" | "TPopupMenu" | "TMenuItem"),
+            "TTabSheet" => self.class == "TPageControl",
+            "TToolButton" => self.class == "TToolBar",
+            "TAction" => self.class == "TActionList",
+            _ if is_field(class) => self.fields.is_some(),
+            _ => self.container,
+        }
+    }
+
     fn contains(&self, x: i32, y: i32) -> bool {
         self.shown
             && x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
@@ -182,14 +199,6 @@ impl Design {
     /// Quem recebe componentes colados: o selecionado ou o pai dele. None: a classe só entra
     /// em outro lugar, como um item fora de um menu.
     pub fn paste_parent(&self, class: &str, names: &[&str]) -> Option<String> {
-        let accepts = |c: &Component| match class {
-            "TMenuItem" => matches!(c.class.as_str(), "TMainMenu" | "TPopupMenu" | "TMenuItem"),
-            "TTabSheet" => c.class == "TPageControl",
-            "TToolButton" => c.class == "TToolBar",
-            "TAction" => c.class == "TActionList",
-            _ if is_field(class) => c.fields.is_some(),
-            _ => c.container,
-        };
         let mut next = self.find(&self.selected);
         // Colar logo depois de copiar cria um irmão, e não um filho
         if let Some(selected) = next.filter(|c| names.contains(&c.name.as_str())) {
@@ -197,13 +206,57 @@ impl Design {
         }
         for _ in 0..=self.components.len() {
             match next {
-                Some(c) if accepts(c) => return Some(c.name.clone()),
+                Some(c) if c.accepts(class) => return Some(c.name.clone()),
                 Some(c) => next = self.find(&c.parent),
                 None => break,
             }
         }
-        let loose = !matches!(class, "TMenuItem" | "TTabSheet" | "TToolButton" | "TAction") && !is_field(class);
-        loose.then(String::new)
+        is_loose(class).then(String::new)
+    }
+
+    /// Dos componentes `names`, os que mudam de lugar na árvore: o que está dentro de outro vai com ele.
+    /// Vazio se algum não pode sair de onde está.
+    pub fn carried(&self, names: &[String]) -> Vec<&Component> {
+        let list: Vec<&Component> = names.iter().filter_map(|name| self.find(name)).collect();
+        if list.iter().any(|c| c.inherited || c.icon || is_field(&c.class)) {
+            return Vec::new();
+        }
+        let top = |c: &&Component| !list.iter().any(|other| self.is_inside(&c.parent, &other.name));
+        list.iter().copied().filter(top).collect()
+    }
+
+    /// `name` é `outer` ou está em algum lugar dentro dele.
+    fn is_inside(&self, name: &str, outer: &str) -> bool {
+        let mut next = self.find(name);
+        for _ in 0..=self.components.len() {
+            match next {
+                Some(c) if c.name == outer => return true,
+                Some(c) => next = self.find(&c.parent),
+                None => break,
+            }
+        }
+        false
+    }
+
+    /// Quem recebe estes componentes ao soltá-los sobre `target`: ele ou o primeiro em volta que os
+    /// aceita. Vazio: o formulário. None: nada mudaria, ou eles não podem ir para lá.
+    pub fn drop_parent(&self, names: &[String], target: &str) -> Option<String> {
+        let moved = self.carried(names);
+        if moved.is_empty() || moved.iter().any(|c| self.is_inside(target, &c.name)) {
+            return None;
+        }
+        let mut next = self.find(target);
+        for _ in 0..self.components.len() {
+            let Some(c) = next.filter(|c| !moved.iter().all(|m| c.accepts(&m.class))) else { break };
+            next = self.find(&c.parent);
+        }
+        if next.is_none() && !moved.iter().all(|m| is_loose(&m.class)) {
+            return None;
+        }
+        let parent = next.map_or("", |c| &c.name);
+        // No formulário, o pai é ele, que não está entre os componentes
+        let same = |m: &&Component| self.find(&m.parent).map_or("", |p| &p.name) == parent;
+        (!moved.iter().all(same)).then(|| parent.to_owned())
     }
 
     /// Os campos que trocam de nome junto com a tabela deles: o de antes e o novo.

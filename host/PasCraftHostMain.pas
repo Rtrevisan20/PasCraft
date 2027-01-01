@@ -146,6 +146,7 @@ begin
     'move': FModel.Move(Name, ACommand.Get('left', 0), ACommand.Get('top', 0),
               ACommand.Get('width', -1), ACommand.Get('height', -1));
     'place': Place(ACommand.Arrays['items']);
+    'parent': FModel.Reparent(Name, ACommand.Get('parent', ''));
     'order': FModel.Reorder(Name, ACommand.Get('step', ''));
     'item': FModel.EditItem(Name, ACommand.Get('prop', ''), ACommand.Get('step', ''),
               ACommand.Get('index', 0));
