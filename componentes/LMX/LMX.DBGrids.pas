@@ -93,7 +93,7 @@ type
 
   { TLMXDBGrid }
 
-  TLMXDBGrid = class(TLMXControl)
+  TLMXDBGrid = class(TLMXVisualControl)
   private
     FColumns: TLMXColumns;
     FLink: TLMXGridLink;
@@ -206,7 +206,7 @@ const
   RowHeight = 26;
   HeaderHeight = 30;
   BarSize = 12;
-  Padding = 8;
+  TextInset = 8;
   MinWidth = 24;
   MaxAutoWidth = 300;
   MemoWidth = 200;
@@ -476,7 +476,7 @@ var
     Result := Length(UTF8Decode(ATitle));
     if AField <> nil then
       Result := Max(Result, AField.DisplayWidth);
-    Result := Min(Result * CharWidth + 2 * Padding, MaxAutoWidth);
+    Result := Min(Result * CharWidth + 2 * TextInset, MaxAutoWidth);
     Result := Max(Result, 48);
     // O tamanho de um texto longo não é conhecido
     if (AField <> nil) and AField.IsBlob then
@@ -1110,11 +1110,11 @@ begin
       ACanvas.StrokeRound(Box, 3, 1, LineColor);
     Exit;
   end;
-  Room := ACell.Right - ACell.Left - 2 * Padding;
+  Room := ACell.Right - ACell.Left - 2 * TextInset;
   Text := LMXFitText(ACanvas, LMXFieldText(AField), CellFont, Room);
   if Text = '' then
     Exit;
-  X := ACell.Left + Padding;
+  X := ACell.Left + TextInset;
   case AField.Alignment of
     taRightJustify: X := X + Room - ACanvas.TextWidth(Text, CellFont);
     taCenter: X := X + (Room - ACanvas.TextWidth(Text, CellFont)) / 2;
@@ -1136,7 +1136,7 @@ begin
     Text := 'Escolha o DataSet do ' + DataSource.Name
   else
     Text := 'Os dados aparecem quando ' + DataSource.DataSet.Name + ' abrir';
-  Text := LMXFitText(ACanvas, Text, CellFont, Width - 2 * Padding);
+  Text := LMXFitText(ACanvas, Text, CellFont, Width - 2 * TextInset);
   ACanvas.DrawText(Text, (Width - ACanvas.TextWidth(Text, CellFont)) / 2,
     Border + HeaderHeight + 24, CellFont, MutedColor);
 end;
@@ -1181,10 +1181,10 @@ begin
     // Só as colunas que aparecem
     if (ColumnX < Border + ViewWidth) and (ColumnX + FShown[I].Width > Border) then
     begin
-      Title := LMXFitText(ACanvas, FShown[I].Title, CellFont(True), FShown[I].Width - 2 * Padding);
-      X := ColumnX + Padding;
+      Title := LMXFitText(ACanvas, FShown[I].Title, CellFont(True), FShown[I].Width - 2 * TextInset);
+      X := ColumnX + TextInset;
       if (FShown[I].Field <> nil) and (FShown[I].Field.Alignment = taRightJustify) then
-        X := ColumnX + FShown[I].Width - Padding - ACanvas.TextWidth(Title, CellFont(True));
+        X := ColumnX + FShown[I].Width - TextInset - ACanvas.TextWidth(Title, CellFont(True));
       ACanvas.DrawText(Title, X, Border + (HeaderHeight + Ascent - Descent) / 2, CellFont(True),
         TextColor);
       ACanvas.FillRound(LMXRect(ColumnX + FShown[I].Width - 1, Border + 6, ColumnX + FShown[I].Width,

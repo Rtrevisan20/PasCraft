@@ -12,7 +12,7 @@ unit LMX.Forms;
 interface
 
 uses
-  Windows, Messages, Classes, SysUtils, LMX.Canvas, LMX.Skia.Canvas, LMX.Controls;
+  Windows, Messages, Classes, SysUtils, Math, LMX.Canvas, LMX.Skia.Canvas, LMX.Controls;
 
 type
   { TLMXForm }
@@ -31,6 +31,8 @@ type
     FSurrogate: WideChar;
     FWheel: Integer;
     FFrameMs: Double;
+    FReady: Boolean; // a janela já tem o tamanho do formulário, e passa a mandar nele
+    FSizing: Boolean;
     FOnCreate, FOnShow, FOnDestroy: TNotifyEvent;
     function GetClientWidth: Integer;
     function GetClientHeight: Integer;
@@ -40,6 +42,8 @@ type
     procedure NeedSurface;
     procedure PaintWindow;
     procedure ResizeWindow(AFrame: PRect);
+    procedure WindowResized;
+    procedure LimitWindow(AInfo: PMinMaxInfo);
     procedure Mouse(AMessage: UINT; AParam: LPARAM);
     procedure Wheel(ADelta: Integer; AParam: LPARAM);
     function SetPointer: Boolean;
@@ -65,6 +69,7 @@ type
     // Lê o formulário (.lfm) com o nome da classe, se o programa tiver um
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); override;
     procedure Show;
     procedure Hide;
     // Fecha: a principal encerra o programa, as outras só se escondem
@@ -81,6 +86,8 @@ type
     property Caption;
     property ClientWidth: Integer read GetClientWidth write SetClientWidth stored False;
     property ClientHeight: Integer read GetClientHeight write SetClientHeight stored False;
+    /// <summary>O menor e o maior tamanho por dentro da janela.</summary>
+    property Constraints;
     property OnCreate: TNotifyEvent read FOnCreate write FOnCreate;
     property OnShow: TNotifyEvent read FOnShow write FOnShow;
     property OnDestroy: TNotifyEvent read FOnDestroy write FOnDestroy;
@@ -356,6 +363,7 @@ begin
     if GetDpi <> nil then
       FScale := GetDpi(FHandle) / 96;
     ResizeWindow(nil);
+    FReady := True;
     FocusNext(1);
   end;
   if Assigned(FOnShow) then
@@ -373,6 +381,62 @@ procedure TLMXForm.Close;
 begin
   if FHandle <> 0 then
     PostMessageW(FHandle, WM_CLOSE, 0, 0);
+end;
+
+procedure TLMXForm.SetBounds(ALeft, ATop, AWidth, AHeight: Integer);
+var
+  W, H: Integer;
+begin
+  W := Width;
+  H := Height;
+  inherited SetBounds(ALeft, ATop, AWidth, AHeight);
+  if FReady and not FSizing and ((W <> Width) or (H <> Height)) then
+    ResizeWindow(nil);
+end;
+
+{ A pessoa mudou o tamanho da janela: os controles acompanham }
+procedure TLMXForm.WindowResized;
+var
+  Client: TRect;
+begin
+  if not FReady or FSizing or IsIconic(FHandle) then
+    Exit;
+  GetClientRect(FHandle, Client);
+  FSizing := True;
+  try
+    SetBounds(Left, Top, Max(Round(Client.Right / FScale), 1), Max(Round(Client.Bottom / FScale), 1));
+  finally
+    FSizing := False;
+  end;
+end;
+
+procedure TLMXForm.LimitWindow(AInfo: PMinMaxInfo);
+var
+  Client, Frame: TRect;
+
+  function Whole(ASize, AFrame: Integer): Integer;
+  begin
+    Result := Round(ASize * FScale) + AFrame;
+  end;
+
+begin
+  if not FReady or IsIconic(FHandle) then
+    Exit;
+  GetClientRect(FHandle, Client);
+  GetWindowRect(FHandle, Frame);
+  Dec(Frame.Right, Frame.Left + Client.Right);
+  Dec(Frame.Bottom, Frame.Top + Client.Bottom);
+  with Constraints do
+  begin
+    if MinWidth > 0 then
+      AInfo^.ptMinTrackSize.x := Whole(MinWidth, Frame.Right);
+    if MinHeight > 0 then
+      AInfo^.ptMinTrackSize.y := Whole(MinHeight, Frame.Bottom);
+    if MaxWidth > 0 then
+      AInfo^.ptMaxTrackSize.x := Whole(MaxWidth, Frame.Right);
+    if MaxHeight > 0 then
+      AInfo^.ptMaxTrackSize.y := Whole(MaxHeight, Frame.Bottom);
+  end;
 end;
 
 { AFrame: o lugar que o Windows sugeriu ao mudar de tela, ou nil }
@@ -761,7 +825,12 @@ begin
       FCaretShown := not FCaretShown;
       InvalidateRect(FHandle, nil, False);
     end;
-    WM_SIZE: InvalidateRect(FHandle, nil, False);
+    WM_SIZE:
+    begin
+      WindowResized;
+      InvalidateRect(FHandle, nil, False);
+    end;
+    WM_GETMINMAXINFO: LimitWindow(PMinMaxInfo(ALParam));
     WM_DPICHANGED:
     begin
       FScale := LoWord(DWORD(AWParam)) / 96;
@@ -776,6 +845,7 @@ begin
     begin
       KillTimer(FHandle, CaretTimer);
       FHandle := 0;
+      FReady := False;
       if Self = Application.MainForm then
         PostQuitMessage(0);
     end;

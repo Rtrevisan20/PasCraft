@@ -7,6 +7,13 @@ Em **Novo projeto**, há dois tipos de aplicativo com janelas, e eles não se mi
 - **Aplicativo com janelas:** só a LCL. A paleta não mostra o LMX.
 - **Aplicativo com janelas (LMX):** só o LMX. A paleta mostra só os controles dele, nas páginas em que a LCL tem os equivalentes, e os do CraftDAC, e a IDE põe a `libSkiaSharp.dll` ao lado do programa. Não precisa instalar pacote. Só 64 bits.
 
+## Posição dos controles
+Como na LCL, no designer e no programa:
+- **`Align`** encosta o controle em um lado do pai. Os de cima e de baixo vêm primeiro, depois os lados, e o `alClient` fica com o que sobrar.
+- **`Anchors`** prende o controle aos lados do pai, para ele andar ou esticar junto. Sem nenhum, ele fica no meio. Só vale sem `Align`.
+- **`Margins`** é o espaço em volta de um controle com `Align`; **`Padding`**, o espaço por dentro do painel. `Around` soma nos quatro lados.
+- **`Constraints`** limita o tamanho, também o da janela.
+
 ## Como rodar
 ```
 sh componentes/LMX/baixar-skia.sh          # uma vez: a DLL do Skia, 13 MB, fora do Git

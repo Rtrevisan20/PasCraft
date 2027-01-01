@@ -12,7 +12,7 @@ uses
 type
   { TLMXPanel }
 
-  TLMXPanel = class(TLMXControl)
+  TLMXPanel = class(TLMXVisualControl)
   private
     FShadowBlur: Integer;
     procedure SetShadowBlur(AValue: Integer);
@@ -22,6 +22,8 @@ type
   public
     constructor Create(AOwner: TComponent); override;
   published
+    /// <summary>O espaço entre a borda e os controles de dentro que usam o Align.</summary>
+    property Padding;
     // 0: sem sombra. Ela sai para fora do painel
     property ShadowBlur: Integer read FShadowBlur write SetShadowBlur default 16;
   end;

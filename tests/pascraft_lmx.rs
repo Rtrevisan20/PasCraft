@@ -468,3 +468,69 @@ fn opens_a_form_with_the_old_data_source() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// O Align e os Anchors no designer, onde os controles ficam soltos em um TForm.
+#[test]
+fn aligns_controls_in_the_designer() {
+    use pascraft::controller::pascraft_designer::Action;
+    let dir = temp_dir("lmx align");
+    let mut window = window(&dir, ProjectKind::Lmx);
+    let place = |w: &Window, name: &str| {
+        let c = w.designer().design.find(name).expect(name);
+        (c.left, c.top, c.width, c.height)
+    };
+    let select = |w: &mut Window, name: &str| {
+        w.run(Command::Design(Action::Select(name.into())));
+        w.settle();
+    };
+    let form = window.designer().design.form.clone();
+    select(&mut window, &form);
+    window.set("ClientWidth", "400");
+    window.set("ClientHeight", "300");
+    window.settle();
+
+    window.add("TLMXPanel", 20.0, 20.0);
+    window.set("Height", "50");
+    window.set("Align", "alTop");
+    window.settle();
+    assert_eq!(place(&window, "LMXPanel1"), (0, 0, 400, 50));
+    window.add("TLMXPanel", 20.0, 100.0);
+    window.set("Align", "alClient");
+    window.set("Margins.Around", "10");
+    window.set("Padding.Left", "5");
+    window.settle();
+    assert_eq!(place(&window, "LMXPanel2"), (10, 60, 380, 230));
+    // Um dentro do outro
+    window.add("TLMXButton", 100.0, 120.0);
+    assert_eq!(window.designer().design.find("LMXButton1").unwrap().parent, "LMXPanel2");
+    window.set("Left", "274");
+    window.set("Top", "10");
+    window.set("Anchors", "[akTop,akRight]");
+    window.settle();
+    assert_eq!(place(&window, "LMXButton1"), (274, 10, 96, 32));
+
+    select(&mut window, &form);
+    window.set("ClientWidth", "500");
+    window.set("ClientHeight", "350");
+    window.settle();
+    assert_eq!(place(&window, "LMXPanel1"), (0, 0, 500, 50));
+    assert_eq!(place(&window, "LMXPanel2"), (10, 60, 480, 280));
+    assert_eq!(place(&window, "LMXButton1"), (374, 10, 96, 32));
+    let lfm = window.lfm();
+    for text in ["Align = alTop", "Align = alClient", "Margins.Around = 10", "Width = 480", "Left = 374"] {
+        assert!(lfm.contains(text), "{text}: {lfm}");
+    }
+
+    // O que está no arquivo volta igual
+    compile(&mut window);
+    let project = window.view.workspace.project.as_ref().unwrap().file.clone();
+    drop(window);
+    let mut window = Window::with_config(&dir.join("config"));
+    window.run(Command::Open(project));
+    window.run(Command::ShowForm(true));
+    window.settle();
+    assert_eq!(window.designer().load_error, None);
+    assert_eq!(window.lfm(), lfm);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -16,7 +16,7 @@ uses
 
 type
   IPasCraftDesigned = interface
-    ['{7E2A9D34-51C6-4B0F-8D1B-6A3F0C5E7B11}']
+    ['{7E2A9D34-51C6-4B0F-8D1B-6A3F0C5E7B12}']
     // Relativo ao pai
     procedure GetDesignBounds(out ALeft, ATop, AWidth, AHeight: Integer);
     procedure SetDesignBounds(ALeft, ATop, AWidth, AHeight: Integer);
@@ -25,6 +25,8 @@ type
     // False: não aceita este componente dentro dele
     function AddDesignChild(AChild: TComponent): Boolean;
     function AcceptsDesignChildren: Boolean;
+    // Põe no lugar este e os outros soltos no formulário, que tem este tamanho por dentro
+    procedure DesignArrange(AWidth, AHeight: Integer);
     // Desenha a si e aos filhos. ABits: BGRA, de cima para baixo
     procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer);
   end;
@@ -32,6 +34,8 @@ type
 function Designed(AComponent: TComponent; out AControl: IPasCraftDesigned): Boolean;
 { O canto do controle no formulário }
 procedure DesignOrigin(AControl: IPasCraftDesigned; out X, Y: Integer);
+{ Segue o Align e os Anchors dos controles soltos em AForm }
+procedure ArrangeDesigned(AForm: TComponent; AWidth, AHeight: Integer);
 { Desenha os controles soltos de AForm por cima da imagem dele }
 procedure PaintDesigned(AForm: TComponent; ABits: Pointer; AWidth, AHeight: Integer);
 
@@ -60,6 +64,20 @@ begin
     // À parte: Designed limpa AControl antes de olhar o pai
     Parent := AControl.DesignParent;
   until not Designed(Parent, AControl);
+end;
+
+procedure ArrangeDesigned(AForm: TComponent; AWidth, AHeight: Integer);
+var
+  I: Integer;
+  Control: IPasCraftDesigned;
+begin
+  for I := 0 to AForm.ComponentCount - 1 do
+    if Designed(AForm.Components[I], Control) and (Control.DesignParent = nil) then
+    begin
+      // Um cuida de todos
+      Control.DesignArrange(AWidth, AHeight);
+      Exit;
+    end;
 end;
 
 procedure PaintDesigned(AForm: TComponent; ABits: Pointer; AWidth, AHeight: Integer);

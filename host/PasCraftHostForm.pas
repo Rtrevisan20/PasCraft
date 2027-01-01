@@ -627,6 +627,7 @@ var
   Writer: TWriter;
   DestroyDriver: Boolean;
 begin
+  ArrangeDesigned(FForm, FForm.ClientWidth, FForm.ClientHeight);
   Text := TStringStream.Create('');
   Binary := TMemoryStream.Create;
   try

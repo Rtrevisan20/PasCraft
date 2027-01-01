@@ -12,7 +12,7 @@ uses
 type
   { TLMXLabel }
 
-  TLMXLabel = class(TLMXControl)
+  TLMXLabel = class(TLMXVisualControl)
   protected
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
@@ -23,7 +23,7 @@ type
 
   { TLMXButton }
 
-  TLMXButton = class(TLMXControl)
+  TLMXButton = class(TLMXVisualControl)
   private
     FHover, FPressed: Boolean;
   protected
@@ -44,7 +44,7 @@ type
 
   { TLMXEdit }
 
-  TLMXEdit = class(TLMXControl)
+  TLMXEdit = class(TLMXVisualControl)
   private
     FText: UnicodeString;
     FCaret, FAnchor: Integer; // letras antes do cursor e da outra ponta da seleção
@@ -85,7 +85,7 @@ implementation
 const
   AccentHover = $FF3B7DB6;
   AccentPressed = $FF225A8A;
-  Padding = 8;
+  TextInset = 8;
 
 { TLMXLabel }
 
@@ -241,7 +241,7 @@ begin
   if Host = nil then
     Exit;
   Canvas := Host.Measure;
-  AX := AX - Padding + FScroll;
+  AX := AX - TextInset + FScroll;
   Before := 0;
   while Result < Length(FText) do
   begin
@@ -371,7 +371,7 @@ begin
     ACanvas.StrokeRound(Shape, FRadius, 1, LMXLineColor);
 
   Position := WidthTo(ACanvas, FCaret);
-  Visible := Width - 2 * Padding;
+  Visible := Width - 2 * TextInset;
   if Position - FScroll > Visible - 1 then
     FScroll := Position - Visible + 1;
   if Position < FScroll then
@@ -379,8 +379,8 @@ begin
   Base := LMXBaseline(ACanvas, Height);
   ACanvas.FontHeight(LMXTextFont, Ascent, Descent);
   ACanvas.Save;
-  ACanvas.ClipRect(LMXRect(Padding - 1, 0, Width - Padding + 1, Height));
-  ACanvas.Translate(Padding - FScroll, 0);
+  ACanvas.ClipRect(LMXRect(TextInset - 1, 0, Width - TextInset + 1, Height));
+  ACanvas.Translate(TextInset - FScroll, 0);
   if Focused and (FCaret <> FAnchor) then
   begin
     Other := WidthTo(ACanvas, FAnchor);
