@@ -29,6 +29,7 @@ type
     FFocused, FHover, FCaptured: TLmxControl;
     FCaretShown: Boolean;
     FSurrogate: WideChar;
+    FWheel: Integer;
     FFrameMs: Double;
     FOnCreate, FOnShow, FOnDestroy: TNotifyEvent;
     function GetClientWidth: Integer;
@@ -40,6 +41,8 @@ type
     procedure PaintWindow;
     procedure ResizeWindow(AFrame: PRect);
     procedure Mouse(AMessage: UINT; AParam: LPARAM);
+    procedure Wheel(ADelta: Integer; AParam: LPARAM);
+    function SetPointer: Boolean;
     procedure Key(ACode: WPARAM);
     procedure FocusNext(AStep: Integer);
     procedure CollectFocusable(AParent: TLmxControl; AList: TFPList);
@@ -505,6 +508,48 @@ begin
   end;
 end;
 
+{ A roda vai para quem está debaixo do mouse, e não para quem tem o foco }
+procedure TLmxForm.Wheel(ADelta: Integer; AParam: LPARAM);
+var
+  P: TPoint;
+  X, Y: Single;
+  Hit: TLmxControl;
+  Steps: Integer;
+begin
+  // Há mouses e touchpads que mandam um pedaço do passo de cada vez
+  if (FWheel > 0) <> (ADelta > 0) then
+    FWheel := 0;
+  Inc(FWheel, ADelta);
+  Steps := FWheel div WHEEL_DELTA;
+  Dec(FWheel, Steps * WHEEL_DELTA);
+  if Steps = 0 then
+    Exit;
+  P.X := SmallInt(LoWord(DWORD(AParam)));
+  P.Y := SmallInt(HiWord(DWORD(AParam)));
+  ScreenToClient(FHandle, P);
+  X := P.X / FScale;
+  Y := P.Y / FScale;
+  Hit := ControlAt(X, Y);
+  while (Hit <> nil) and not Hit.MouseWheel(-Steps) do
+    Hit := Hit.Parent;
+end;
+
+function TLmxForm.SetPointer: Boolean;
+var
+  P: TPoint;
+  X, Y: Single;
+  Hit: TLmxControl;
+begin
+  GetCursorPos(P);
+  ScreenToClient(FHandle, P);
+  X := P.X / FScale;
+  Y := P.Y / FScale;
+  Hit := ControlAt(X, Y);
+  Result := Hit.CursorAt(X, Y) = lcSizeWE;
+  if Result then
+    SetCursor(LoadCursor(0, IDC_SIZEWE));
+end;
+
 procedure TLmxForm.Key(ACode: WPARAM);
 var
   Shift, Control: Boolean;
@@ -527,8 +572,12 @@ begin
         FocusNext(1);
     VK_LEFT: Send(lkLeft);
     VK_RIGHT: Send(lkRight);
-    VK_HOME: Send(lkHome);
-    VK_END: Send(lkEnd);
+    VK_UP: Send(lkUp);
+    VK_DOWN: Send(lkDown);
+    VK_PRIOR: Send(lkPageUp);
+    VK_NEXT: Send(lkPageDown);
+    VK_HOME: if Control then Send(lkFirst) else Send(lkHome);
+    VK_END: if Control then Send(lkLast) else Send(lkEnd);
     VK_BACK: Send(lkBack);
     VK_DELETE: Send(lkDelete);
     VK_RETURN: Send(lkEnter);
@@ -664,6 +713,12 @@ begin
         FHover.MouseLeave;
         FHover := nil;
       end;
+    WM_MOUSEWHEEL: Wheel(SmallInt(HiWord(DWORD(AWParam))), ALParam);
+    WM_SETCURSOR:
+      if (LoWord(DWORD(ALParam)) = HTCLIENT) and SetPointer then
+        AResult := 1
+      else
+        Result := False;
     WM_KEYDOWN: Key(AWParam);
     WM_CHAR:
     begin
@@ -716,11 +771,25 @@ begin
     Result := Application.FindComponent(AName);
 end;
 
+// O finalization deste unit é dos últimos. Os formulários saem antes de todos, porque os
+// componentes deles ainda usam o que outros units desfazem (a trava da libpq, por exemplo)
+procedure FreeForms;
+var
+  I: Integer;
+begin
+  if Application = nil then
+    Exit;
+  for I := Application.ComponentCount - 1 downto 0 do
+    if I < Application.ComponentCount then
+      Application.Components[I].Free;
+end;
+
 initialization
   RegisterFindGlobalComponentProc(@FindRoot);
   // Os controles precisam estar registrados para o formulário (.lfm) os criar
   RegisterClasses([TLmxPanel, TLmxLabel, TLmxEdit, TLmxButton]);
   Application := TLmxApplication.Create(nil);
+  AddExitProc(@FreeForms);
 
 finalization
   UnregisterFindGlobalComponentProc(@FindRoot);

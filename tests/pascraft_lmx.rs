@@ -13,6 +13,9 @@ use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
 use pascraft::model::pascraft_project::{NewForm, NewUnit, ProjectKind};
 
+/// A Data Access só com o TDataSource, que não é da LCL.
+const PAGES: [&str; 2] = ["Data Access", "LMX"];
+
 fn window(dir: &Path, kind: ProjectKind) -> Window {
     let project = dir.join("projeto");
     std::fs::create_dir_all(&project).unwrap();
@@ -42,7 +45,7 @@ fn compile(window: &mut Window) {
 fn draws_and_moves_lmx_controls() {
     let dir = temp_dir("lmx designer");
     let mut window = window(&dir, ProjectKind::Lmx);
-    assert_eq!(pages(&window), ["LMX"], "a paleta só tem o que o projeto pode usar");
+    assert_eq!(pages(&window), PAGES, "a paleta só tem o que o projeto pode usar");
     let has = |w: &Window, prop: &str| w.designer().design.props.iter().any(|p| p.name == prop);
     assert!(has(&window, "Caption") && has(&window, "OnCreate"));
     assert!(!has(&window, "Align") && !has(&window, "OnActivate"), "só existem no TForm");
@@ -142,7 +145,7 @@ fn an_lcl_project_has_no_lmx() {
     std::fs::create_dir_all(&other).unwrap();
     window.run(Command::NewProject(other.join("outro"), ProjectKind::Lmx));
     window.settle();
-    assert_eq!(pages(&window), ["LMX"]);
+    assert_eq!(pages(&window), PAGES);
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -159,7 +162,7 @@ fn queries_a_database_without_the_lcl() {
     assert_eq!(window.designer().load_error, None);
     let mut shown = pages(&window);
     shown.sort_unstable();
-    assert_eq!(shown, ["CraftDAC", "LMX"]);
+    assert_eq!(shown, ["CraftDAC", "Data Access", "LMX"]);
 
     window.add("TLmxEdit", 40.0, 100.0);
     window.add("TCDConnection", 40.0, 40.0);
@@ -214,6 +217,154 @@ fn queries_a_database_without_the_lcl() {
     let _ = program.wait();
     let answer = std::fs::read_to_string(folder.join("resposta.txt")).expect("o programa não respondeu");
     assert_eq!(answer.trim(), "água 1");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A grade no designer: as colunas escolhidas entre os campos da consulta, e o programa pronto.
+#[test]
+fn shows_a_query_in_the_grid() {
+    use pascraft::controller::pascraft_designer::Action;
+    let dir = temp_dir("lmx grade");
+    let project = dir.join("projeto");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut window = Window::with_list(&dir.join("config"), Some(r#"{"packages": []}"#));
+    window.run(Command::NewProject(project, ProjectKind::Lmx));
+    window.settle();
+    window.add("TLmxDBGrid", 20.0, 100.0);
+    window.add("TCDConnection", 40.0, 40.0);
+    let database = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dados/cliente.db");
+    window.set("DatabaseName", database.to_str().unwrap());
+    window.add("TCDQuery", 120.0, 40.0);
+    window.set("Connection", "CDConnection1");
+    window.set("SQL", "select 7 as codigo, 'João' as nome");
+    window.set("Active", "True");
+    window.add("TCDMemTable", 280.0, 40.0);
+    window.add("TDataSource", 200.0, 40.0);
+    window.set("DataSet", "CDMemTable1");
+
+    let prop = |w: &Window, name: &str| {
+        w.designer().design.props.iter().find(|p| p.name == name).cloned().unwrap_or_else(|| panic!("{name}"))
+    };
+    let select = |w: &mut Window, name: &str| {
+        w.run(Command::Design(Action::Select(name.into())));
+        w.settle();
+    };
+    let item = |w: &mut Window, step: &'static str, index: usize| {
+        let (name, prop) = ("LmxDBGrid1".to_owned(), "Columns".to_owned());
+        w.run(Command::Design(Action::EditItem { name, prop, step, index }));
+        w.settle();
+    };
+    select(&mut window, "LmxDBGrid1");
+    window.set("DataSource", "DataSource1");
+    item(&mut window, "add", 0);
+    assert_eq!(prop(&window, "Columns.0.FieldName").kind, "text", "fechada, o nome é digitado");
+    item(&mut window, "delete", 0);
+
+    let field = |name: &str, data_type: &str, size: i32| pascraft::model::pascraft_fields::NewField {
+        field: name.into(),
+        component: format!("CDMemTable1{name}"),
+        data_type: data_type.into(),
+        size,
+        kind: "fkData".into(),
+        ..Default::default()
+    };
+    let items = vec![field("codigo", "ftInteger", 0), field("nome", "ftString", 40)];
+    window.run(Command::Design(Action::AddFields { table: "CDMemTable1".into(), items }));
+    window.settle();
+    assert_eq!(window.designer().message, "");
+    select(&mut window, "LmxDBGrid1");
+    item(&mut window, "add", 0);
+    let field = prop(&window, "Columns.0.FieldName");
+    assert_eq!((field.kind.as_str(), field.options.as_slice()),
+        ("choice", ["", "codigo", "nome"].map(String::from).as_slice()));
+    window.set("Columns.0.FieldName", "nome");
+    window.set("Columns.0.Title", "Cliente");
+    window.set("Columns.0.Width", "150");
+    item(&mut window, "add", 1);
+    window.set("Columns.1.FieldName", "codigo");
+    assert_eq!(window.designer().message, "");
+
+    // O título aparece já no designer
+    let design = &window.designer().design;
+    let ink = (105..130).any(|y| {
+        (25..60).any(|x| window.designer().image[(y * design.width + x) * 4] < 0x90)
+    });
+    assert!(ink, "o título não foi desenhado");
+
+    // A consulta não abre no designer, e tem os mesmos campos
+    select(&mut window, "DataSource1");
+    window.set("DataSet", "CDQuery1");
+    window.run(Command::Save { overwrite: false });
+    let lfm = window.lfm().replace("\r\n", "\n");
+    assert!(lfm.contains("FieldName = 'nome'") && lfm.contains("Title = 'Cliente'"), "{lfm}");
+    assert!(window.code().contains("LmxDBGrid") && window.code().contains("DB"), "{}", window.code());
+    compile(&mut window);
+    let project = window.view.workspace.project.as_ref().unwrap();
+    let (lpi, exe) = (project.file.clone(), project.executable.clone());
+    let text = std::fs::read_to_string(&lpi).unwrap();
+    assert!(!text.contains("\"LCL\"") && !text.contains("LCLBase"), "{text}");
+
+    // O programa lê as colunas do formulário e acha os campos
+    let lpr = lpi.with_extension("lpr");
+    let source = std::fs::read_to_string(&lpr).unwrap();
+    let begin = source.rfind("begin").unwrap();
+    let source = source[..begin].replacen("LmxForms,", "Classes, SysUtils, LmxForms,", 1)
+        + "var\n  Answer: TStringList;\nbegin\n  Answer := TStringList.Create;\n  try\n    \
+           Application.Initialize;\n    Application.CreateForm(TForm1, Form1);\n    \
+           Answer.Add(IntToStr(Form1.LmxDBGrid1.ShownColumns));\n    \
+           Answer.Add(Form1.LmxDBGrid1.SelectedField.AsString);\n  except\n    on E: Exception do\n      \
+           Answer.Text := E.ClassName + ': ' + E.Message;\n  end;\n  \
+           Answer.SaveToFile('resposta.txt');\nend.\n";
+    std::fs::write(&lpr, source).unwrap();
+    compile(&mut window);
+    let folder = exe.parent().unwrap();
+    let mut program = Process::new(&exe).current_dir(folder).spawn().unwrap();
+    let start = std::time::Instant::now();
+    while program.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = program.kill();
+    let _ = program.wait();
+    let answer = std::fs::read_to_string(folder.join("resposta.txt")).expect("o programa não respondeu");
+    assert_eq!(answer.replace("\r\n", "\n"), "2\nJoão\n");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Os formulários saem antes do `finalization` dos outros units: a conexão do PostgreSQL usa,
+/// ao fechar, uma trava que o unit da libpq já teria desfeito.
+#[test]
+fn frees_the_forms_before_the_units() {
+    let dir = temp_dir("lmx fim");
+    let mut window = window(&dir, ProjectKind::Lmx);
+    compile(&mut window);
+    let project = window.view.workspace.project.as_ref().unwrap();
+    let (lpr, exe) = (project.file.with_extension("lpr"), project.executable.clone());
+    let late = "unit Late;\n{$mode objfpc}{$H+}\ninterface\nuses Classes, SysUtils;\ntype\n  \
+        TGuard = class(TComponent)\n  public\n    destructor Destroy; override;\n  end;\n\
+        implementation\nvar\n  Done: Boolean = False;\ndestructor TGuard.Destroy;\nbegin\n  \
+        with TStringList.Create do\n  begin\n    Text := BoolToStr(Done, 'tarde', 'antes');\n    \
+        SaveToFile('resposta.txt');\n    Free;\n  end;\n  inherited Destroy;\nend;\n\
+        finalization\n  Done := True;\nend.\n";
+    std::fs::write(lpr.with_file_name("late.pas"), late).unwrap();
+    let source = std::fs::read_to_string(&lpr).unwrap();
+    let begin = source.rfind("begin").unwrap();
+    let source = source[..begin].replacen("LmxForms,", "LmxForms, Late,", 1)
+        + "begin\n  Application.Initialize;\n  Application.CreateForm(TForm1, Form1);\n  \
+           TGuard.Create(Form1);\nend.\n";
+    std::fs::write(&lpr, source).unwrap();
+    compile(&mut window);
+    let folder = exe.parent().unwrap();
+    let mut program = Process::new(&exe).current_dir(folder).spawn().unwrap();
+    let start = std::time::Instant::now();
+    while program.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = program.kill();
+    let _ = program.wait();
+    let answer = std::fs::read_to_string(folder.join("resposta.txt")).expect("o formulário não foi liberado");
+    assert_eq!(answer.trim(), "antes");
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

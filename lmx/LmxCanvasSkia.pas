@@ -49,6 +49,10 @@ type
   TCachedFont = record
     Font: TLmxFont;
     Handle: TSkHandle;
+    // As fontes que já emprestaram uma letra a esta
+    Spares: array of TSkHandle;
+    // As letras que nenhuma fonte do Windows tem
+    Unknown: array of Cardinal;
   end;
 
 var
@@ -56,9 +60,19 @@ var
   // Vivem até o programa fechar: são poucas
   Fonts: array of TCachedFont;
 
-function FontHandle(const AFont: TLmxFont): TSkHandle;
 const
   Weights: array[Boolean] of LongInt = (400, 700);
+
+function NewFont(ATypeface: TSkHandle; ASize: Single): TSkHandle;
+begin
+  Result := sk_font_new_with_values(ATypeface, ASize, 1, 0);
+  sk_font_set_edging(Result, SK_EDGING_SUBPIXEL);
+  sk_font_set_hinting(Result, SK_HINTING_SLIGHT);
+  sk_font_set_subpixel(Result, True);
+end;
+
+{ A posição em Fonts }
+function FontIndex(const AFont: TLmxFont): Integer;
 var
   I: Integer;
   Style, Typeface: TSkHandle;
@@ -66,7 +80,7 @@ begin
   for I := 0 to High(Fonts) do
     if (Fonts[I].Font.Size = AFont.Size) and (Fonts[I].Font.Bold = AFont.Bold)
       and (Fonts[I].Font.Name = AFont.Name) then
-      Exit(Fonts[I].Handle);
+      Exit(I);
   if Manager = nil then
     Manager := sk_fontmgr_create_default();
   Style := sk_fontstyle_new(Weights[AFont.Bold], 5, 0);
@@ -76,13 +90,76 @@ begin
   sk_fontstyle_delete(Style);
   if Typeface = nil then
     raise Exception.CreateFmt('Não achei a fonte %s.', [AFont.Name]);
-  Result := sk_font_new_with_values(Typeface, AFont.Size, 1, 0);
-  sk_font_set_edging(Result, SK_EDGING_SUBPIXEL);
-  sk_font_set_hinting(Result, SK_HINTING_SLIGHT);
-  sk_font_set_subpixel(Result, True);
-  SetLength(Fonts, Length(Fonts) + 1);
-  Fonts[High(Fonts)].Font := AFont;
-  Fonts[High(Fonts)].Handle := Result;
+  Result := Length(Fonts);
+  SetLength(Fonts, Result + 1);
+  Fonts[Result].Font := AFont;
+  Fonts[Result].Handle := NewFont(Typeface, AFont.Size);
+  // A fonte guarda a sua própria referência
+  sk_typeface_unref(Typeface);
+end;
+
+{ A fonte que tem a letra: a pedida, ou outra do Windows }
+function FontFor(AIndex: Integer; ACharacter: Cardinal): TSkHandle;
+var
+  I: Integer;
+  Style, Typeface: TSkHandle;
+begin
+  Result := Fonts[AIndex].Handle;
+  if (ACharacter < 128) or (sk_font_unichar_to_glyph(Result, ACharacter) <> 0) then
+    Exit;
+  for I := 0 to High(Fonts[AIndex].Spares) do
+    if sk_font_unichar_to_glyph(Fonts[AIndex].Spares[I], ACharacter) <> 0 then
+      Exit(Fonts[AIndex].Spares[I]);
+  for I := 0 to High(Fonts[AIndex].Unknown) do
+    if Fonts[AIndex].Unknown[I] = ACharacter then
+      Exit;
+  Style := sk_fontstyle_new(Weights[Fonts[AIndex].Font.Bold], 5, 0);
+  Typeface := sk_fontmgr_match_family_style_character(Manager, PChar(Fonts[AIndex].Font.Name),
+    Style, nil, 0, ACharacter);
+  sk_fontstyle_delete(Style);
+  if Typeface <> nil then
+  begin
+    Result := NewFont(Typeface, Fonts[AIndex].Font.Size);
+    sk_typeface_unref(Typeface);
+    Insert(Result, Fonts[AIndex].Spares, Length(Fonts[AIndex].Spares));
+    if sk_font_unichar_to_glyph(Result, ACharacter) <> 0 then
+      Exit;
+    Result := Fonts[AIndex].Handle;
+  end;
+  Insert(ACharacter, Fonts[AIndex].Unknown, Length(Fonts[AIndex].Unknown));
+end;
+
+{ A parte do texto, a partir de AStart, que sai com uma fonte só. ALength em bytes }
+function NextRun(AIndex: Integer; const AText: String; AStart: Integer;
+  out ALength: Integer): TSkHandle;
+var
+  I, Start: Integer;
+  Character: Cardinal;
+  Font: TSkHandle;
+begin
+  Result := nil;
+  I := AStart;
+  while I <= Length(AText) do
+  begin
+    Start := I;
+    Character := LmxNextChar(AText, I);
+    case Character of
+      // Estes não têm desenho: mudam a letra ao lado, e ficam com a fonte dela
+      $200D, $FE00..$FE0F: Font := Result;
+    else
+      Font := FontFor(AIndex, Character);
+    end;
+    if Result = nil then
+      Result := Font
+    else if Font <> Result then
+    begin
+      ALength := Start - AStart;
+      Exit;
+    end;
+  end;
+  if Result = nil then
+    Result := Fonts[AIndex].Handle;
+  ALength := Length(AText) - AStart + 1;
 end;
 
 constructor TSkiaCanvas.Create(ABits: Pointer; AWidth, AHeight, AStride: Integer;
@@ -259,14 +336,24 @@ procedure TSkiaCanvas.DrawText(const AText: String; AX, AY: Single; const AFont:
   AColor: TLmxColor);
 var
   Mask: TFPUExceptionMask;
+  Index, Start, Count: Integer;
+  Font: TSkHandle;
 begin
   Mask := SetExceptionMask(AllMasked);
   try
     if AText = '' then
       Exit;
     SetPaint(AColor, SK_STYLE_FILL, 0);
-    sk_canvas_draw_simple_text(FCanvas, PChar(AText), Length(AText), SK_TEXT_UTF8, AX, AY,
-      FontHandle(AFont), FPaint);
+    Index := FontIndex(AFont);
+    Start := 1;
+    while Start <= Length(AText) do
+    begin
+      Font := NextRun(Index, AText, Start, Count);
+      sk_canvas_draw_simple_text(FCanvas, @AText[Start], Count, SK_TEXT_UTF8, AX, AY, Font, FPaint);
+      Inc(Start, Count);
+      if Start <= Length(AText) then
+        AX := AX + sk_font_measure_text(Font, @AText[Start - Count], Count, SK_TEXT_UTF8, nil, nil);
+    end;
   finally
     SetExceptionMask(Mask);
   end;
@@ -275,13 +362,22 @@ end;
 function TSkiaCanvas.TextWidth(const AText: String; const AFont: TLmxFont): Single;
 var
   Mask: TFPUExceptionMask;
+  Index, Start, Count: Integer;
+  Font: TSkHandle;
 begin
   Mask := SetExceptionMask(AllMasked);
   try
+    Result := 0;
     if AText = '' then
-      Exit(0);
-    Result := sk_font_measure_text(FontHandle(AFont), PChar(AText), Length(AText),
-      SK_TEXT_UTF8, nil, nil);
+      Exit;
+    Index := FontIndex(AFont);
+    Start := 1;
+    while Start <= Length(AText) do
+    begin
+      Font := NextRun(Index, AText, Start, Count);
+      Result := Result + sk_font_measure_text(Font, @AText[Start], Count, SK_TEXT_UTF8, nil, nil);
+      Inc(Start, Count);
+    end;
   finally
     SetExceptionMask(Mask);
   end;
@@ -291,11 +387,14 @@ procedure TSkiaCanvas.FontHeight(const AFont: TLmxFont; out AAscent, ADescent: S
 var
   Metrics: TSkFontMetrics;
   Mask: TFPUExceptionMask;
+  Index: Integer;
 begin
   Mask := SetExceptionMask(AllMasked);
   try
     Metrics := Default(TSkFontMetrics);
-    sk_font_get_metrics(FontHandle(AFont), @Metrics);
+    // À parte: FontIndex pode mudar Fonts de lugar
+    Index := FontIndex(AFont);
+    sk_font_get_metrics(Fonts[Index].Handle, @Metrics);
     AAscent := -Metrics.Ascent;
     ADescent := Metrics.Descent;
   finally

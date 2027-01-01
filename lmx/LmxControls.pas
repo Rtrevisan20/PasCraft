@@ -28,8 +28,11 @@ type
     function Measure: ILmxCanvas;
   end;
 
+  // lkFirst e lkLast: Ctrl+Home e Ctrl+End
   TLmxKey = (lkLeft, lkRight, lkHome, lkEnd, lkBack, lkDelete, lkEnter, lkAll, lkCopy, lkCut,
-    lkPaste);
+    lkPaste, lkUp, lkDown, lkPageUp, lkPageDown, lkFirst, lkLast);
+
+  TLmxCursor = (lcArrow, lcSizeWE);
 
   { TLmxControl }
 
@@ -70,7 +73,7 @@ type
     function HasParent: Boolean; override;
     function GetParentComponent: TComponent; override;
     procedure GetChildren(AProc: TGetChildProc; ARoot: TComponent); override;
-    procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer);
+    procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); virtual;
     procedure Invalidate;
     procedure PaintTree(const ACanvas: ILmxCanvas);
     // O controle mais à frente no ponto. X e Y saem relativos a ele
@@ -81,6 +84,9 @@ type
     procedure MouseMove(AX, AY: Single); virtual;
     procedure MouseUp(AX, AY: Single); virtual;
     procedure MouseLeave; virtual;
+    // ASteps: para baixo é positivo. Falso: quem está em volta recebe
+    function MouseWheel(ASteps: Integer): Boolean; virtual;
+    function CursorAt(AX, AY: Single): TLmxCursor; virtual;
     procedure KeyDown(AKey: TLmxKey; AExtend: Boolean); virtual;
     procedure KeyText(const AText: UnicodeString); virtual;
     property Parent: TLmxControl read FParent write SetParent;
@@ -432,6 +438,16 @@ procedure TLmxControl.MouseLeave;
 begin
 end;
 
+function TLmxControl.MouseWheel(ASteps: Integer): Boolean;
+begin
+  Result := False;
+end;
+
+function TLmxControl.CursorAt(AX, AY: Single): TLmxCursor;
+begin
+  Result := lcArrow;
+end;
+
 procedure TLmxControl.KeyDown(AKey: TLmxKey; AExtend: Boolean);
 begin
 end;
@@ -684,8 +700,8 @@ begin
   case AKey of
     lkLeft: MoveTo(Next(FCaret, -1), AExtend);
     lkRight: MoveTo(Next(FCaret, 1), AExtend);
-    lkHome: MoveTo(0, AExtend);
-    lkEnd: MoveTo(Length(FText), AExtend);
+    lkHome, lkFirst: MoveTo(0, AExtend);
+    lkEnd, lkLast: MoveTo(Length(FText), AExtend);
     lkBack, lkDelete:
     begin
       if FCaret = FAnchor then

@@ -287,7 +287,7 @@ para o lado dos programas que as usam. As de 32 bits vão em pastas com `-32` no
 ### LMX
 
 O [LMX](lmx/LEIAME.md) é um framework visual próprio, desenhado pelo Skia e sem a LCL. É um protótipo,
-com poucos controles: painel, rótulo, campo de texto e botão. Só faz programas de 64 bits.
+com poucos controles: painel, rótulo, campo de texto, botão e uma grade que mostra os dados de uma tabela. Só faz programas de 64 bits.
 
 ### Componentes personalizáveis
 

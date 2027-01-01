@@ -538,8 +538,11 @@ impl PasCraftDesigner {
     fn apply(&mut self, reply: Reply) {
         self.status = HostStatus::Ready;
         if let Some(mut palette) = reply.palette {
-            // Os de banco não usam nenhuma das duas bibliotecas de janelas
-            palette.retain(|item| item.page == DATABASE_PAGE || (item.page == LMX) == self.lmx);
+            // Os de banco não usam nenhuma das duas bibliotecas de janelas, nem o TDataSource, que
+            // vem com o Free Pascal
+            palette.retain(|item| {
+                item.page == DATABASE_PAGE || item.class == "TDataSource" || (item.page == LMX) == self.lmx
+            });
             self.palette = palette;
         }
         if reply.missing.is_some() {

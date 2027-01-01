@@ -84,6 +84,10 @@ var
   sk_fontmgr_create_default: function: TSkHandle; cdecl;
   sk_fontmgr_match_family_style: function(AManager: TSkHandle; AName: PChar;
     AStyle: TSkHandle): TSkHandle; cdecl;
+  // ALanguages pode ser nil. Devolve nil se nenhuma fonte tem a letra
+  sk_fontmgr_match_family_style_character: function(AManager: TSkHandle; AName: PChar;
+    AStyle: TSkHandle; ALanguages: PPChar; ALanguageCount, ACharacter: LongInt): TSkHandle; cdecl;
+  sk_typeface_unref: procedure(ATypeface: TSkHandle); cdecl;
   sk_fontstyle_new: function(AWeight, AWidth, ASlant: LongInt): TSkHandle; cdecl;
   sk_fontstyle_delete: procedure(AStyle: TSkHandle); cdecl;
   sk_font_new_with_values: function(ATypeface: TSkHandle; ASize, AScaleX,
@@ -91,6 +95,8 @@ var
   sk_font_set_edging: procedure(AFont: TSkHandle; AValue: LongInt); cdecl;
   sk_font_set_hinting: procedure(AFont: TSkHandle; AValue: LongInt); cdecl;
   sk_font_set_subpixel: procedure(AFont: TSkHandle; AValue: Boolean); cdecl;
+  // 0: a fonte não tem a letra
+  sk_font_unichar_to_glyph: function(AFont: TSkHandle; ACharacter: LongInt): Word; cdecl;
   sk_font_measure_text: function(AFont: TSkHandle; AText: Pointer; ALength: SizeUInt;
     AEncoding: LongInt; ABounds: PSkRect; APaint: TSkHandle): Single; cdecl;
   sk_font_get_metrics: function(AFont: TSkHandle; AMetrics: PSkFontMetrics): Single; cdecl;
@@ -152,12 +158,15 @@ begin
   Find(sk_maskfilter_unref, 'sk_maskfilter_unref');
   Find(sk_fontmgr_create_default, 'sk_fontmgr_create_default');
   Find(sk_fontmgr_match_family_style, 'sk_fontmgr_match_family_style');
+  Find(sk_fontmgr_match_family_style_character, 'sk_fontmgr_match_family_style_character');
+  Find(sk_typeface_unref, 'sk_typeface_unref');
   Find(sk_fontstyle_new, 'sk_fontstyle_new');
   Find(sk_fontstyle_delete, 'sk_fontstyle_delete');
   Find(sk_font_new_with_values, 'sk_font_new_with_values');
   Find(sk_font_set_edging, 'sk_font_set_edging');
   Find(sk_font_set_hinting, 'sk_font_set_hinting');
   Find(sk_font_set_subpixel, 'sk_font_set_subpixel');
+  Find(sk_font_unichar_to_glyph, 'sk_font_unichar_to_glyph');
   Find(sk_font_measure_text, 'sk_font_measure_text');
   Find(sk_font_get_metrics, 'sk_font_get_metrics');
   Loaded := Handle;

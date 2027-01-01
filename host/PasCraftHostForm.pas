@@ -733,6 +733,7 @@ begin
     Component.Name := UniqueName(AClass);
     // Os de banco não usam nenhuma das duas bibliotecas de janelas
     if (FBase <> nil) and not FModule and not Designed(Component, Foreign)
+      and not (Component is TDataSource)
       and not SameText(Component.UnitName, 'CraftDAC.DB')
       and not SameText(Component.UnitName, 'CraftDAC.MemTable')
       and not SameText(Component.UnitName, 'CraftDAC.Monitor')
@@ -1973,6 +1974,43 @@ begin
     Result := Round(Abs(GetFontData(AFont.Reference.Handle).Height) * 72 / AFont.PixelsPerInch);
 end;
 
+type
+  // GetOwner é protegido
+  TOwned = class(TPersistent);
+
+{ Os campos que AInstance pode mostrar, pelo DataSource dela ou, em uma coluna, do dono. nil: a
+  tabela está fechada e não diz quais tem }
+function FieldNames(AInstance: TPersistent; const AValue: String): TJSONArray;
+var
+  Source: TObject;
+  Table: TDataSet;
+  I: Integer;
+  Known: Boolean;
+begin
+  Result := nil;
+  while (AInstance <> nil) and not (AInstance is TComponent) do
+    AInstance := TOwned(AInstance).GetOwner;
+  if (AInstance = nil) or not IsPublishedProp(AInstance, 'DataSource') then
+    Exit;
+  Source := GetObjectProp(AInstance, 'DataSource');
+  if not (Source is TDataSource) or (TDataSource(Source).DataSet = nil) then
+    Exit;
+  Table := TDataSource(Source).DataSet;
+  if (Table.Fields.Count = 0) and (Table.FieldDefs.Count = 0) then
+    Exit;
+  Result := TJSONArray.Create(['']);
+  for I := 0 to Table.Fields.Count - 1 do
+    Result.Add(Table.Fields[I].FieldName);
+  if Table.Fields.Count = 0 then
+    for I := 0 to Table.FieldDefs.Count - 1 do
+      Result.Add(Table.FieldDefs[I].Name);
+  Known := False;
+  for I := 0 to Result.Count - 1 do
+    Known := Known or (Result.Strings[I] = AValue);
+  if not Known then
+    Result.Add(AValue);
+end;
+
 function TPasCraftFormModel.PropToJSON(AInstance: TPersistent; AInfo: PPropInfo;
   const APath: String): TJSONObject;
 var
@@ -2041,7 +2079,13 @@ begin
       end;
     tkFloat: Value := FloatToStr(GetFloatProp(AInstance, AInfo));
     tkSString, tkLString, tkAString, tkWString, tkUString:
-      Value := GetStrProp(AInstance, AInfo);
+      begin
+        Value := GetStrProp(AInstance, AInfo);
+        if (AInfo^.Name = 'FieldName') or (AInfo^.Name = 'DataField') then
+          Options := FieldNames(AInstance, Value);
+        if Options <> nil then
+          Kind := 'choice';
+      end;
     tkMethod:
       begin
         Kind := 'event';

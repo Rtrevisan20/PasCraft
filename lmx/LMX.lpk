@@ -39,6 +39,10 @@
         <UnitName Value="LmxForms"/>
       </Item>
       <Item>
+        <Filename Value="LmxDBGrid.pas"/>
+        <UnitName Value="LmxDBGrid"/>
+      </Item>
+      <Item>
         <Filename Value="LmxReg.pas"/>
         <HasRegisterProc Value="True"/>
         <UnitName Value="LmxReg"/>

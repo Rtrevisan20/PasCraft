@@ -10,9 +10,13 @@ Em **Novo projeto**, há dois tipos de aplicativo com janelas, e eles não se mi
 ## Como rodar
 ```
 sh lmx/baixar-skia.sh          # uma vez: a DLL do Skia, 13 MB, fora do Git
-cp lmx/libSkiaSharp.dll target/lmx/
+mkdir -p target/temp/lmx && cp lmx/libSkiaSharp.dll target/temp/lmx/
 sh lmx/compilar.sh LmxDemo     # e LmxBench, LmxTest, LmxSharp
 ```
+O `LmxGridTest` confere a grade e o texto, e precisa também de `-Fucomponentes/CraftDAC`.
+
+## Grade
+`TLmxDBGrid`, na unit `LmxDBGrid`: escolha o `DataSource`. Com `Columns` vazia, ela mostra todos os campos. No designer, um `TCDQuery` não abre o banco, e os dados aparecem só no programa. Para escolher o campo de uma coluna em uma lista, crie antes os campos com dois cliques na consulta; sem isso, escreva o nome. Por enquanto a grade não edita.
 
 ## Resultados (30/12/2026, uma máquina, Windows 11, tela em 100%)
 - **Texto:** nitidez 1,08 em 100% e 1,04 em 150%; o ClearType do Windows dá 1,09 e 0,97 (`LmxSharp`). Em 150%, a janela recebeu a mensagem de troca de escala, sem uma tela física nessa escala.
@@ -30,6 +34,7 @@ sh lmx/compilar.sh LmxDemo     # e LmxBench, LmxTest, LmxSharp
 - O `LmxTest` travou 2 vezes, com a suíte da IDE rodando junto. Não se repetiu em cerca de 950 execuções, e a causa não é conhecida.
 - No designer, o formulário é um `TForm` que faz o papel do `TLmxForm`, só com as propriedades que os dois têm. Os controles ainda não mudam de ordem.
 - Faltam `ShowModal`, temporizador, menus, caixas de diálogo e os outros controles. Para avisos há o `ShowMessage`.
+- Os emojis feitos de várias partes, como as famílias, saem separados, e o árabe sai sem ligar as letras.
 - Sem leitor de tela, sem posição da janela de composição (chinês, japonês) e sem escrita da direita para a esquerda.
 
 ## Licenças
