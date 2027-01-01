@@ -251,7 +251,7 @@ pub const COMPONENTS: &[&str] = &[
     "THTMLBrowserHelpViewer", "TPopupNotifier", "TAsyncProcess", "TShellTreeView",
     "TShellListView", "TXMLPropStorage", "TIniPropStorage", "TJSONPropStorage", "TDataSource",
     "TMenuItem", "TTabSheet", "TToolButton", "TAction", "TCDConnection", "TCDQuery", "TCDMemTable",
-    "TCDScript", "TCDTable", "TCDMonitor",
+    "TCDScript", "TCDTable", "TCDMonitor", "TCDDataSource",
 ];
 
 /// O ícone de um componente, pelo nome da classe. Falso se ele não tem um desenho próprio.
@@ -663,7 +663,7 @@ fn draw(p: &Pen, name: &str) -> bool {
             p.solid(&[(6.5, 5.8), (6.5, 10.2), (3.0, 8.0)], BLUE);
             p.solid(&[(8.5, 5.8), (8.5, 10.2), (12.0, 8.0)], BLUE);
         }
-        "DataSource" => {
+        "DataSource" | "CDDataSource" => {
             p.barrel(2.0, 2.0, 7.5, 12.0);
             p.line(&[(9.5, 8.0), (14.5, 8.0)], BLUE);
             p.solid(&[(12.0, 5.5), (15.0, 8.0), (12.0, 10.5)], BLUE);

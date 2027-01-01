@@ -2,7 +2,7 @@ unit LMX.Reg;
 
 {$mode objfpc}{$H+}
 
-{ Põe os controles do LMX na paleta do PasCraft }
+{ Põe os controles do LMX na paleta do PasCraft, cada um na página em que a LCL tem o equivalente. }
 
 interface
 
@@ -17,7 +17,8 @@ procedure Register;
 begin
   // O designer mostra um TForm, e só as propriedades que o TLMXForm também tem
   RegisterClass(TLMXForm);
-  RegisterComponents('LMX', [TLMXPanel, TLMXLabel, TLMXEdit, TLMXButton, TLMXDBGrid]);
+  RegisterComponents('Standard', [TLMXButton, TLMXLabel, TLMXEdit, TLMXPanel]);
+  RegisterComponents('Data Controls', [TLMXDBGrid]);
 end;
 
 end.

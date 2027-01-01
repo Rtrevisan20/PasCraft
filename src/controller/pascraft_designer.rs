@@ -15,7 +15,7 @@ use crate::model::pascraft_design::{Component, Design, PaletteItem, Placement};
 use crate::model::pascraft_fields::NewField;
 use crate::model::pascraft_lfm;
 use crate::model::pascraft_packages::PackageRef;
-use crate::model::pascraft_project::{DATABASE_PAGE, LMX, LMX_FORM};
+use crate::model::pascraft_project::{DATABASE_PAGE, LMX_FORM};
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -538,11 +538,12 @@ impl PasCraftDesigner {
     fn apply(&mut self, reply: Reply) {
         self.status = HostStatus::Ready;
         if let Some(mut palette) = reply.palette {
-            // Os de banco não usam nenhuma das duas bibliotecas de janelas, nem o TDataSource, que
-            // vem com o Free Pascal
-            palette.retain(|item| {
-                item.page == DATABASE_PAGE || item.class == "TDataSource" || (item.page == LMX) == self.lmx
-            });
+            // Os de banco não usam nenhuma das duas bibliotecas de janelas
+            palette.retain(|item| item.page == DATABASE_PAGE || item.foreign == self.lmx);
+            if self.lmx {
+                // Os controles primeiro, como nos projetos da LCL
+                palette.sort_by_key(|item| !item.foreign);
+            }
             self.palette = palette;
         }
         if reply.missing.is_some() {

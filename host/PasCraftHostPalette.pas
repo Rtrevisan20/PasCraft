@@ -22,7 +22,7 @@ function PackageErrorsToJSON: TJSONArray;
 implementation
 
 uses
-  LazarusPackageIntf, ActnList, DB, RegisterLCL, PasCraftHostPackages;
+  LazarusPackageIntf, ActnList, DB, RegisterLCL, PasCraftHostForeign, PasCraftHostPackages;
 
 type
   // A LCL só aceita um método aqui
@@ -44,7 +44,8 @@ begin
     // Um frame precisa antes ser criado no projeto
     if AClasses[I].ClassName <> 'TFrame' then
       Palette.Add(TJSONObject.Create(['page', APage, 'class', AClasses[I].ClassName,
-        'visual', AClasses[I].InheritsFrom(TControl)]));
+        'visual', AClasses[I].InheritsFrom(TControl),
+        'foreign', AClasses[I].GetInterfaceEntry(IPasCraftDesigned) <> nil]));
   end;
 end;
 

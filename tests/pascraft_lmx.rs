@@ -13,8 +13,8 @@ use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_messages::Severity;
 use pascraft::model::pascraft_project::{NewForm, NewUnit, ProjectKind};
 
-/// A Data Access só com o TDataSource, que não é da LCL.
-const PAGES: [&str; 2] = ["Data Access", "LMX"];
+/// As mesmas páginas da LCL, só com o que é do LMX.
+const PAGES: [&str; 2] = ["Standard", "Data Controls"];
 
 fn window(dir: &Path, kind: ProjectKind) -> Window {
     let project = dir.join("projeto");
@@ -134,7 +134,9 @@ fn compiles_and_runs_without_the_lcl() {
 fn an_lcl_project_has_no_lmx() {
     let dir = temp_dir("lcl sem lmx");
     let mut window = window(&dir, ProjectKind::Window);
-    assert!(pages(&window).contains(&"Standard") && !pages(&window).contains(&"LMX"));
+    let palette = &window.designer().palette;
+    assert!(pages(&window).contains(&"Standard") && !palette.iter().any(|i| i.class.starts_with("TLMX")));
+    assert!(palette.iter().any(|i| i.class == "TDataSource"));
     window.add("TButton", 40.0, 40.0);
     compile(&mut window);
     let exe = window.view.workspace.project.as_ref().unwrap().executable.clone();
@@ -160,9 +162,10 @@ fn queries_a_database_without_the_lcl() {
     window.run(Command::NewProject(project, ProjectKind::Lmx));
     window.settle();
     assert_eq!(window.designer().load_error, None);
-    let mut shown = pages(&window);
-    shown.sort_unstable();
-    assert_eq!(shown, ["CraftDAC", "Data Access", "LMX"]);
+    assert_eq!(pages(&window), ["Standard", "Data Controls", "CraftDAC"]);
+    let palette = &window.designer().palette;
+    let count = |class: &str| palette.iter().filter(|i| i.class == class).count();
+    assert_eq!((count("TButton"), count("TDataSource"), count("TCDDataSource")), (0, 0, 1));
 
     window.add("TLMXEdit", 40.0, 100.0);
     window.add("TCDConnection", 40.0, 40.0);
@@ -240,7 +243,7 @@ fn shows_a_query_in_the_grid() {
     window.set("SQL", "select 7 as codigo, 'João' as nome");
     window.set("Active", "True");
     window.add("TCDMemTable", 280.0, 40.0);
-    window.add("TDataSource", 200.0, 40.0);
+    window.add("TCDDataSource", 200.0, 40.0);
     window.set("DataSet", "CDMemTable1");
 
     let prop = |w: &Window, name: &str| {
@@ -256,7 +259,7 @@ fn shows_a_query_in_the_grid() {
         w.settle();
     };
     select(&mut window, "LMXDBGrid1");
-    window.set("DataSource", "DataSource1");
+    window.set("DataSource", "CDDataSource1");
     item(&mut window, "add", 0);
     assert_eq!(prop(&window, "Columns.0.FieldName").kind, "text", "fechada, o nome é digitado");
     item(&mut window, "delete", 0);
@@ -293,7 +296,7 @@ fn shows_a_query_in_the_grid() {
     assert!(ink, "o título não foi desenhado");
 
     // A consulta não abre no designer, e tem os mesmos campos
-    select(&mut window, "DataSource1");
+    select(&mut window, "CDDataSource1");
     window.set("DataSet", "CDQuery1");
     window.run(Command::Save { overwrite: false });
     let lfm = window.lfm().replace("\r\n", "\n");
@@ -421,6 +424,47 @@ fn shows_only_the_hints_of_the_project() {
     let hints = window.view.workspace.messages.iter().filter(|m| m.severity == Severity::Hint);
     let files: Vec<_> = hints.map(|m| m.file.as_ref().and_then(|f| f.file_name()).unwrap_or_default().to_owned()).collect();
     assert!(!files.is_empty() && files.iter().all(|f| f == "unit1.pas"), "{files:?}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// O TDataSource saiu da paleta do LMX, mas quem já o usa continua abrindo e compilando.
+#[test]
+fn opens_a_form_with_the_old_data_source() {
+    let dir = temp_dir("lmx fonte antiga");
+    let project = dir.join("projeto");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut window = Window::with_list(&dir.join("config"), Some(r#"{"packages": []}"#));
+    window.run(Command::NewProject(project, ProjectKind::Lmx));
+    window.settle();
+    window.add("TCDMemTable", 40.0, 40.0);
+    window.add("TCDDataSource", 120.0, 40.0);
+    window.set("DataSet", "CDMemTable1");
+    window.add("TLMXDBGrid", 20.0, 100.0);
+    window.set("DataSource", "CDDataSource1");
+    window.run(Command::SaveAll { overwrite: false });
+    window.settle();
+    let project = window.view.workspace.project.as_ref().unwrap().file.clone();
+    drop(window);
+
+    let folder = project.parent().unwrap();
+    for (file, old, new) in [
+        ("unit1.lfm", "TCDDataSource", "TDataSource"),
+        ("unit1.pas", "TCDDataSource", "TDataSource"),
+        ("unit1.pas", "CraftDAC.DataSource", "DB"),
+    ] {
+        let path = folder.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(old), "{file}: {text}");
+        std::fs::write(&path, text.replace(old, new)).unwrap();
+    }
+    let mut window = Window::with_list(&dir.join("config"), Some(r#"{"packages": []}"#));
+    window.run(Command::Open(project));
+    window.run(Command::ShowForm(true));
+    window.settle();
+    assert_eq!(window.designer().load_error, None);
+    assert_eq!(window.designer().design.find("CDDataSource1").unwrap().class, "TDataSource");
+    compile(&mut window);
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

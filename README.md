@@ -276,6 +276,7 @@ SQLite, PostgreSQL, Firebird, MySQL e MariaDB, em programas da LCL e do LMX:
   quando outra pessoa mudou o mesmo registro.
 - `TCDTable`: abre uma tabela pelo nome, sem SQL.
 - `TCDMemTable`: uma tabela na memória, que grava no banco só o que mudou, também um pedido com os itens.
+- `TCDDataSource`: liga a consulta ou a tabela a uma grade e aos outros controles de dados.
 - `TCDScript`: executa um arquivo `.sql` inteiro. `TCDMonitor`: mostra os comandos, os valores e o tempo.
 
 Um **data module**, no botão **+ Novo**, guarda a conexão e as consultas para vários formulários. Pare o

@@ -11,12 +11,12 @@ procedure Register;
 implementation
 
 uses
-  Classes, CraftDAC.DB, CraftDAC.MemTable, CraftDAC.Monitor, CraftDAC.Script, CraftDAC.Table;
+  Classes, CraftDAC.DataSource, CraftDAC.DB, CraftDAC.MemTable, CraftDAC.Monitor, CraftDAC.Script, CraftDAC.Table;
 
 procedure Register;
 begin
-  RegisterComponents('CraftDAC', [TCDConnection, TCDQuery, TCDTable, TCDMemTable, TCDScript,
-    TCDMonitor]);
+  RegisterComponents('CraftDAC', [TCDConnection, TCDQuery, TCDTable, TCDMemTable, TCDDataSource,
+    TCDScript, TCDMonitor]);
 end;
 
 end.

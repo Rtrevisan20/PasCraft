@@ -12,6 +12,8 @@ pub struct PaletteItem {
     pub class: String,
     /// Falso para os que aparecem só no designer, como TTimer.
     pub visual: bool,
+    /// Um controle do LMX, e não da LCL.
+    pub foreign: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

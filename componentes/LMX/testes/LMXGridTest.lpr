@@ -11,7 +11,7 @@ program LMXGridTest;
 }
 
 uses
-  Windows, Messages, SysUtils, Classes, Math, DB, FPImage, FPWritePNG, CraftDAC.DB,
+  Windows, Messages, SysUtils, Classes, Math, DB, FPImage, FPWritePNG, CraftDAC.DataSource, CraftDAC.DB,
   CraftDAC.Driver, CraftDAC.MemTable, CraftDAC.Table, LMX.Canvas, LMX.Skia.Canvas, LMX.Controls, LMX.ExtCtrls, LMX.StdCtrls, LMX.Forms, LMX.DBGrids;
 
 const
@@ -191,7 +191,7 @@ begin
   Query := TCDQuery.Create(Form);
   Query.Connection := Connection;
   Query.SQL.Text := 'select * from cliente order by id';
-  Source := TDataSource.Create(Form);
+  Source := TCDDataSource.Create(Form);
   Source.DataSet := Query;
 end;
 

@@ -55,6 +55,10 @@
         <UnitName Value="CraftDAC.Table"/>
       </Item>
       <Item>
+        <Filename Value="CraftDAC.DataSource.pas"/>
+        <UnitName Value="CraftDAC.DataSource"/>
+      </Item>
+      <Item>
         <Filename Value="CraftDAC.Reg.pas"/>
         <HasRegisterProc Value="True"/>
         <UnitName Value="CraftDAC.Reg"/>

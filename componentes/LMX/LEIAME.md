@@ -5,7 +5,7 @@ Framework visual próprio do PasCraft, sem a LCL, desenhado pelo Skia. Ainda é 
 ## Projetos
 Em **Novo projeto**, há dois tipos de aplicativo com janelas, e eles não se misturam:
 - **Aplicativo com janelas:** só a LCL. A paleta não mostra o LMX.
-- **Aplicativo com janelas (LMX):** só o LMX. A paleta mostra só os controles dele, e a IDE põe a `libSkiaSharp.dll` ao lado do programa. Não precisa instalar pacote. Só 64 bits.
+- **Aplicativo com janelas (LMX):** só o LMX. A paleta mostra só os controles dele, nas páginas em que a LCL tem os equivalentes, e os do CraftDAC, e a IDE põe a `libSkiaSharp.dll` ao lado do programa. Não precisa instalar pacote. Só 64 bits.
 
 ## Como rodar
 ```
