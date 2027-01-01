@@ -38,6 +38,13 @@ O que convém saber:
 - **Letras com acento** vêm só no `OnUTF8KeyPress`.
 - **Na grade,** `OnClick` e `OnDblClick` só valem sobre uma linha, e as teclas da célula aberta passam pelos eventos da grade.
 
+## Campo de texto
+- **`FocusLine`** é a linha de quando o campo tem o foco, e **`Border`**, a de sempre. As duas têm `Visible`, `Color`, `Width` e `Sides`, que escolhe os lados: esquerda, cima, direita e baixo.
+- **Só uma linha embaixo:** deixe só o `lsBottom` no `Sides` das duas.
+- **Onde a `FocusLine` não aparece,** a `Border` continua, com o foco também. Para não ter nada ali, desligue o `Visible` dela.
+- **`CornerRadius`** é o arredondado dos cantos. 0 os deixa retos.
+- **Como na LCL:** `Alignment`, `TextHint`, `MaxLength`, `ReadOnly`, `PasswordChar`, `CharCase`, `NumbersOnly`, `AutoSelect` e `OnEditingDone`. O `NumbersOnly` só aceita algarismos, sem sinal nem vírgula.
+
 ## Botão e grade
 - **`FocusLine`**, no botão, é a linha por dentro de quem tem o foco: `Visible` liga e desliga, `Color` é a cor, `Width`, a espessura, e `Spacing`, o espaço até a borda.
 - **`Appearance`**, na grade, junta as cores dela:

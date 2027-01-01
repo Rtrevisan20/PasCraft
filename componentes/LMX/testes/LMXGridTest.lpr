@@ -614,6 +614,11 @@ begin
   Press(VK_ESCAPE);
   Check('abrir e fechar a célula não é sair da grade', not Grid.Editing and (Count.Enters = 0) and (Count.Exits = 0));
   Press(VK_F2);
+  Grid.Appearance.SelectedColor := clRed;
+  Press(VK_ESCAPE);
+  Press(VK_F2);
+  Check('a linha da célula aberta acompanha a seleção', TLMXEdit(Grid.Children[0]).FocusLine.Color = RGBToColor(166, 0, 0));
+  Grid.Appearance.SelectedColor := clDefault;
   AEdit.SetFocus;
   Check('sair dela com a célula aberta é', not Grid.Editing and (Count.Exits = 1));
   Grid.SetFocus;

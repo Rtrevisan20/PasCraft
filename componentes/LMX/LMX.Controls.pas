@@ -310,8 +310,8 @@ type
     // Quem recebe os eventos das teclas digitadas nele
     function KeyTarget: TLMXControl; virtual;
     // Chamam os eventos. É o formulário quem usa
-    procedure DoEnter;
-    procedure DoExit;
+    procedure DoEnter; virtual;
+    procedure DoExit; virtual;
     procedure DoResize;
     // Ele e os de dentro, quando o formulário aparece pela primeira vez
     procedure ResizeTree;

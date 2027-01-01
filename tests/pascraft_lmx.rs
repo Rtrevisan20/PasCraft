@@ -746,3 +746,45 @@ fn links_every_event_of_lmx_controls() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn changes_the_lines_of_an_edit() {
+    let dir = temp_dir("lmx campo");
+    let mut window = window(&dir, ProjectKind::Lmx);
+    window.add("TLMXEdit", 40.0, 40.0);
+    let prop = |w: &Window, name: &str| {
+        let props = &w.designer().design.props;
+        props.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("sem {name}")).value.clone()
+    };
+    assert_eq!((prop(&window, "FocusLine.Width"), prop(&window, "Border.Width")), ("2".into(), "1".into()));
+    for (name, value) in [
+        ("FocusLine.Color", "clRed"),
+        ("FocusLine.Width", "3"),
+        ("FocusLine.Sides", "[lsBottom]"),
+        ("Border.Visible", "False"),
+        ("CornerRadius", "0"),
+        ("Alignment", "taCenter"),
+        ("PasswordChar", "*"),
+        ("TextHint", "Sua senha"),
+        ("CharCase", "ecUppercase"),
+    ] {
+        window.set(name, value);
+        window.settle();
+        assert_eq!(window.designer().message, "", "{name}");
+        assert_eq!(prop(&window, name).trim_matches('\''), value, "{name}");
+    }
+    let lfm = window.lfm();
+    for line in ["FocusLine.Color = clRed", "FocusLine.Sides = [lsBottom]", "Border.Visible = False"] {
+        assert!(lfm.contains(line), "{line}: {lfm}");
+    }
+    compile(&mut window);
+    let exe = window.view.workspace.project.as_ref().unwrap().executable.clone();
+    let mut program = Process::new(&exe).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let ended = program.try_wait().unwrap();
+    let _ = program.kill();
+    let _ = program.wait();
+    assert!(ended.is_none(), "o programa fechou sozinho: {ended:?}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -107,6 +107,8 @@ type
     procedure SetTitleFont(AValue: TLMXFont);
     procedure TitleFontChanged(ASender: TObject);
     function TitleBase: TLMXFontData;
+    // A dos contornos, que sai da SelectedColor. clDefault: a de sempre
+    function MarkColor: TColor;
   public
     constructor Create(AGrid: TLMXDBGrid);
     destructor Destroy; override;
@@ -614,6 +616,16 @@ procedure TLMXGridAppearance.TitleFontChanged(ASender: TObject);
 begin
   FGrid.TextFontChanged;
   FGrid.Invalidate;
+end;
+
+function TLMXGridAppearance.MarkColor: TColor;
+var
+  Mark: TLMXColor;
+begin
+  if (FSelectedColor = clDefault) or (FSelectedColor = clNone) then
+    Exit(clDefault);
+  Mark := LMXMix(LMXColor(FSelectedColor, 0), $FF000000, 0.35);
+  Result := RGBToColor((Mark shr 16) and $FF, (Mark shr 8) and $FF, Mark and $FF);
 end;
 
 function TLMXGridAppearance.TitleBase: TLMXFontData;
@@ -1199,6 +1211,7 @@ begin
   // O texto dele já tem a cor e a fonte da grade
   FEditor.Color := Color;
   FEditor.Font.Color := Font.Color;
+  FEditor.FocusLine.Color := FAppearance.MarkColor;
   FEditor.MaxLength := 0;
   if SelectedField is TStringField then
     FEditor.MaxLength := SelectedField.Size;
@@ -1422,7 +1435,7 @@ begin
   if (FAppearance.SelectedColor <> clDefault) and (FAppearance.SelectedColor <> clNone) then
   begin
     Selection := LMXColor(FAppearance.SelectedColor, 0);
-    Mark := LMXMix(Selection, $FF000000, 0.35);
+    Mark := LMXColor(FAppearance.MarkColor, Accent);
     if not InUse then
       Selection := LMXMix(Selection, $FF000000 or Back, 0.5);
     if IsDark(Selection) then

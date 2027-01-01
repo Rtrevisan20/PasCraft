@@ -76,6 +76,48 @@ type
     property FocusLine: TLMXFocusLine read FFocusLine write SetFocusLine;
   end;
 
+  TLMXLineSide = (lsLeft, lsTop, lsRight, lsBottom);
+  TLMXLineSides = set of TLMXLineSide;
+
+const
+  AllLineSides = [lsLeft, lsTop, lsRight, lsBottom];
+
+type
+  { TLMXBorderLine }
+
+  /// <summary>Uma linha em volta do controle, ou só em alguns lados.</summary>
+  TLMXBorderLine = class(TPersistent)
+  private
+    FVisible: Boolean;
+    FColor: TColor;
+    FWidth, FUsualWidth: Integer;
+    FSides: TLMXLineSides;
+    FOnChange: TNotifyEvent;
+    procedure SetVisible(AValue: Boolean);
+    procedure SetColor(AValue: TColor);
+    procedure SetWidth(AValue: Integer);
+    procedure SetSides(AValue: TLMXLineSides);
+    function IsWidthStored: Boolean;
+  public
+    constructor Create(AOnChange: TNotifyEvent; AWidth: Integer);
+    procedure Assign(ASource: TPersistent); override;
+    // Aparece em algum lado
+    function Shown: Boolean;
+    procedure Paint(const ACanvas: ILMXCanvas; const AShape: TLMXRect; ARadius: Single; AUsual: TLMXColor);
+  published
+    /// <summary>Desligado, a linha não aparece.</summary>
+    property Visible: Boolean read FVisible write SetVisible default True;
+    /// <summary>clDefault é a cor de sempre.</summary>
+    property Color: TColor read FColor write SetColor default clDefault;
+    /// <summary>A espessura, em pixels.</summary>
+    property Width: Integer read FWidth write SetWidth stored IsWidthStored;
+    /// <summary>Os lados em que a linha aparece. Só lsBottom a deixa embaixo do texto.</summary>
+    property Sides: TLMXLineSides read FSides write SetSides default AllLineSides;
+  end;
+
+  // Os nomes são os da LCL
+  TEditCharCase = (ecNormal, ecUppercase, ecLowerCase);
+
   { TLMXEdit }
 
   TLMXEdit = class(TLMXFocusControl)
@@ -86,6 +128,29 @@ type
     FSelecting: Boolean;
     FMaxLength: Integer;
     FOnChange: TNotifyEvent;
+    FFocusLine, FBorder: TLMXBorderLine;
+    FAlignment: TAlignment;
+    FTextHint: String;
+    FReadOnly, FNumbersOnly, FAutoSelect: Boolean;
+    FPasswordChar: Char;
+    FCharCase: TEditCharCase;
+    FOnEditingDone: TNotifyEvent;
+    procedure LineChanged(ASender: TObject);
+    procedure SetFocusLine(AValue: TLMXBorderLine);
+    procedure SetBorder(AValue: TLMXBorderLine);
+    function GetCornerRadius: Integer;
+    procedure SetCornerRadius(AValue: Integer);
+    procedure SetAlignment(AValue: TAlignment);
+    procedure SetTextHint(const AValue: String);
+    procedure SetPasswordChar(AValue: Char);
+    procedure SetCharCase(AValue: TEditCharCase);
+    function InCase(const AText: UnicodeString): UnicodeString;
+    // O texto como aparece, que com o PasswordChar é outro
+    function ShownText: UnicodeString;
+    // O espaço entre o lado do controle e o texto
+    function Inset: Integer;
+    // Onde o texto começa. Sem caber, ele rola, e a posição é a da esquerda
+    function TextLeft(const ACanvas: ILMXCanvas): Single;
     function GetText: String;
     procedure SetText(const AValue: String);
     function Next(AIndex, AStep: Integer): Integer;
@@ -100,6 +165,10 @@ type
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
     constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    procedure DoEnter; override;
+    procedure DoExit; override;
+    procedure SelectAll;
     procedure MouseDown(AX, AY: Single; AExtend: Boolean); override;
     procedure MouseMove(AX, AY: Single); override;
     procedure MouseUp(AX, AY: Single); override;
@@ -109,11 +178,32 @@ type
     function CursorAt(AX, AY: Single): TCursor; override;
     property Selected: UnicodeString read GetSelected;
     property Caret: Integer read FCaret;
-    // Quantas letras se pode digitar. Zero: sem limite
-    property MaxLength: Integer read FMaxLength write FMaxLength;
   published
+    /// <summary>A linha em volta quando o campo tem o foco.</summary>
+    property FocusLine: TLMXBorderLine read FFocusLine write SetFocusLine;
+    /// <summary>A linha em volta do campo. Com o foco, só aparece onde a FocusLine não está.</summary>
+    property Border: TLMXBorderLine read FBorder write SetBorder;
+    /// <summary>O arredondado dos cantos, em pixels. 0 deixa os cantos retos.</summary>
+    property CornerRadius: Integer read GetCornerRadius write SetCornerRadius default 6;
+    property Alignment: TAlignment read FAlignment write SetAlignment default taLeftJustify;
+    /// <summary>O texto apagado que aparece enquanto o campo está vazio.</summary>
+    property TextHint: String read FTextHint write SetTextHint;
+    /// <summary>Quantas letras se pode digitar. 0: sem limite.</summary>
+    property MaxLength: Integer read FMaxLength write FMaxLength default 0;
+    /// <summary>O texto pode ser selecionado e copiado, e não mudado.</summary>
+    property ReadOnly: Boolean read FReadOnly write FReadOnly default False;
+    /// <summary>Aparece no lugar de cada letra, como em uma senha. #0 mostra o texto.</summary>
+    property PasswordChar: Char read FPasswordChar write SetPasswordChar default #0;
+    /// <summary>Deixa o texto todo em maiúsculas ou em minúsculas.</summary>
+    property CharCase: TEditCharCase read FCharCase write SetCharCase default ecNormal;
+    /// <summary>Só entram algarismos, sem sinal nem vírgula.</summary>
+    property NumbersOnly: Boolean read FNumbersOnly write FNumbersOnly default False;
+    /// <summary>Seleciona o texto todo quando o campo recebe o teclado com o Tab.</summary>
+    property AutoSelect: Boolean read FAutoSelect write FAutoSelect default True;
     property Text: String read GetText write SetText;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
+    /// <summary>A pessoa terminou: apertou o Enter ou saiu do campo.</summary>
+    property OnEditingDone: TNotifyEvent read FOnEditingDone write FOnEditingDone;
     property OnDblClick;
   end;
 
@@ -311,13 +401,256 @@ begin
     Click;
 end;
 
+{ TLMXBorderLine }
+
+constructor TLMXBorderLine.Create(AOnChange: TNotifyEvent; AWidth: Integer);
+begin
+  inherited Create;
+  FVisible := True;
+  FColor := clDefault;
+  FWidth := AWidth;
+  FUsualWidth := AWidth;
+  FSides := AllLineSides;
+  FOnChange := AOnChange;
+end;
+
+procedure TLMXBorderLine.Assign(ASource: TPersistent);
+begin
+  if not (ASource is TLMXBorderLine) then
+  begin
+    inherited Assign(ASource);
+    Exit;
+  end;
+  FVisible := TLMXBorderLine(ASource).FVisible;
+  FColor := TLMXBorderLine(ASource).FColor;
+  FWidth := TLMXBorderLine(ASource).FWidth;
+  FSides := TLMXBorderLine(ASource).FSides;
+  FOnChange(Self);
+end;
+
+procedure TLMXBorderLine.SetVisible(AValue: Boolean);
+begin
+  FVisible := AValue;
+  FOnChange(Self);
+end;
+
+procedure TLMXBorderLine.SetColor(AValue: TColor);
+begin
+  FColor := AValue;
+  FOnChange(Self);
+end;
+
+procedure TLMXBorderLine.SetWidth(AValue: Integer);
+begin
+  FWidth := Max(AValue, 0);
+  FOnChange(Self);
+end;
+
+procedure TLMXBorderLine.SetSides(AValue: TLMXLineSides);
+begin
+  FSides := AValue;
+  FOnChange(Self);
+end;
+
+function TLMXBorderLine.IsWidthStored: Boolean;
+begin
+  Result := FWidth <> FUsualWidth;
+end;
+
+function TLMXBorderLine.Shown: Boolean;
+begin
+  Result := FVisible and (FWidth > 0) and (FSides <> []);
+end;
+
+procedure TLMXBorderLine.Paint(const ACanvas: ILMXCanvas; const AShape: TLMXRect; ARadius: Single;
+  AUsual: TLMXColor);
+var
+  Ink: TLMXColor;
+  Thick, Corner: Single;
+
+  { O pedaço da forma que está neste lado: as pontas acompanham os cantos }
+  procedure Side(ASide: TLMXLineSide; ALeft, ATop, ARight, ABottom: Single);
+  begin
+    if not (ASide in FSides) then
+      Exit;
+    ACanvas.Save;
+    ACanvas.ClipRect(LMXRect(ALeft, ATop, ARight, ABottom));
+    ACanvas.FillRound(AShape, ARadius, Ink);
+    ACanvas.Restore;
+  end;
+
+  { A curva entre dois lados que aparecem }
+  procedure Curve(ASides: TLMXLineSides; ALeft, ATop: Single);
+  begin
+    if not (ASides <= FSides) then
+      Exit;
+    ACanvas.Save;
+    ACanvas.ClipRect(LMXRect(ALeft, ATop, ALeft + Corner, ATop + Corner));
+    ACanvas.StrokeRound(AShape, ARadius, Thick, Ink);
+    ACanvas.Restore;
+  end;
+
+begin
+  if not Shown then
+    Exit;
+  Ink := LMXColor(FColor, AUsual);
+  with AShape do
+  begin
+    Thick := Min(FWidth, Min(Right - Left, Bottom - Top) / 2);
+    if FSides = AllLineSides then
+    begin
+      ACanvas.StrokeRound(AShape, ARadius, Thick, Ink);
+      Exit;
+    end;
+    Side(lsLeft, Left, Top, Left + Thick, Bottom);
+    Side(lsTop, Left, Top, Right, Top + Thick);
+    Side(lsRight, Right - Thick, Top, Right, Bottom);
+    Side(lsBottom, Left, Bottom - Thick, Right, Bottom);
+    Corner := Max(ARadius, Thick);
+    Curve([lsLeft, lsTop], Left, Top);
+    Curve([lsTop, lsRight], Right - Corner, Top);
+    Curve([lsRight, lsBottom], Right - Corner, Bottom - Corner);
+    Curve([lsLeft, lsBottom], Left, Bottom - Corner);
+  end;
+end;
+
 { TLMXEdit }
 
 constructor TLMXEdit.Create(AOwner: TComponent);
 begin
-  inherited Create(AOwner);
+  FFocusLine := TLMXBorderLine.Create(@LineChanged, 2);
+  FBorder := TLMXBorderLine.Create(@LineChanged, 1);
+  FAutoSelect := True;
   FRadius := 6;
+  inherited Create(AOwner);
   SetBounds(0, 0, 200, 32);
+end;
+
+destructor TLMXEdit.Destroy;
+begin
+  inherited Destroy;
+  FFocusLine.Free;
+  FBorder.Free;
+end;
+
+procedure TLMXEdit.LineChanged(ASender: TObject);
+begin
+  Invalidate;
+end;
+
+procedure TLMXEdit.SetFocusLine(AValue: TLMXBorderLine);
+begin
+  FFocusLine.Assign(AValue);
+end;
+
+procedure TLMXEdit.SetBorder(AValue: TLMXBorderLine);
+begin
+  FBorder.Assign(AValue);
+end;
+
+function TLMXEdit.GetCornerRadius: Integer;
+begin
+  Result := Round(FRadius);
+end;
+
+procedure TLMXEdit.SetCornerRadius(AValue: Integer);
+begin
+  FRadius := Max(AValue, 0);
+  Invalidate;
+end;
+
+procedure TLMXEdit.SetAlignment(AValue: TAlignment);
+begin
+  FAlignment := AValue;
+  Invalidate;
+end;
+
+procedure TLMXEdit.SetTextHint(const AValue: String);
+begin
+  FTextHint := AValue;
+  Invalidate;
+end;
+
+procedure TLMXEdit.SetPasswordChar(AValue: Char);
+begin
+  FPasswordChar := AValue;
+  Invalidate;
+end;
+
+procedure TLMXEdit.SetCharCase(AValue: TEditCharCase);
+begin
+  FCharCase := AValue;
+  FText := InCase(FText);
+  Invalidate;
+end;
+
+function TLMXEdit.InCase(const AText: UnicodeString): UnicodeString;
+begin
+  case FCharCase of
+    ecUppercase: Result := UnicodeUpperCase(AText);
+    ecLowerCase: Result := UnicodeLowerCase(AText);
+  else
+    Result := AText;
+  end;
+end;
+
+function TLMXEdit.ShownText: UnicodeString;
+var
+  I: Integer;
+begin
+  Result := FText;
+  if FPasswordChar <> #0 then
+    for I := 1 to Length(Result) do
+      Result[I] := WideChar(Ord(FPasswordChar));
+end;
+
+function TLMXEdit.Inset: Integer;
+var
+  Line: Integer;
+begin
+  // O mesmo com foco e sem, para o texto não andar
+  Line := 0;
+  if FocusLine.Visible then
+    Line := FocusLine.Width;
+  if Border.Visible then
+    Line := Max(Line, Border.Width);
+  Result := Max(TextInset, Line + 4);
+end;
+
+function TLMXEdit.TextLeft(const ACanvas: ILMXCanvas): Single;
+var
+  Room: Single;
+begin
+  Room := Width - 2 * Inset - WidthTo(ACanvas, Length(FText));
+  Result := Inset;
+  if Room <= 0 then
+    Exit;
+  case FAlignment of
+    // O cursor fica depois da última letra, e precisa do lugar dele
+    taRightJustify: Result := Result + Max(Room - 1, 0);
+    taCenter: Result := Result + Room / 2;
+  end;
+end;
+
+procedure TLMXEdit.SelectAll;
+begin
+  FAnchor := 0;
+  MoveTo(Length(FText), True);
+end;
+
+procedure TLMXEdit.DoEnter;
+begin
+  // Um clique põe o cursor no lugar dele logo depois, e desfaz a seleção
+  if FAutoSelect then
+    SelectAll;
+  inherited DoEnter;
+end;
+
+procedure TLMXEdit.DoExit;
+begin
+  if Assigned(FOnEditingDone) then
+    FOnEditingDone(Self);
+  inherited DoExit;
 end;
 
 function TLMXEdit.GetText: String;
@@ -327,7 +660,7 @@ end;
 
 procedure TLMXEdit.SetText(const AValue: String);
 begin
-  FText := UTF8Decode(AValue);
+  FText := InCase(UTF8Decode(AValue));
   FCaret := Length(FText);
   FAnchor := FCaret;
   Invalidate;
@@ -356,7 +689,7 @@ end;
 
 function TLMXEdit.WidthTo(const ACanvas: ILMXCanvas; AIndex: Integer): Single;
 begin
-  Result := ACanvas.TextWidth(UTF8Encode(Copy(FText, 1, AIndex)), TextFont);
+  Result := ACanvas.TextWidth(UTF8Encode(Copy(ShownText, 1, AIndex)), TextFont);
 end;
 
 function TLMXEdit.IndexAt(AX: Single): Integer;
@@ -369,7 +702,7 @@ begin
   if Host = nil then
     Exit;
   Canvas := Host.Measure;
-  AX := AX - TextInset + FScroll;
+  AX := AX - TextLeft(Canvas) + FScroll;
   Before := 0;
   while Result < Length(FText) do
   begin
@@ -394,12 +727,22 @@ procedure TLMXEdit.Replace(const AText: UnicodeString);
 var
   First, Room: Integer;
   Added: UnicodeString;
+  I: Integer;
 begin
+  if FReadOnly then
+    Exit;
+  Added := InCase(AText);
+  if FNumbersOnly then
+    for I := Length(Added) downto 1 do
+      if (Added[I] < '0') or (Added[I] > '9') then
+        Delete(Added, I, 1);
+  // Nada do que veio serve: a seleção fica como está
+  if (Added = '') and (AText <> '') then
+    Exit;
   First := FCaret;
   if FAnchor < First then
     First := FAnchor;
   Delete(FText, First + 1, Abs(FCaret - FAnchor));
-  Added := AText;
   Room := FMaxLength - Length(FText);
   if (FMaxLength > 0) and (Length(Added) > Room) then
   begin
@@ -450,6 +793,8 @@ begin
     lkEnd, lkLast: MoveTo(Length(FText), AExtend);
     lkBack, lkDelete, lkDeleteRow:
     begin
+      if FReadOnly then
+        Exit;
       if FCaret = FAnchor then
         if AKey = lkBack then
           FCaret := Next(FCaret, -1)
@@ -458,13 +803,13 @@ begin
       if FCaret <> FAnchor then
         Replace('');
     end;
-    lkAll:
-    begin
-      FAnchor := 0;
-      MoveTo(Length(FText), True);
-    end;
+    lkAll: SelectAll;
+    lkEnter:
+      if Assigned(FOnEditingDone) then
+        FOnEditingDone(Self);
     lkCopy, lkCut:
-      if (FCaret <> FAnchor) and (Host <> nil) then
+      // Uma senha não sai daqui
+      if (FCaret <> FAnchor) and (Host <> nil) and (FPasswordChar = #0) then
       begin
         Host.CopyText(Selected);
         if AKey = lkCut then
@@ -504,7 +849,7 @@ end;
 procedure TLMXEdit.Paint(const ACanvas: ILMXCanvas);
 var
   Shape: TLMXRect;
-  Position, Other, Swap, Room, Base, Ascent, Descent: Single;
+  Position, Other, Swap, Room, Base, Ascent, Descent, Start: Single;
   Style: TLMXFontData;
   Letters, Marked: TLMXColor;
 begin
@@ -515,13 +860,16 @@ begin
   if Color <> clDefault then
     Marked := SelectionOver;
   ACanvas.FillRound(Shape, FRadius, LMXColor(Color, $FFFFFFFF));
+  if not Focused or not FocusLine.Shown or (FocusLine.Sides <> AllLineSides) then
+    Border.Paint(ACanvas, Shape, FRadius, LMXLineColor);
   if Focused then
-    ACanvas.StrokeRound(Shape, FRadius, 2, LMXAccent)
-  else
-    ACanvas.StrokeRound(Shape, FRadius, 1, LMXLineColor);
+    FocusLine.Paint(ACanvas, Shape, FRadius, LMXAccent);
 
   Position := WidthTo(ACanvas, FCaret);
-  Room := Width - 2 * TextInset;
+  Room := Width - 2 * Inset;
+  // Apagar o fim de um texto longo traz de volta o começo
+  FScroll := Max(Min(FScroll, WidthTo(ACanvas, Length(FText)) - Room + 1), 0);
+  Start := TextLeft(ACanvas);
   if Position - FScroll > Room - 1 then
     FScroll := Position - Room + 1;
   if Position < FScroll then
@@ -529,8 +877,8 @@ begin
   Base := Baseline(ACanvas);
   ACanvas.FontHeight(Style, Ascent, Descent);
   ACanvas.Save;
-  ACanvas.ClipRect(LMXRect(TextInset - 1, 0, Width - TextInset + 1, Height));
-  ACanvas.Translate(TextInset - FScroll, 0);
+  ACanvas.ClipRect(LMXRect(Inset - 1, 0, Width - Inset + 1, Height));
+  ACanvas.Translate(Start - FScroll, 0);
   if Focused and (FCaret <> FAnchor) then
   begin
     Other := WidthTo(ACanvas, FAnchor);
@@ -542,7 +890,20 @@ begin
     end;
     ACanvas.FillRound(LMXRect(Swap, Base - Ascent, Other, Base + Descent), 0, Marked);
   end;
-  ACanvas.DrawText(Text, 0, Base, Style, Letters);
+  if FText <> '' then
+    ACanvas.DrawText(UTF8Encode(ShownText), 0, Base, Style, Letters)
+  else if FTextHint <> '' then
+  begin
+    Room := Max(Room - ACanvas.TextWidth(FTextHint, Style), 0);
+    case FAlignment of
+      taRightJustify: Other := Inset + Room;
+      taCenter: Other := Inset + Room / 2;
+    else
+      Other := Inset;
+    end;
+    // O desenho já está deslocado para onde o texto começaria
+    ACanvas.DrawText(FTextHint, Other - Start, Base, Style, (Letters and $FFFFFF) or $80000000);
+  end;
   if Focused and Host.CaretShown then
     ACanvas.FillRound(LMXRect(Position, Base - Ascent, Position + 1, Base + Descent), 0,
       Letters);
