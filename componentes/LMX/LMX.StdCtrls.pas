@@ -21,16 +21,46 @@ type
     property Caption;
   end;
 
+  { TLMXFocusLine }
+
+  /// <summary>A linha por dentro do botão que tem o foco.</summary>
+  TLMXFocusLine = class(TPersistent)
+  private
+    FVisible: Boolean;
+    FColor: TColor;
+    FWidth, FSpacing: Integer;
+    FOnChange: TNotifyEvent;
+    procedure SetVisible(AValue: Boolean);
+    procedure SetColor(AValue: TColor);
+    procedure SetWidth(AValue: Integer);
+    procedure SetSpacing(AValue: Integer);
+  public
+    constructor Create(AOnChange: TNotifyEvent);
+    procedure Assign(ASource: TPersistent); override;
+  published
+    property Visible: Boolean read FVisible write SetVisible default True;
+    /// <summary>clDefault é a cor do texto do botão.</summary>
+    property Color: TColor read FColor write SetColor default clDefault;
+    /// <summary>A espessura, em pixels.</summary>
+    property Width: Integer read FWidth write SetWidth default 1;
+    /// <summary>O espaço entre a borda do botão e a linha, em pixels.</summary>
+    property Spacing: Integer read FSpacing write SetSpacing default 2;
+  end;
+
   { TLMXButton }
 
   TLMXButton = class(TLMXVisualControl)
   private
     FHover, FPressed: Boolean;
+    FFocusLine: TLMXFocusLine;
+    procedure SetFocusLine(AValue: TLMXFocusLine);
+    procedure FocusLineChanged(ASender: TObject);
   protected
     function CoversParent: Boolean; override;
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
     constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
     function CanFocus: Boolean; override;
     procedure MouseDown(AX, AY: Single; AExtend: Boolean); override;
     procedure MouseMove(AX, AY: Single); override;
@@ -40,6 +70,8 @@ type
     procedure KeyText(const AText: UnicodeString); override;
   published
     property Caption;
+    /// <summary>A linha por dentro do botão quando ele tem o foco.</summary>
+    property FocusLine: TLMXFocusLine read FFocusLine write SetFocusLine;
     property OnClick;
   end;
 
@@ -85,6 +117,9 @@ type
 
 implementation
 
+uses
+  Math;
+
 const
   AccentHover = $FF3B7DB6;
   AccentPressed = $FF225A8A;
@@ -92,6 +127,7 @@ const
   // Sobre uma cor escolhida, que pode ser escura
   SelectionOver = $602C6AA0;
   TextInset = 8;
+  ButtonRadius = 6;
 
 { TLMXLabel }
 
@@ -107,10 +143,77 @@ begin
   ACanvas.DrawText(Caption, 0, Baseline(ACanvas), TextFont, FontColor(LMXTextColor));
 end;
 
+{ TLMXFocusLine }
+
+constructor TLMXFocusLine.Create(AOnChange: TNotifyEvent);
+begin
+  inherited Create;
+  FVisible := True;
+  FColor := clDefault;
+  FWidth := 1;
+  FSpacing := 2;
+  FOnChange := AOnChange;
+end;
+
+procedure TLMXFocusLine.Assign(ASource: TPersistent);
+begin
+  if not (ASource is TLMXFocusLine) then
+  begin
+    inherited Assign(ASource);
+    Exit;
+  end;
+  FVisible := TLMXFocusLine(ASource).FVisible;
+  FColor := TLMXFocusLine(ASource).FColor;
+  FWidth := TLMXFocusLine(ASource).FWidth;
+  FSpacing := TLMXFocusLine(ASource).FSpacing;
+  FOnChange(Self);
+end;
+
+procedure TLMXFocusLine.SetVisible(AValue: Boolean);
+begin
+  FVisible := AValue;
+  FOnChange(Self);
+end;
+
+procedure TLMXFocusLine.SetColor(AValue: TColor);
+begin
+  FColor := AValue;
+  FOnChange(Self);
+end;
+
+procedure TLMXFocusLine.SetWidth(AValue: Integer);
+begin
+  FWidth := Max(AValue, 0);
+  FOnChange(Self);
+end;
+
+procedure TLMXFocusLine.SetSpacing(AValue: Integer);
+begin
+  FSpacing := Max(AValue, 0);
+  FOnChange(Self);
+end;
+
 { TLMXButton }
+
+destructor TLMXButton.Destroy;
+begin
+  inherited Destroy;
+  FFocusLine.Free;
+end;
+
+procedure TLMXButton.SetFocusLine(AValue: TLMXFocusLine);
+begin
+  FFocusLine.Assign(AValue);
+end;
+
+procedure TLMXButton.FocusLineChanged(ASender: TObject);
+begin
+  Invalidate;
+end;
 
 constructor TLMXButton.Create(AOwner: TComponent);
 begin
+  FFocusLine := TLMXFocusLine.Create(@FocusLineChanged);
   inherited Create(AOwner);
   SetBounds(0, 0, 96, 32);
 end;
@@ -147,9 +250,13 @@ begin
       Fill := LMXMix(Fill, $FFFFFFFF, 0.15);
   Letters := FontColor($FFFFFFFF);
   Style := TextFont;
-  ACanvas.FillRound(Shape, 6, Fill);
-  if (Host <> nil) and (Host.Focused = Self) then
-    ACanvas.StrokeRound(LMXInflate(Shape, -2, -2), 4, 1, Letters);
+  ACanvas.FillRound(Shape, ButtonRadius, Fill);
+  // Com um espaço grande demais, a linha não cabe no botão
+  if (Host <> nil) and (Host.Focused = Self) and FocusLine.Visible and (FocusLine.Width > 0)
+    and (Min(Width, Height) > 2 * (FocusLine.Spacing + FocusLine.Width)) then
+    ACanvas.StrokeRound(LMXInflate(Shape, -FocusLine.Spacing, -FocusLine.Spacing),
+      Max(ButtonRadius - FocusLine.Spacing, FocusLine.Width / 2), FocusLine.Width,
+      LMXColor(FocusLine.Color, Letters));
   ACanvas.DrawText(Caption, (Width - ACanvas.TextWidth(Caption, Style)) / 2,
     Baseline(ACanvas), Style, Letters);
 end;

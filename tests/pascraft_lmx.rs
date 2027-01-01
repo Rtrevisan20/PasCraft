@@ -574,7 +574,7 @@ fn changes_the_look_of_lmx_controls() {
     assert_eq!(prop(&window, "Font").kind, "group");
     let clean = window.lfm();
     let button = clean.split("object LMXButton1").nth(1).unwrap();
-    for unchanged in ["Color", "Font", "Opacity", "Visible", "Enabled", "Cursor", "ShowHint"] {
+    for unchanged in ["Color", "Font", "Opacity", "Visible", "Enabled", "Cursor", "ShowHint", "FocusLine"] {
         assert!(!button.contains(unchanged), "{button}");
     }
     set(&mut window, "Color", "$00302010");
@@ -591,6 +591,20 @@ fn changes_the_look_of_lmx_controls() {
     assert_eq!(pixel(&window, 48, 45), [0, 255, 0], "no designer ele continua à vista");
     set(&mut window, "Enabled", "False");
     assert_ne!(pixel(&window, 48, 45), [0, 255, 0], "apagado");
+
+    for (name, value) in [("Color", "clYellow"), ("Width", "2"), ("Spacing", "4"), ("Visible", "False")] {
+        set(&mut window, &format!("FocusLine.{name}"), value);
+    }
+    assert!(window.lfm().contains("FocusLine.Spacing = 4"), "{}", window.lfm());
+
+    window.add("TLMXDBGrid", 200.0, 180.0);
+    assert_ne!(pixel(&window, 215, 185), [0, 0, 128]);
+    for (name, value) in [("FixedColor", "clNavy"), ("TitleFont.Color", "clWhite"), ("AlternateColor", "clMoneyGreen")] {
+        set(&mut window, name, value);
+    }
+    assert_eq!(pixel(&window, 215, 185), [0, 0, 128], "os títulos mudam no designer");
+    assert_eq!(prop(&window, "AlternateRows").value, "True");
+    set(&mut window, "AlternateRows", "False");
 
     // Um painel por cima do botão, e depois por trás
     window.add("TLMXPanel", 300.0, 60.0);

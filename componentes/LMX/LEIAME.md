@@ -23,6 +23,11 @@ Como na LCL, no designer e no programa:
 - **`Cursor`**: com `crDefault`, é o do pai.
 - **`Hint`** aparece com `ShowHint` ligado no controle ou, pelo `ParentShowHint`, no formulário.
 
+## Botão e grade
+- **`FocusLine`**, no botão, é a linha por dentro de quem tem o foco: `Visible` liga e desliga, `Color` é a cor, `Width`, a espessura, e `Spacing`, o espaço até a borda.
+- **`AlternateRows`**, na grade, pinta linha sim, linha não, com a cor de `AlternateColor`. Escolher a cor já liga.
+- **`FixedColor`** é o fundo dos títulos das colunas, e **`TitleFont`**, a fonte deles.
+
 ## Como rodar
 ```
 sh componentes/LMX/baixar-skia.sh          # uma vez: a DLL do Skia, 13 MB, fora do Git

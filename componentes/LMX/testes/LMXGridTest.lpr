@@ -12,7 +12,7 @@ program LMXGridTest;
 
 uses
   Windows, Messages, SysUtils, Classes, Math, DB, FPImage, FPWritePNG, CraftDAC.DataSource, CraftDAC.DB,
-  CraftDAC.Driver, CraftDAC.MemTable, CraftDAC.Table, LMX.Canvas, LMX.Skia.Canvas, LMX.Controls, LMX.ExtCtrls, LMX.StdCtrls, LMX.Forms, LMX.DBGrids;
+  CraftDAC.Driver, CraftDAC.MemTable, CraftDAC.Table, LMX.Canvas, LMX.Graphics, LMX.Skia.Canvas, LMX.Controls, LMX.ExtCtrls, LMX.StdCtrls, LMX.Forms, LMX.DBGrids;
 
 const
   Grin = #$F0#$9F#$98#$80;
@@ -370,6 +370,91 @@ begin
   Table.Free;
   Paint;
   Check('sem a tabela', 0, Grid.ShownColumns);
+end;
+
+{ A cor no canto direito de uma linha, $RRGGBB. -1: o dos títulos }
+function RowColor(ARow: Integer): Integer;
+var
+  X, Y: Integer;
+begin
+  Paint;
+  X := Round((Grid.Left + 4) * Form.Scale);
+  Y := Round((Grid.Top + 5) * Form.Scale);
+  if ARow >= 0 then
+    Y := Round((Grid.Top + Header + ARow * Row + 3) * Form.Scale);
+  Result := (PDWord(Form.Bits) + Y * Form.PixelWidth + X)^ and $FFFFFF;
+end;
+
+procedure TestColors;
+var
+  I, Before, First: Integer;
+  Old: TDataSet;
+  Stream: TMemoryStream;
+  Other: TLMXDBGrid;
+begin
+  Old := Source.DataSet;
+  Source.DataSet := Query;
+  Query.Open;
+  Check('sem zebrado, as linhas são iguais', RowColor(1), RowColor(2));
+  Grid.AlternateColor := clYellow;
+  Check('escolher a cor liga o zebrado', Grid.AlternateRows);
+  Check('a segunda linha', $FFFF00, RowColor(1));
+  Check('e não a terceira', $FFFFFF, RowColor(2));
+  // Desce bem além da tela e volta um pouco: as linhas pares continuam amarelas
+  for I := 1 to 15 do
+    Wheel(-120);
+  for I := 1 to 3 do
+    Press(VK_UP);
+  Paint;
+  Before := 0;
+  First := 0;
+  for I := 0 to Grid.VisibleRows - 2 do
+    if (RowColor(I) <> $FFFF00) and (RowColor(I) <> $FFFFFF) then
+      First := I;
+  for I := 0 to Grid.VisibleRows - 2 do
+    if I <> First then
+      if Odd(Id + I - First) then
+        Inc(Before, Ord(RowColor(I) <> $FFFFFF))
+      else
+        Inc(Before, Ord(RowColor(I) <> $FFFF00));
+  Check('depois de rolar, as pares continuam com a cor', 0, Before);
+  Grid.AlternateRows := False;
+  Check('desligar o zebrado', $FFFFFF, RowColor(Ord(First = 0)));
+  Query.First;
+
+  Grid.FixedColor := clNavy;
+  Check('o fundo dos títulos', $000080, RowColor(-1));
+  Grid.TitleFont.Color := clWhite;
+  Check('a fonte dos títulos continua em negrito', Grid.TitleFont.Style = [fsBold]);
+  SavePng('grade-cores.png');
+
+  Stream := TMemoryStream.Create;
+  Other := TLMXDBGrid.Create(nil);
+  Grid.TitleFont.Style := [];
+  Grid.DataSource := nil;
+  Stream.WriteComponent(Grid);
+  Grid.DataSource := Source;
+  Stream.Position := 0;
+  Stream.ReadComponent(Other);
+  Check('gravar e ler as cores', (Other.AlternateColor = clYellow) and not Other.AlternateRows
+    and (Other.FixedColor = clNavy) and (Other.TitleFont.Color = clWhite) and (Other.TitleFont.Style = []));
+  Other.Free;
+  Stream.Free;
+
+  Before := Grid.VisibleRows;
+  Form.Font.Size := 18;
+  Check('com a fonte maior cabem menos linhas', Grid.VisibleRows < Before);
+  Press(VK_END, True);
+  Paint;
+  SavePng('grade-fonte.png');
+  Form.Font.Size := 0;
+  Check('e voltam com a de antes', Before, Grid.VisibleRows);
+  Grid.TitleFont.Reset;
+  Grid.FixedColor := clDefault;
+  Grid.AlternateColor := clDefault;
+  Grid.AlternateRows := False;
+  Query.Close;
+  Source.DataSet := Old;
 end;
 
 procedure TypeText(const AText: String);
@@ -769,6 +854,7 @@ begin
       TestText;
       CreateData;
       TestGrid;
+      TestColors;
       TestEditing;
       TestPostgreSQL;
       TestStream;

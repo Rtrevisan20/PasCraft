@@ -209,6 +209,8 @@ type
     procedure Paint(const ACanvas: ILMXCanvas); virtual;
     // O fundo é dele: a cor da fonte dos pais, feita para o fundo deles, não vale aqui
     function CoversParent: Boolean; virtual;
+    // A fonte com que ele escreve mudou, nele ou em um dos pais
+    procedure TextFontChanged; virtual;
     function Host: ILMXHost; virtual;
     property Caption: String read FCaption write SetCaption;
     property OnClick: TNotifyEvent read FOnClick write FOnClick;
@@ -854,6 +856,7 @@ begin
     DesignFont.Reset
   else
     DesignFont.Assign(AFont);
+  TextFontChanged;
   Canvas := LMXCreateSurface(ABits, AWidth, AHeight, AWidth * 4, 1);
   PaintChild(Self, Canvas);
 end;
@@ -900,6 +903,8 @@ begin
   FBaseWidth := -1;
   if FParent <> nil then
     FParent.FChildren.Add(Self);
+  if not (csDestroying in ComponentState) then
+    TextFontChanged;
   if FAlign <> alNone then
   begin
     if Old <> nil then
@@ -1062,6 +1067,7 @@ begin
       FFont.TakeStyle(LMXStyles(TextFont));
     FParentFont := False;
   end;
+  TextFontChanged;
   Invalidate;
 end;
 
@@ -1074,6 +1080,7 @@ begin
   else if not (csLoading in ComponentState) then
     FFont.TakeStyle(LMXStyles(TextFont));
   FParentFont := AValue;
+  TextFontChanged;
   Invalidate;
 end;
 
@@ -1105,6 +1112,14 @@ begin
     Result := LMXColor(DesignFont.Color, ADefault)
   else
     Result := ADefault;
+end;
+
+procedure TLMXControl.TextFontChanged;
+var
+  I: Integer;
+begin
+  for I := 0 to ChildCount - 1 do
+    Children[I].TextFontChanged;
 end;
 
 function TLMXControl.CoversParent: Boolean;

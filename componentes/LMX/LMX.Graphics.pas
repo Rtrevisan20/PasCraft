@@ -94,7 +94,7 @@ type
     FName: String;
     FHeight: Integer;
     FColor: TColor;
-    FStyle: TFontStyles;
+    FStyle, FUsualStyle: TFontStyles;
     FOnChange: TNotifyEvent;
     function GetSize: Integer;
     procedure SetSize(AValue: Integer);
@@ -103,9 +103,11 @@ type
     procedure SetColor(AValue: TColor);
     procedure SetStyle(AValue: TFontStyles);
     function IsNameStored: Boolean;
+    function IsStyleStored: Boolean;
     procedure Changed;
   public
-    constructor Create(AOnChange: TNotifyEvent);
+    // AStyle: o estilo de quem não escolheu outro
+    constructor Create(AOnChange: TNotifyEvent; AStyle: TFontStyles = []);
     // ASource pode ser também o TFont da LCL
     procedure Assign(ASource: TPersistent); override;
     // Volta a não ter nada escolhido, sem avisar
@@ -121,7 +123,7 @@ type
     property Name: String read FName write SetName stored IsNameStored;
     /// <summary>O tamanho em pontos. Zero: o do pai.</summary>
     property Size: Integer read GetSize write SetSize stored False;
-    property Style: TFontStyles read FStyle write SetStyle default [];
+    property Style: TFontStyles read FStyle write SetStyle stored IsStyleStored;
   end;
 
 function RGBToColor(ARed, AGreen, ABlue: Byte): TColor;
@@ -275,9 +277,10 @@ end;
 
 { TLMXFont }
 
-constructor TLMXFont.Create(AOnChange: TNotifyEvent);
+constructor TLMXFont.Create(AOnChange: TNotifyEvent; AStyle: TFontStyles);
 begin
   inherited Create;
+  FUsualStyle := AStyle;
   Reset;
   FOnChange := AOnChange;
 end;
@@ -287,7 +290,7 @@ begin
   FName := DefaultName;
   FHeight := 0;
   FColor := clDefault;
-  FStyle := [];
+  FStyle := FUsualStyle;
 end;
 
 procedure TLMXFont.Assign(ASource: TPersistent);
@@ -339,6 +342,11 @@ end;
 function TLMXFont.IsNameStored: Boolean;
 begin
   Result := (FName <> '') and not SameText(FName, DefaultName);
+end;
+
+function TLMXFont.IsStyleStored: Boolean;
+begin
+  Result := FStyle <> FUsualStyle;
 end;
 
 function TLMXFont.GetSize: Integer;

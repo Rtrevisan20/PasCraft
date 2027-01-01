@@ -148,6 +148,33 @@ begin
   Name.Color := clDefault;
 end;
 
+procedure TestFocusLine;
+var
+  Y: Integer;
+begin
+  Form.FocusControl(First);
+  Mouse(WM_MOUSEMOVE, 5, 5);
+  Y := First.Top + First.Height div 2;
+  First.Caption := '';
+  CheckPixel('a linha do foco, como sempre foi', First.Left + 2, Y, $FFFFFF);
+  First.FocusLine.Color := clRed;
+  First.FocusLine.Width := 3;
+  First.FocusLine.Spacing := 5;
+  CheckPixel('o espaço até a linha', First.Left + 3, Y, $2C6AA0);
+  CheckPixel('a cor dela', First.Left + 6, Y, $FF0000);
+  CheckPixel('e a espessura', First.Left + 9, Y, $2C6AA0);
+  First.FocusLine.Spacing := 0;
+  CheckPixel('encostada na borda', First.Left + 1, Y, $FF0000);
+  First.FocusLine.Spacing := 90;
+  CheckPixel('a que não cabe não aparece', First.Left + 20, Y, $2C6AA0);
+  First.FocusLine.Spacing := 5;
+  First.FocusLine.Visible := False;
+  CheckPixel('desligada', First.Left + 6, Y, $2C6AA0);
+  First.FocusLine.Visible := True;
+  Form.FocusControl(Edit);
+  CheckPixel('sem o foco, nenhuma', First.Left + 6, Y, $2C6AA0);
+end;
+
 procedure TestFonts;
 var
   Plain, Bold: Integer;
@@ -349,7 +376,8 @@ begin
   ObjectBinaryToText(Stream, Text);
   SetString(Source, PChar(Text.Memory), Text.Size);
   Check('o que não foi mudado não é gravado', (Pos('Color', Source) = 0) and (Pos('Font', Source) = 0)
-    and (Pos('Opacity', Source) = 0) and (Pos('Hint', Source) = 0) and (Pos('Enabled', Source) = 0), Source);
+    and (Pos('Opacity', Source) = 0) and (Pos('Hint', Source) = 0) and (Pos('Enabled', Source) = 0)
+    and (Pos('FocusLine', Source) = 0), Source);
   Saved.Color := clRed;
   Saved.Font.Size := 12;
   Saved.Font.Style := [LMX.Graphics.fsBold];
@@ -404,6 +432,7 @@ begin
   Second.OnClick := @Clicks.Click;
   Form.Show;
   TestColors;
+  TestFocusLine;
   TestFonts;
   TestOpacity;
   TestEnabled;
