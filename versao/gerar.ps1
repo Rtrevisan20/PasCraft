@@ -45,7 +45,7 @@ try {
     # O LMX, para os projetos só dele. A DLL do Skia não está no Git
     if (-not (Test-Path 'lmx\libSkiaSharp.dll')) { throw 'Falta a DLL do Skia. Rode: sh lmx/baixar-skia.sh' }
     New-Item -ItemType Directory "$files\lmx" | Out-Null
-    Copy-Item 'lmx\LMX.lpk', 'lmx\libSkiaSharp.dll', 'lmx\libSkiaSharp.LICENSE.txt' "$files\lmx"
+    Copy-Item 'lmx\LMX.lpk', 'lmx\libSkiaSharp.dll', 'lmx\libSkiaSharp.LICENSE.txt', 'lmx\LICENSE' "$files\lmx"
     Get-ChildItem 'lmx\Lmx*.pas' | Where-Object Name -NE 'LmxDemoForm.pas' | Copy-Item -Destination "$files\lmx"
 
     if (-not (Test-Path 'target\fpc32')) { & "$PSScriptRoot\montar-fpc32.ps1" -Fpc "$Lazarus\fpc\3.2.4\bin\x86_64-win64" }

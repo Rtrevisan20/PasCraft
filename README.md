@@ -70,6 +70,9 @@ Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, mont
 | F5, F4 | Ponto de parada, continuar até o cursor |
 | F8, F7, Shift+F8 | Próxima linha, entrar na rotina, sair dela |
 | F12 | Alternar entre código e formulário |
+| Parar o mouse em um nome | Ver a declaração, o comentário ou `<summary>` escrito acima dela e onde ela está |
+| Selecionar linhas e clicar no ícone da margem | Editar juntos os nomes iguais da seleção |
+| Ctrl+K e um número, Ctrl e o número | Pôr um bookmark de 0 a 9, ir até ele |
 | Ctrl+Shift+F12 | Mostrar só o editor, e trazer os painéis de volta |
 | Botão direito no código | Recortar, copiar, colar, ordenar linhas, alinhar os `:=`, procurar |
 | Arrastar uma aba | Mudar a ordem dos arquivos abertos |
@@ -101,8 +104,8 @@ Clicar em um erro leva até a linha. No designer:
 
 ## Novo projeto
 
-**Arquivo > Novo projeto** pergunta o tipo, o nome e o local: um aplicativo com janelas ou um programa
-de console, por enquanto só para Windows. O projeto ganha uma pasta com o nome dele e o ícone do
+**Arquivo > Novo projeto** pergunta o tipo, o nome e o local: um aplicativo com janelas da LCL ou do
+[LMX](#lmx), ou um programa de console, por enquanto só para Windows. O projeto ganha uma pasta com o nome dele e o ícone do
 PasCraft, que pode ser trocado nas opções.
 
 Também dá para criar o que estende a própria IDE:
@@ -262,6 +265,30 @@ o designer continua como estava. Nada é escrito na pasta do Lazarus nem na do p
 Na aba **Plugins** entram programas que acrescentam comandos à IDE. Podem ser escritos em Pascal:
 veja [plugins/LEIAME.md](plugins/LEIAME.md).
 
+### Banco de dados: CraftDAC
+
+O [CraftDAC](componentes/CraftDAC) já vem instalado, na página de mesmo nome da paleta. Trabalha com
+SQLite, PostgreSQL, Firebird, MySQL e MariaDB, em programas da LCL e do LMX:
+
+- `TCDConnection` e `TCDQuery`: a conexão e as consultas, com transações, parâmetros na chamada e aviso
+  quando outra pessoa mudou o mesmo registro.
+- `TCDTable`: abre uma tabela pelo nome, sem SQL.
+- `TCDMemTable`: uma tabela na memória, que grava no banco só o que mudou, também um pedido com os itens.
+- `TCDScript`: executa um arquivo `.sql` inteiro. `TCDMonitor`: mostra os comandos, os valores e o tempo.
+
+Um **data module**, no botão **+ Novo**, guarda a conexão e as consultas para vários formulários. Pare o
+mouse em um nome do CraftDAC para ver o que ele faz. O SQLite usa a
+DLL que já vem com o Windows.
+
+As DLLs dos outros bancos não vêm junto. Guarde as de 64 bits uma vez em
+`%LOCALAPPDATA%\PasCraft\clientes`, nas pastas `postgresql`, `firebird` e `mariadb`, e a IDE as copia
+para o lado dos programas que as usam. As de 32 bits vão em pastas com `-32` no fim, como `firebird-32`.
+
+### LMX
+
+O [LMX](lmx/LEIAME.md) é um framework visual próprio, desenhado pelo Skia e sem a LCL. É um protótipo,
+com poucos controles: painel, rótulo, campo de texto e botão. Só faz programas de 64 bits.
+
 ### Componentes personalizáveis
 
 O pacote [componentes/PasCraftUI.lpk](componentes/PasCraftUI.lpk) traz um botão e um painel com
@@ -280,8 +307,8 @@ elas. Funciona no PasCraft e no Lazarus. É um protótipo: as propriedades ainda
 
 - O depurador mostra campos e variáveis, mas não chama funções. Uma propriedade aparece quando o
   campo dela tem o mesmo nome com F, como `FCaption`.
-- Um formulário com componentes de um pacote que não está instalado não abre, mas o código
-  continua editável e o `.lfm` não é alterado.
+- Um formulário com componentes de um pacote que não está instalado não abre. A IDE avisa ao abrir o
+  projeto e oferece instalar ou remover; sem escolher, o `.lfm` não é alterado.
 - Os pacotes trazem os componentes, e não os menus e janelas que acrescentam ao Lazarus.
 - Um formulário herdado mostra o que vem do formulário de origem e grava só as diferenças. Os
   frames ainda não abrem no designer.
@@ -290,7 +317,7 @@ elas. Funciona no PasCraft e no Lazarus. É um protótipo: as propriedades ainda
 
 ## Licença
 
-GPL-3.0 ou posterior. As pastas `host`, `plugins` e `componentes` usam a licença MIT, para aceitar componentes
-e plugins comerciais.
+GPL-3.0 ou posterior. As pastas `host`, `plugins`, `componentes` e `lmx` usam a licença MIT, para aceitar
+componentes, plugins e programas comerciais.
 Os programas criados com a IDE pertencem a quem os fez.
 As fontes JetBrains Mono e IBM Plex Sans, em `assets`, usam a licença SIL OFL 1.1.

@@ -36,6 +36,8 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
 - 32-bit and 64-bit programs, in Debug and Release, each in its own folder like in Delphi.
 - Project groups with several programs, saved in the `.lpg` format of Lazarus, and a right-click menu on
   each project to compile, build, clean, reorder and more.
+- CraftDAC, database components for SQLite, PostgreSQL, Firebird, MySQL and MariaDB, and data modules.
+- LMX, an early prototype of a visual framework drawn with Skia, without the LCL.
 - Component packages (`.lpk`) and plugins, which can be written in Pascal.
 - Themes, colors, fonts and keyboard shortcuts, in Delphi, Lazarus or VS Code style.
 
@@ -46,6 +48,6 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
 
 ## License
 
-GPL-3.0-or-later. The `host`, `plugins` and `componentes` folders are MIT, so commercial
+GPL-3.0-or-later. The `host`, `plugins`, `componentes` and `lmx` folders are MIT, so commercial
 components and plugins are welcome. The programs you create belong to you.
 The JetBrains Mono and IBM Plex Sans fonts in `assets` are under the SIL OFL 1.1.

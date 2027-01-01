@@ -33,4 +33,5 @@ sh lmx/compilar.sh LmxDemo     # e LmxBench, LmxTest, LmxSharp
 - Sem leitor de tela, sem posição da janela de composição (chinês, japonês) e sem escrita da direita para a esquerda.
 
 ## Licenças
+O LMX: MIT, em `LICENSE`.
 SkiaSharp: MIT. Skia: BSD de 3 cláusulas. Os textos estão em `libSkiaSharp.LICENSE.txt`, que a IDE copia junto com a DLL e tem que acompanhar o programa.
