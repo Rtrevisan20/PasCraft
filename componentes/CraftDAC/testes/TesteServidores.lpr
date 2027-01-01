@@ -54,6 +54,7 @@ type
     procedure NestedTransactions;
     procedure ClosingUndoesTheTransaction;
     procedure EditsAndGetsTheKey;
+    procedure SavesOnlyWhatChanged;
     procedure AllOrNothing;
     procedure ConflictsAreFound;
     procedure DeletedByOther;
@@ -89,6 +90,7 @@ type
     procedure Kill; override;
   published
     procedure OpenQueriesShareOneConnection;
+    procedure ColumnsTheDatabaseFills;
   end;
 
   { TFirebirdTest }
@@ -846,6 +848,37 @@ begin
   AssertEquals(0, Q.ChangeCount);
 end;
 
+procedure TServerTest.SavesOnlyWhatChanged;
+begin
+  C.Execute('create table pc_misto (id integer not null primary key, nome varchar(20), '
+    + 'valor numeric(10,2), quando timestamp)');
+  C.Execute('insert into pc_misto values (1, ''um'', 1.5, ''2026-01-31 10:20:30'')');
+  Q.DetectConflicts := False;
+  Q.SQL.Text := 'select * from pc_misto';
+  Q.Open;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'dois';
+  Other.Execute('update pc_misto set valor = 9 where id = 1');
+  Q.Post;
+  AssertEquals('dois', Value('select nome from pc_misto'));
+  AssertEquals('o campo que não mudei fica como o outro gravou', '9',
+    Copy(Value('select valor from pc_misto'), 1, 1));
+  // Gravar o mesmo valor não é um erro
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'dois';
+  Q.Post;
+  Q.Edit;
+  Q.FieldByName('nome').Clear;
+  Q.FieldByName('valor').AsFloat := 2.25;
+  Q.Post;
+  AssertEquals('1', Value('select count(*) from pc_misto where nome is null and valor = 2.25'));
+  Q.Edit;
+  Q.FieldByName('id').AsInteger := 7;
+  Q.Post;
+  AssertEquals('a chave também muda', '7', Value('select id from pc_misto'));
+  AssertEquals(0, Q.ChangeCount);
+end;
+
 procedure TServerTest.AllOrNothing;
 begin
   OpenCities;
@@ -1132,6 +1165,62 @@ end;
 class function TPostgreSQLTest.MixedColumns: String;
 begin
   Result := 'g bigint, f double precision, n numeric(10,2), d date, dt timestamp, h time, t text, x bytea, v varchar(20)';
+end;
+
+{ A chave "generated always" e a coluna calculada não aceitam nem o valor que já têm }
+procedure TPostgreSQLTest.ColumnsTheDatabaseFills;
+begin
+  C.Execute('create table pc_misto (id integer generated always as identity primary key, '
+    + 'nome varchar(20), obs text, maiusculo text generated always as (upper(nome)) stored)');
+  C.Execute('insert into pc_misto (nome, obs) values (''um'', ''antes'')');
+  Q.SQL.Text := 'select * from pc_misto order by id';
+  Q.Open;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'dois';
+  Q.Post;
+  AssertEquals('DOIS', Value('select maiusculo from pc_misto'));
+  AssertEquals('a linha mostra o que o banco preencheu', 'DOIS', Q.FieldByName('maiusculo').AsString);
+  Q.Edit;
+  Q.FieldByName('obs').AsString := 'depois';
+  Q.Post;
+  AssertEquals('depois', Value('select obs from pc_misto'));
+  Q.Append;
+  Q.FieldByName('nome').AsString := 'novo';
+  Q.Post;
+  AssertEquals('a chave veio do banco', 2, Q.FieldByName('id').AsInteger);
+  AssertEquals('NOVO', Q.FieldByName('maiusculo').AsString);
+  // Um erro no meio não deixa nada do que o banco preencheu antes dele
+  Q.CachedUpdates := True;
+  Q.First;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'volta';
+  Q.Post;
+  Q.Next;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := StringOfChar('x', 20);
+  Q.Post;
+  Other.Execute('alter table pc_misto add check (length(nome) < 15)');
+  try
+    Q.ApplyUpdates;
+    Fail('devia falhar');
+  except
+    on E: ECDDatabaseError do;
+  end;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'cabe';
+  Q.Post;
+  Q.ApplyUpdates;
+  AssertEquals('CABE', Q.FieldByName('maiusculo').AsString);
+  Q.First;
+  AssertEquals('VOLTA', Q.FieldByName('maiusculo').AsString);
+  Q.Last;
+  Q.CachedUpdates := False;
+  Q.Edit;
+  Q.FieldByName('nome').AsString := 'mudado';
+  Q.Post;
+  AssertEquals('MUDADO', Value('select maiusculo from pc_misto where id = 2'));
+  Q.Delete;
+  AssertEquals('1', Value('select count(*) from pc_misto'));
 end;
 
 procedure TPostgreSQLTest.Kill;

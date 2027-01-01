@@ -44,6 +44,12 @@ type
   /// Post já grava no banco, ou só em ApplyUpdates com CachedUpdates ligado.</summary>
   TCDQuery = class(TSQLQuery, ICDChangeTarget)
   private
+    type
+      TCDFilledField = record
+        Field: TField;
+        Value: Variant;
+      end;
+    var
     FCachedUpdates, FDetectConflicts, FSaved, FWantActive: Boolean;
     FMarkedKey: TStringArray; // os campos do formulário que MarkKey pôs como chave
     {$IF FPC_FULLVERSION < 30204}
@@ -52,6 +58,13 @@ type
     FConnection: TCDConnection;
     // As chaves que o banco deu nesta gravação
     FGenerated: array of Variant;
+    // Os campos a gravar mesmo sem eu ter mudado, depois de um conflito
+    FOverwrite: TFPList;
+    // O que o banco preencheu em cada mudança desta gravação, na ordem delas
+    FFilled: array of array of TCDFilledField;
+    FFilledAt: Integer;
+    FReader: TCDQuery;
+    FNoReadBack: Boolean; // quem grava já lê o registro de novo
     FOnConflict: TCDConflictEvent;
     // A chave que o banco preenche sozinho: um só campo, inteiro
     function KeyField: TField;
@@ -61,6 +74,9 @@ type
     // As consultas que o SQLdb cria para gravar são desta classe, mas não têm Connection
     function IsInternal: Boolean;
     procedure TakeTheirs(ACurrent: TDataSet);
+    function OpenRow(ARow: TCDQuery; AOriginal, ALock: Boolean): Boolean;
+    procedure ReadBack;
+    procedure ShowFilled;
     procedure Bind;
     procedure AskConflict(const ADifferences: TCDFieldConflicts; ADeleted: Boolean; AKind: TUpdateKind;
       out AAction: TCDConflictAction);
@@ -89,6 +105,7 @@ type
     function GetActive: Boolean;
     function GetMasterSource: TDataSource;
     procedure SaveRecord(UpdateKind: TUpdateKind);
+    function SkipUnchanged(out ASkipped: TFPList): Boolean;
     procedure SetMasterSource(AValue: TDataSource);
     procedure DoAfterDelete; override;
     procedure DoAfterOpen; override;
@@ -103,6 +120,9 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    {$IF FPC_FULLVERSION < 30204}
+    function CreateBlobStream(Field: TField; Mode: TBlobStreamMode): TStream; override;
+    {$ENDIF}
     /// <summary>Abre a consulta com este SQL, que passa a ser o do componente.</summary>
     procedure Open(const ASQL: String); overload;
     /// <summary>Abre a consulta com este SQL e os valores dos parâmetros: Open('select * from x
@@ -304,6 +324,7 @@ implementation
 
 constructor TCDQuery.Create(AOwner: TComponent);
 begin
+  FOverwrite := TFPList.Create;
   inherited Create(AOwner);
   // Traz tudo de uma vez e continua aberta depois do Commit, para não prender o banco
   PacketRecords := -1;
@@ -315,7 +336,19 @@ destructor TCDQuery.Destroy;
 begin
   SetConnection(nil);
   inherited Destroy;
+  FOverwrite.Free;
 end;
+
+{$IF FPC_FULLVERSION < 30204}
+{ O FPC 3.2.2 não deixa passar para um texto longo o valor que veio do banco }
+function TCDQuery.CreateBlobStream(Field: TField; Mode: TBlobStreamMode): TStream;
+begin
+  if (Mode = bmWrite) and (State = dsRefreshFields) then
+    Result := TBufBlobStream.Create(Field as TBlobField, Mode)
+  else
+    Result := inherited CreateBlobStream(Field, Mode);
+end;
+{$ENDIF}
 
 procedure TCDQuery.Bind;
 begin
@@ -723,6 +756,8 @@ begin
   if ChangeCount = 0 then
     Exit;
   FGenerated := nil;
+  FFilled := nil;
+  FFilledAt := 0;
   FConnection.StartTransaction;
   // A lista de mudanças só pode ser limpa depois do Commit
   ManualMergeChangeLog := True;
@@ -762,6 +797,8 @@ begin
     FSaved := False;
     ManualMergeChangeLog := False;
     FGenerated := nil;
+    FFilled := nil;
+    FreeAndNil(FReader);
   end;
   // A chave que o banco deu e o valor que outra pessoa gravou mudaram sem a tela saber
   DataEvent(deDataSetChange, 0);
@@ -772,6 +809,7 @@ function TCDQuery.ApplyRecUpdateEx(UpdateKind: TUpdateKind): TApplyRecUpdateResu
 begin
   if FSaved then
   begin
+    ShowFilled;
     Result := Default(TApplyRecUpdateResult);
     Result.Response := rrApply;
     Exit;
@@ -794,7 +832,10 @@ type
 procedure TCDQuery.ApplyRecUpdate(UpdateKind: TUpdateKind);
 begin
   if FSaved then
+  begin
+    ShowFilled;
     Exit;
+  end;
   SaveRecord(UpdateKind);
   raise ECDSaved.Create('Registro gravado');
 end;
@@ -831,15 +872,77 @@ begin
     end;
 end;
 
+{ O campo tem o mesmo valor de antes. Na dúvida responde que não: uma mudança não pode se perder }
+function Unchanged(AField: TField): Boolean;
+var
+  Old, New: Variant;
+begin
+  if AField.IsNull or VarIsNull(AField.OldValue) then
+    Exit(AField.IsNull and VarIsNull(AField.OldValue));
+  Old := AField.OldValue;
+  New := AField.Value;
+  if VarIsArray(Old) or VarIsArray(New) then
+    Exit(False);
+  // Como texto, uma data perde os milésimos, e um número, as últimas casas
+  if (VarType(Old) in [varDate, varDouble, varSingle]) and (VarType(New) = VarType(Old)) then
+    Exit(Double(Old) = Double(New));
+  Result := VarToStr(Old) = VarToStr(New);
+end;
+
+{ Deixa de fora do UPDATE os campos que não mudaram. O SQLdb gravaria todos: o banco recusa até o
+  mesmo valor em uma coluna que só ele preenche, e a mudança de outra pessoa seria desfeita.
+  Falso: nada mudou }
+function TCDQuery.SkipUnchanged(out ASkipped: TFPList): Boolean;
+var
+  F: TField;
+  I: Integer;
+begin
+  Result := False;
+  ASkipped := TFPList.Create;
+  for I := 0 to Fields.Count - 1 do
+  begin
+    F := Fields[I];
+    if not (pfInUpdate in F.ProviderFlags) or F.ReadOnly then
+      Continue;
+    if (FOverwrite.IndexOf(F) < 0) and Unchanged(F) then
+    begin
+      ASkipped.Add(F);
+      F.ProviderFlags := F.ProviderFlags - [pfInUpdate];
+    end
+    else
+      Result := True;
+  end;
+end;
+
 procedure TCDQuery.SaveRecord(UpdateKind: TUpdateKind);
 var
   Generated: Boolean;
+  I: Integer;
   Key: TField;
   Saved: TDataSetState;
+  Skipped: TFPList;
 begin
   try
+    SetLength(FFilled, Length(FFilled) + 1);
+    FOverwrite.Clear;
     if (UpdateKind <> ukInsert) and not CheckConflict(UpdateKind) then
       Exit;
+    // Um UPDATE escrito à mão recebe todos os campos
+    if (UpdateKind = ukModify) and (Trim(UpdateSQL.Text) = '') then
+    begin
+      try
+        if SkipUnchanged(Skipped) then
+        begin
+          inherited ApplyRecUpdate(UpdateKind);
+          ReadBack;
+        end;
+      finally
+        for I := 0 to Skipped.Count - 1 do
+          TField(Skipped[I]).ProviderFlags := TField(Skipped[I]).ProviderFlags + [pfInUpdate];
+        Skipped.Free;
+      end;
+      Exit;
+    end;
     Key := KeyField;
     Generated := (UpdateKind = ukInsert) and (Key <> nil) and Key.IsNull;
     // O SQLdb já busca sozinho a chave de um ftAutoInc; nos outros, ela vem com o próprio INSERT
@@ -862,6 +965,8 @@ begin
         RestoreState(Saved);
       end;
     end;
+    if (UpdateKind = ukInsert) and (Trim(InsertSQL.Text) = '') then
+      ReadBack;
   except
     on E: ECDDatabaseError do
       raise;
@@ -1163,6 +1268,7 @@ begin
         raise ECDDatabaseError.Create(ekOption, 'O SQL de ' + Name + ' não é de uma tabela só. Para '
           + 'gravar, use um TCDQuery com um SELECT só da tabela que muda', 0, '', SQL.Text);
       Row.Connection := FConnection;
+      Row.FNoReadBack := True;
       Prepare;
       for Change in AChanges.Items do
       begin
@@ -1184,20 +1290,13 @@ begin
   end;
 end;
 
-function TCDQuery.CheckConflict(AKind: TUpdateKind): Boolean;
+{ Abre em ARow o registro atual como está no banco, pela chave de antes ou pela de agora.
+  Falso: a consulta não traz a chave }
+function TCDQuery.OpenRow(ARow: TCDQuery; AOriginal, ALock: Boolean): Boolean;
 var
-  Action: TCDConflictAction;
-  Current: TCDQuery;
-  F, Theirs: TField;
-  Differences: TCDFieldConflicts;
   I: Integer;
-  Where: String;
+  Text, Where: String;
 begin
-  Result := True;
-  // Com o comando escrito à mão, quem confere é ele
-  if ((AKind = ukModify) and (Trim(UpdateSQL.Text) <> ''))
-    or ((AKind = ukDelete) and (Trim(DeleteSQL.Text) <> '')) then
-    Exit;
   Where := '';
   for I := 0 to Fields.Count - 1 do
     if pfInKey in Fields[I].ProviderFlags then
@@ -1206,23 +1305,101 @@ begin
         Where := Where + ' and ';
       Where := Where + FConnection.QuoteName(Fields[I].FieldName) + ' = :K' + IntToStr(I);
     end;
-  if Where = '' then
-    raise ECDDatabaseError.Create(ekOption, 'A consulta não traz a chave primária de ' + TableName
-      + ', e sem ela a mudança poderia atingir outros registros. Ponha a chave no SQL e, se há '
-      + 'campos no formulário, adicione o dela');
+  Result := Where <> '';
+  if not Result then
+    Exit;
+  Text := 'select * from ' + TableName + ' where ' + Where;
+  if ALock then
+    Text := Text + FConnection.FDriver.LockClause;
+  ARow.Close;
+  // Com o mesmo SQL, continua preparada
+  if ARow.SQL.Text <> Text then
+  begin
+    ARow.Connection := FConnection;
+    ARow.SQL.Text := Text;
+  end;
+  for I := 0 to Fields.Count - 1 do
+    if pfInKey in Fields[I].ProviderFlags then
+    begin
+      ARow.ParamByName('K' + IntToStr(I)).DataType := Fields[I].DataType;
+      if AOriginal then
+        ARow.ParamByName('K' + IntToStr(I)).Value := Fields[I].OldValue
+      else
+        ARow.ParamByName('K' + IntToStr(I)).Value := Fields[I].Value;
+    end;
+  ARow.Open;
+end;
 
+{ Guarda o que o banco preencheu ou arredondou no registro que acabou de ser gravado. Sem isso, a
+  próxima mudança nele pareceria um conflito com outra pessoa }
+procedure TCDQuery.ReadBack;
+var
+  I, Row: Integer;
+  Saved: TDataSetState;
+  Theirs: TField;
+begin
+  if FNoReadBack or (TableName = '') then
+    Exit;
+  if FReader = nil then
+    FReader := TCDQuery.Create(nil);
+  Row := High(FFilled);
+  // Uma chave que o banco acabou de dar só está no registro, e ainda não na tela
+  Saved := SetTempState(dsRefreshFields);
+  try
+    if not OpenRow(FReader, False, False) or (FReader.RecordCount <> 1) then
+      Exit;
+    for I := 0 to Fields.Count - 1 do
+    begin
+      Theirs := FReader.FindField(Fields[I].FieldName);
+      if (Fields[I].FieldKind <> fkData) or (Theirs = nil) or SameValue(Theirs, Fields[I].Value) then
+        Continue;
+      SetLength(FFilled[Row], Length(FFilled[Row]) + 1);
+      FFilled[Row][High(FFilled[Row])].Field := Fields[I];
+      FFilled[Row][High(FFilled[Row])].Value := Theirs.Value;
+    end;
+  finally
+    RestoreState(Saved);
+  end;
+end;
+
+{ Depois do Commit, passa para o registro o que ReadBack guardou }
+procedure TCDQuery.ShowFilled;
+var
+  I: Integer;
+  Saved: TDataSetState;
+begin
+  if (FFilledAt <= High(FFilled)) and (FFilled[FFilledAt] <> nil) then
+  begin
+    Saved := SetTempState(dsRefreshFields);
+    try
+      for I := 0 to High(FFilled[FFilledAt]) do
+        FFilled[FFilledAt][I].Field.Value := FFilled[FFilledAt][I].Value;
+    finally
+      RestoreState(Saved);
+    end;
+  end;
+  Inc(FFilledAt);
+end;
+
+function TCDQuery.CheckConflict(AKind: TUpdateKind): Boolean;
+var
+  Action: TCDConflictAction;
+  Current: TCDQuery;
+  F, Theirs: TField;
+  Differences: TCDFieldConflicts;
+  I: Integer;
+begin
+  Result := True;
+  // Com o comando escrito à mão, quem confere é ele
+  if ((AKind = ukModify) and (Trim(UpdateSQL.Text) <> ''))
+    or ((AKind = ukDelete) and (Trim(DeleteSQL.Text) <> '')) then
+    Exit;
   Current := TCDQuery.Create(nil);
   try
-    Current.Connection := FConnection;
-    Current.SQL.Text := 'select * from ' + TableName + ' where ' + Where
-      + FConnection.FDriver.LockClause;
-    for I := 0 to Fields.Count - 1 do
-      if pfInKey in Fields[I].ProviderFlags then
-      begin
-        Current.ParamByName('K' + IntToStr(I)).DataType := Fields[I].DataType;
-        Current.ParamByName('K' + IntToStr(I)).Value := Fields[I].OldValue;
-      end;
-    Current.Open;
+    if not OpenRow(Current, True, True) then
+      raise ECDDatabaseError.Create(ekOption, 'A consulta não traz a chave primária de ' + TableName
+        + ', e sem ela a mudança poderia atingir outros registros. Ponha a chave no SQL e, se há '
+        + 'campos no formulário, adicione o dela');
     if Current.RecordCount > 1 then
       raise ECDDatabaseError.Create(ekOption, 'A consulta traz só uma parte da chave primária de '
         + TableName + ', e a mudança atingiria ' + IntToStr(Current.RecordCount) + ' registros');
@@ -1253,6 +1430,9 @@ begin
 
     AskConflict(Differences, Current.RecordCount = 0, AKind, Action);
     Result := (Action = caKeepMine) and (Current.RecordCount > 0);
+    // Gravar por cima vale também para o que só a outra pessoa mudou
+    for I := 0 to High(Differences) do
+      FOverwrite.Add(FieldByName(Differences[I].FieldName));
     if (Action = caKeepTheirs) and (AKind = ukModify) then
       TakeTheirs(Current);
   finally
