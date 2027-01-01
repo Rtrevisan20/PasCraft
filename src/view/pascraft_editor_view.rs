@@ -12,8 +12,8 @@ use super::pascraft_completion_view::PasCraftCompletionView;
 use crate::model::pascraft_call::ASSIGN;
 use super::pascraft_edit_menu as menu;
 use super::pascraft_icons::{self as icons, Tool};
-use super::{pascraft_minimap_view as minimap, pascraft_theme as theme};
-use crate::controller::pascraft_assistant::Question;
+use super::{pascraft_minimap_view as minimap, pascraft_name_view as name_view, pascraft_theme as theme};
+use crate::controller::pascraft_assistant::{FoundInfo, Question};
 use crate::controller::pascraft_workspace::{Command, Document};
 use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_blocks::{Blocks, JumpKind};
@@ -52,6 +52,8 @@ pub struct EditorMarks<'a> {
     pub templates: &'a [Template],
     /// As units que resolvem os erros.
     pub fixes: &'a [Fix],
+    /// O que se sabe do último nome em que o mouse parou.
+    pub info: Option<&'a FoundInfo>,
 }
 
 /// As units que resolvem o erro que está nesta posição.
@@ -164,6 +166,11 @@ pub struct PasCraftEditorView {
     marking: bool,
     /// O número já foi usado, mas o texto dele ainda vai chegar.
     skip_text: bool,
+    /// O nome sobre o qual já se perguntou: a revisão do texto e onde ele começa.
+    asked: Option<(u64, u64, Pos)>,
+    /// O mouse estava aqui quando a pessoa usou o teclado, um botão ou a roda: só vale parar em um
+    /// nome depois de mexer nele.
+    resting: Option<Pos2>,
 }
 
 /// O número de uma tecla, também no teclado numérico.
@@ -211,6 +218,9 @@ fn byte_at(galley: &Galley, line: &str, x: f32) -> usize {
     let index: usize = galley.cursor_from_pos(vec2(x.max(0.0), 1.0)).index.into();
     line.char_indices().nth(index).map_or(line.len(), |(byte, _)| byte)
 }
+
+/// Quanto tempo o mouse fica parado em um nome antes de aparecer o que ele é, em segundos.
+const NAME_DELAY: f32 = 0.5;
 
 /// O estado das cores no começo de uma linha.
 pub fn state_at(document: &mut Document, index: usize) -> State {
@@ -494,7 +504,7 @@ impl PasCraftEditorView {
                     response.clone().on_hover_text_at_pointer(text);
                 }
                 if !response.hover_pos().is_some_and(in_gutter) {
-                    self.hover(ui, &response, document, text, row, marks);
+                    self.hover(ui, &response, document, text, row, marks, options.name_info);
                 }
 
                 let (x, at) = self.place(ui, document, document.buffer.cursor());
@@ -564,7 +574,9 @@ impl PasCraftEditorView {
         text: Pos2,
         row: f32,
         marks: &EditorMarks,
+        name_info: bool,
     ) {
+        let asked = self.asked.take();
         let Some(pointer) = response.hover_pos() else { return };
         let at = ((pointer.y - text.y) / row).max(0.0) as usize;
         if at >= self.rows.total() {
@@ -598,6 +610,59 @@ impl PasCraftEditorView {
         }
         if !here.is_empty() {
             response.clone().on_hover_text_at_pointer(here.join("\n"));
+        } else if name_info && near && document.language == Language::Pascal {
+            self.explain(ui, document, text, row, Pos::new(line, byte), pointer, marks.info, asked);
+        }
+    }
+
+    /// A declaração do nome em que o mouse parou.
+    #[allow(clippy::too_many_arguments)]
+    fn explain(
+        &mut self,
+        ui: &Ui,
+        document: &Document,
+        text: Pos2,
+        row: f32,
+        pos: Pos,
+        pointer: Pos2,
+        found: Option<&FoundInfo>,
+        asked: Option<(u64, u64, Pos)>,
+    ) {
+        let (busy, still) = ui.input(|i| {
+            let used = |e: &Event| matches!(e, Event::Key { .. } | Event::Text(_) | Event::MouseWheel { .. });
+            (i.pointer.any_down() || i.events.iter().any(used), i.pointer.time_since_last_movement())
+        });
+        if busy {
+            self.resting = Some(pointer);
+        }
+        if self.resting == Some(pointer) || self.completion.is_some() || egui::Popup::is_any_open(ui.ctx()) {
+            return;
+        }
+        self.resting = None;
+        let word = document.buffer.word_at(pos);
+        let name = &document.buffer.lines()[pos.line][word.clone()];
+        if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+            return;
+        }
+        let revision = document.buffer.revision;
+        let start = Pos::new(pos.line, word.start);
+        let key = (document.id, revision, start);
+        if asked != Some(key) {
+            if still < NAME_DELAY {
+                let left = std::time::Duration::from_secs_f32(NAME_DELAY - still);
+                ui.ctx().request_repaint_after(left);
+                return;
+            }
+            self.requests.command = Some(Command::Explain { document: document.id, revision, at: start });
+        }
+        self.asked = Some(key);
+        let found = found.filter(|f| f.revision == revision && f.at == start);
+        if let Some(info) = found.and_then(|f| f.info.as_ref()) {
+            let (left, at) = self.place(ui, document, start);
+            let (right, _) = self.place(ui, document, Pos::new(pos.line, word.end));
+            let size = vec2((right - left).max(self.char_width), row);
+            let rect = Rect::from_min_size(text + vec2(left, at as f32 * row), size);
+            name_view::show(ui, rect, info, self.font.size - 1.0);
         }
     }
 

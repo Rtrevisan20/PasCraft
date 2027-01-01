@@ -175,6 +175,12 @@ impl Library {
         self.units.get(&unit.to_lowercase())
     }
 
+    /// O texto de um arquivo, como está na IDE ou no disco.
+    pub fn text(&self, path: &Path) -> Option<Arc<str>> {
+        let overlay = self.overlays.iter().find(|o| o.path == path);
+        overlay.map(|o| o.text.clone()).or_else(|| Some(read_text(path).ok()?.into()))
+    }
+
     /// O que a unit mostra para as outras.
     pub fn unit(&mut self, name: &str) -> Option<Arc<Unit>> {
         let found = self.read_unit(name);

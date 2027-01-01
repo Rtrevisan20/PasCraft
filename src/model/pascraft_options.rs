@@ -202,6 +202,8 @@ pub struct EditorOptions {
     pub inline_problems: bool,
     /// Uma linha de cada `begin` até o `end` dele, com uma cor por nível.
     pub guides: bool,
+    /// A declaração do nome em que o mouse parou.
+    pub name_info: bool,
     /// A seta ao lado de `break`, `exit`, `raise` e outros, que diz para onde o programa vai.
     pub jumps: bool,
     /// O tamanho da lista do autocompletar: a largura e quantas linhas.
@@ -231,6 +233,7 @@ impl Default for EditorOptions {
             line_changes: true,
             inline_problems: true,
             guides: true,
+            name_info: true,
             jumps: true,
             list_width: 560.0,
             list_rows: 10,

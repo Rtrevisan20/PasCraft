@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::pascraft_highlight::{KEYWORDS, Kind, Language, State, tokens as line_tokens};
 use super::pascraft_lexer::{Place, Token, TokenKind};
 use super::pascraft_library::Library;
+use super::pascraft_name_info::{NameInfo, comment_above};
 use super::pascraft_parser::{
     Routine, Struct, StructKind, Symbol, SymbolKind, TypeExpr, Unit, Visibility, is_name,
 };
@@ -251,6 +252,86 @@ impl<'a> Analysis<'a> {
             true => format!("{name} faz parte do compilador."),
             false => format!("A declaração de {name} não foi encontrada."),
         })
+    }
+
+    /// O que o nome sob o cursor é, com o comentário escrito acima da declaração dele.
+    pub fn info(&mut self, cursor: Pos) -> Option<NameInfo> {
+        let at = self.word_index(cursor)?;
+        let name = self.tokens[at].text.to_string();
+        if self.in_uses(at) {
+            let target = self.declaration(cursor).ok()?;
+            let name = target.file.file_stem()?.to_string_lossy().into_owned();
+            return Some(unit_info(&name, target.file));
+        }
+        let found = match self.declared_at(self.tokens[at].place) {
+            Some(found) => found,
+            None => {
+                let start = self.chain_start(at + 1);
+                match self.evaluate(start, at + 1) {
+                    (_, Some(found)) => found,
+                    (Value::Unit(unit), None) => {
+                        let file = self.unit_target(&unit.name).ok()?.file;
+                        return Some(unit_info(&unit.name, file));
+                    }
+                    _ => return intrinsic_info(&name),
+                }
+            }
+        };
+        let Found { unit, symbol } = &found;
+        let owner = owner_of(unit, symbol.place);
+        let file = unit.files.get(symbol.place.file)?.clone();
+        let own = Arc::ptr_eq(unit, &self.unit);
+        let text = if own && symbol.place.file == 0 { None } else { self.library.text(&file) };
+        let lines: Vec<&str> = match &text {
+            Some(text) => text.split('\n').collect(),
+            None if own => self.lines.clone(),
+            None => Vec::new(),
+        };
+        // `{ TForm1 }` só separa as classes
+        let comment = |line: usize| {
+            let text = comment_above(&lines, line);
+            if owner.as_ref().is_some_and(|o| same(o, &text)) { String::new() } else { text }
+        };
+        // O que está acima de um parâmetro fala da rotina
+        let before = lines.get(symbol.place.line).and_then(|line| line.get(..symbol.place.byte));
+        let parameter = before.is_some_and(|text| text.contains('('));
+        let mut above = if parameter { String::new() } else { comment(symbol.place.line) };
+        if above.is_empty() && symbol.kind.is_routine() && symbol.place.file == 0 {
+            // Muita gente escreve o comentário só junto do corpo, ou só na declaração
+            let other = match &text {
+                None => self.other_half(symbol.place).map(|t| t.pos.line),
+                Some(text) => {
+                    let whole = self.library.parse(&file, text, false).0;
+                    body_of(&whole, owner.as_deref(), symbol).filter(|p| p.file == 0).map(|p| p.line)
+                }
+            };
+            above = other.map(comment).unwrap_or_default();
+        }
+        let owner = owner.map(|o| o + ".").unwrap_or_default();
+        let space = if symbol.detail.starts_with('=') { " " } else { "" };
+        Some(NameInfo {
+            declaration: format!("{} {owner}{}{space}{}", symbol.kind.word(), symbol.name, symbol.detail),
+            comment: above,
+            file: Some(file),
+            line: symbol.place.line + 1,
+        })
+    }
+
+    /// O que é declarado exatamente neste lugar do código.
+    fn declared_at(&self, place: Place) -> Option<Found> {
+        let unit = &self.unit;
+        let routines = unit.routines.iter();
+        let mut all = routines.flat_map(|r| [&r.symbol].into_iter().chain(&r.symbol.params).chain(&r.locals)).chain(
+            unit.symbols.iter().chain(&unit.implementation).flat_map(|symbol| {
+                let members: &[Arc<Symbol>] = match &symbol.ty {
+                    TypeExpr::Struct(s) if symbol.kind == SymbolKind::Type => &s.members,
+                    _ => &[],
+                };
+                [symbol].into_iter().chain(members)
+            }),
+        );
+        let symbol = all.find(|s| s.place == place)?.clone();
+        Some(Found { unit: unit.clone(), symbol })
     }
 
     /// Alterna entre a declaração e o corpo da rotina onde o cursor está.
@@ -1170,6 +1251,49 @@ fn with_files(owner: &Arc<Unit>, place: &Arc<Unit>) -> Arc<Unit> {
     })
 }
 
+fn unit_info(name: &str, file: PathBuf) -> NameInfo {
+    NameInfo { declaration: format!("unit {name}"), file: Some(file), ..Default::default() }
+}
+
+fn intrinsic_info(name: &str) -> Option<NameInfo> {
+    let routine = INTRINSIC_ROUTINES.iter().find(|(n, _)| same(n, name)).map(|(name, detail)| {
+        let kind = if detail.contains("):") { "function" } else { "procedure" };
+        format!("{kind} {name}{detail}")
+    });
+    let ty = || INTRINSIC_TYPES.iter().find(|n| same(n, name)).map(|n| format!("type {n}"));
+    let value = || INTRINSIC_VALUES.iter().find(|n| same(n, name)).map(|n| format!("const {n}: Boolean"));
+    let declaration = routine.or_else(ty).or_else(value)?;
+    Some(NameInfo { declaration, ..Default::default() })
+}
+
+/// A classe ou o record dono do que está neste lugar.
+fn owner_of(unit: &Unit, place: Place) -> Option<String> {
+    if let Some(routine) = unit.routines.iter().find(|r| r.symbol.place == place) {
+        return routine.class.clone();
+    }
+    let types = unit.symbols.iter().chain(&unit.implementation).filter(|s| s.kind == SymbolKind::Type);
+    let mut types = types.filter(|s| match &s.ty {
+        TypeExpr::Struct(s) => s.members.iter().any(|m| m.place == place),
+        _ => false,
+    });
+    types.next().map(|s| s.name.clone())
+}
+
+/// Onde está o corpo de uma rotina. Com vários do mesmo nome, prefere o de parâmetros iguais.
+fn body_of(unit: &Unit, class: Option<&str>, symbol: &Symbol) -> Option<Place> {
+    let detail = |s: &Symbol| s.detail.to_lowercase().replace(' ', "");
+    let own = |r: &&Routine| {
+        let class = match (r.class.as_deref(), class) {
+            (Some(a), Some(b)) => same(a, b),
+            (a, b) => a == b,
+        };
+        class && r.parent.is_none() && same(&r.symbol.name, &symbol.name)
+    };
+    let list: Vec<&Routine> = unit.routines.iter().filter(own).collect();
+    let equal = list.iter().find(|r| detail(&r.symbol) == detail(symbol));
+    equal.or(list.first()).map(|r| r.symbol.place)
+}
+
 fn target(unit: &Unit, place: Place) -> Result<Target, String> {
     let file = unit.files.get(place.file).ok_or("Arquivo desconhecido.")?;
     Ok(Target { file: file.clone(), pos: pos(place) })
@@ -1401,6 +1525,35 @@ implementation procedure P(N: TNovo; B: TBase); begin X.|";
         assert_eq!(go("TX.A(B: Word)", 1).0, Ok(Pos::new(3, 2)));
         assert!(go("Byte)", 1).0.unwrap_err().contains("compilador"));
         assert!(go("interface", 0).1.is_err());
+    }
+
+    #[test]
+    fn says_what_a_name_is() {
+        let text = "unit U;\ninterface\ntype\n  // Um cliente\n  TX = class(TObject)\n    // O nome dele\n    \
+                    Nome: string;\n    procedure A(B: Byte);\n    procedure C;\n    \
+                    property P: string read Nome;\n  end;\nconst\n  Max = 10;\nvar X: TX;\nimplementation\n\
+                    { TX }\nprocedure TX.C;\nvar L: Integer;\nbegin\n  L := Max; X.P := '';\nend;\n\
+                    /// <summary>Faz A</summary>\nprocedure TX.A(B: Byte);\nbegin\n  X.A(B); X.Nome := ''; X.C; Inc(B);\nend;\nend.";
+        let info = |mark: &str, offset: usize| {
+            let at = text.find(mark).expect(mark) + offset;
+            let info = ask(&format!("{}|{}", &text[..at], &text[at..]), |a, c| a.info(c));
+            info.map(|i| (i.declaration, i.comment, i.line)).unwrap_or_default()
+        };
+        let is = |declaration: &str, comment: &str, line| (declaration.to_owned(), comment.to_owned(), line);
+        assert_eq!(info("X.A(B);", 2), is("procedure TX.A(B: Byte)", "Faz A", 8));
+        assert_eq!(info("A(B: Byte)", 0), is("procedure TX.A(B: Byte)", "Faz A", 8), "no cabeçalho");
+        assert_eq!(info("X.A(B);", 4), is("var B: Byte", "", 23));
+        assert_eq!(info("X.Nome", 3), is("var TX.Nome: string", "O nome dele", 7));
+        assert_eq!(info("Nome: string", 1), is("var TX.Nome: string", "O nome dele", 7), "na declaração");
+        assert_eq!(info("X: TX", 4), is("type TX = class(TObject)", "Um cliente", 5));
+        assert_eq!(info("X.C; Inc", 2), is("procedure TX.C", "", 9), "{{ TX }} não é um comentário dele");
+        assert_eq!(info("X.P", 2), is("property TX.P: string", "", 10));
+        assert_eq!(info("L := Max", 0), is("var L: Integer", "", 18));
+        assert_eq!(info("L := Max", 6), is("const Max = 10", "", 13));
+        assert_eq!(info("Inc(B)", 1), is("procedure Inc(var X; Increment)", "", 0));
+        for (mark, offset) in [("begin", 1), ("Faz A", 1), (":= ''", 4)] {
+            assert_eq!(info(mark, offset), Default::default(), "{mark}");
+        }
     }
 
     #[test]

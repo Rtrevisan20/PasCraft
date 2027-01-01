@@ -376,6 +376,7 @@ impl PasCraftOptionsView {
         ui.checkbox(&mut editor.current_line, "Destacar a linha do cursor");
         ui.checkbox(&mut editor.line_changes, "Marcar as linhas modificadas");
         ui.checkbox(&mut editor.inline_problems, "Mostrar os erros e avisos ao lado do código");
+        ui.checkbox(&mut editor.name_info, "Mostrar a declaração do nome em que o mouse parou");
         ui.checkbox(&mut editor.guides, "Ligar cada begin ao end com uma linha colorida");
         ui.checkbox(&mut editor.jumps, "Mostrar uma seta em break, continue, exit, raise e abort")
             .on_hover_text("Verde: segue mais abaixo ou volta ao começo do laço. Vermelha: sobe como exceção");

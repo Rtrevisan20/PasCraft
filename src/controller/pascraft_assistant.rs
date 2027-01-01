@@ -11,6 +11,7 @@ use crate::model::pascraft_build_modes::Platform;
 use crate::model::pascraft_lexer::ONLY_32;
 use crate::model::pascraft_analysis::{Analysis, Completion, Target};
 use crate::model::pascraft_library::{Library, Overlay};
+use crate::model::pascraft_name_info::NameInfo;
 use crate::model::pascraft_packages::PackageFinder;
 use crate::model::pascraft_project::Project;
 use crate::model::pascraft_text::Pos;
@@ -25,6 +26,8 @@ pub enum Question {
     Counterpart,
     /// O que um `{$IFDEF}` deixa fora do programa.
     Inactive,
+    /// O que é o nome em que o mouse parou, nesta revisão do texto.
+    Info(u64),
 }
 
 pub struct Request {
@@ -37,11 +40,21 @@ pub struct Request {
     pub overlays: Vec<Overlay>,
 }
 
+/// A resposta de `Question::Info`, com o que foi perguntado.
+#[derive(Debug, Clone)]
+pub struct FoundInfo {
+    pub document: u64,
+    pub revision: u64,
+    pub at: Pos,
+    pub info: Option<NameInfo>,
+}
+
 pub enum Answer {
     Nothing,
     Completion { document: u64, completion: Completion },
     Target(Result<Target, String>),
     Inactive { document: u64, parts: Vec<(Pos, Pos)> },
+    Info(FoundInfo),
 }
 
 pub struct PasCraftAssistant {
@@ -163,7 +176,7 @@ fn work(lazarus: &Path, requests: &Receiver<Request>, answers: &Sender<Answer>, 
         let answer = answer.unwrap_or_else(|_| {
             current = None;
             match request.question {
-                Question::WarmUp | Question::Complete | Question::Inactive => Answer::Nothing,
+                Question::WarmUp | Question::Complete | Question::Inactive | Question::Info(_) => Answer::Nothing,
                 _ => Answer::Target(Err("Não foi possível analisar este código.".into())),
             }
         });
@@ -192,5 +205,11 @@ fn answer(library: &mut Library, request: &Request) -> Answer {
         },
         Question::Declaration => Answer::Target(analysis.declaration(request.cursor)),
         Question::Counterpart => Answer::Target(analysis.counterpart(request.cursor)),
+        Question::Info(revision) => Answer::Info(FoundInfo {
+            document: request.document,
+            revision,
+            at: request.cursor,
+            info: analysis.info(request.cursor),
+        }),
     }
 }

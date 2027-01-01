@@ -68,8 +68,9 @@
       6. **Janela da compilação. Feito.** Mostra o projeto, a etapa, a unit atual, as linhas, o tempo, os erros, os
          avisos e as dicas, com um botão de cancelar. O título diz se está compilando ou compilando tudo. Fecha sozinha
          no fim, e uma caixa desliga isso.
-      7. **Informação ao parar o mouse em um nome:** a declaração colorida, o comentário ou `<summary>` escrito acima
-         dela, a unit e a linha.
+      7. **Informação ao parar o mouse em um nome. Feito.** Depois de meio segundo, mostra a declaração colorida, o
+         comentário ou `<summary>` escrito acima dela, a unit e a linha. Uma opção do editor desliga isso. Limite: com
+         várias rotinas de mesmo nome (`overload`), mostra só uma delas.
 16. **Componentes nativos do LMX.** Hoje há painel, rótulo, campo de texto e botão. A ordem depois da grade ainda pode mudar:
     1. **Grade ligada a dados**, testada com o `TCDMemTable`. As colunas são escolhidas no designer: campo, título, largura e só leitura.
     2. **Campo de texto completo:** o que faltar ao atual, como máscara, texto de ajuda e várias linhas, e a ligação com um campo da tabela.

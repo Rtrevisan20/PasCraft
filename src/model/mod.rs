@@ -22,6 +22,7 @@ pub mod pascraft_compile_progress;
 pub mod pascraft_messages;
 pub mod pascraft_missing;
 pub mod pascraft_missing_password;
+pub mod pascraft_name_info;
 pub mod pascraft_options;
 pub mod pascraft_orphans;
 pub mod pascraft_outputs;

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use super::pascraft_assistant::{Answer, PasCraftAssistant, Question, Request};
+use super::pascraft_assistant::{Answer, FoundInfo, PasCraftAssistant, Question, Request};
 use super::pascraft_build::{Build, BuildEvent, Program, clean};
 use super::pascraft_check::{OpenFile, PasCraftCheck, remove_compiled};
 use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step, Variable};
@@ -174,6 +174,8 @@ pub enum Command {
     ClearSearch,
     /// Pergunta sobre o código no cursor.
     Ask(Question),
+    /// Diz o que é o nome nesta posição, para mostrar ao lado do mouse.
+    Explain { document: u64, revision: u64, at: Pos },
     /// Põe uma unit no `uses` do arquivo ativo.
     AddUnit { unit: String, section: Section },
     /// Põe no `uses` a unit que falta para este erro, no arquivo dele.
@@ -361,6 +363,8 @@ pub struct PasCraftWorkspace {
     check: PasCraftCheck,
     /// Resposta para o editor mostrar, com o documento.
     pub completion: Option<(u64, Completion)>,
+    /// O último nome em que o mouse parou.
+    pub name_info: Option<FoundInfo>,
     history: Vec<(PathBuf, Pos)>,
     pub versions: PasCraftVersions,
     /// Quando o .lpi mudou pela última vez, e quando isso foi conferido.
@@ -503,6 +507,7 @@ impl PasCraftWorkspace {
             organizing: None,
             check: PasCraftCheck::new(lazarus_dir(), wake.clone()),
             completion: None,
+            name_info: None,
             history: Vec::new(),
             versions: PasCraftVersions::new(config),
             project_seen: None,
@@ -903,6 +908,7 @@ impl PasCraftWorkspace {
             Command::ReplaceInProject { query, with } => self.replace_in_project(&query, &with),
             Command::ClearSearch => self.search.clear(),
             Command::Ask(question) => self.ask(question),
+            Command::Explain { document, revision, at } => self.ask_at(document, at, Question::Info(revision)),
             Command::AddUnit { unit, section } => self.add_unit_to_uses(&unit, section),
             Command::AddMissing { file, unit, section, line, column } => {
                 // No arquivo que já está à vista o cursor fica onde está
@@ -1416,7 +1422,14 @@ impl PasCraftWorkspace {
     // ---- ajuda ao escrever ----
 
     fn ask(&mut self, question: Question) {
-        let Some(document) = self.document().filter(|d| d.language == Language::Pascal) else {
+        if let Some(document) = self.document() {
+            self.ask_at(document.id, document.buffer.cursor(), question);
+        }
+    }
+
+    fn ask_at(&mut self, id: u64, cursor: Pos, question: Question) {
+        let document = self.documents.iter().find(|d| d.id == id);
+        let Some(document) = document.filter(|d| d.language == Language::Pascal) else {
             return;
         };
         let overlays = self.documents.iter().filter(|d| d.buffer.modified()).map(|d| Overlay {
@@ -1428,7 +1441,7 @@ impl PasCraftWorkspace {
             document: document.id,
             path: document.path.clone(),
             text: document.buffer.text(),
-            cursor: document.buffer.cursor(),
+            cursor,
             question,
             project: self.project.clone(),
             overlays: overlays.collect(),
@@ -1721,6 +1734,7 @@ impl PasCraftWorkspace {
         while let Some(answer) = self.assistant.poll() {
             match answer {
                 Answer::Nothing => {}
+                Answer::Info(found) => self.name_info = Some(found),
                 Answer::Completion { document, completion } => {
                     if !completion.reason.is_empty() {
                         self.status.clone_from(&completion.reason);

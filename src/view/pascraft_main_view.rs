@@ -1564,6 +1564,7 @@ impl PasCraftMainView {
     fn code(&mut self, ui: &mut Ui, index: usize, focused: bool, commands: &mut Vec<Command>) {
         let PasCraftWorkspace {
             documents,
+            name_info,
             completion,
             reveal_cursor,
             breakpoints,
@@ -1603,6 +1604,7 @@ impl PasCraftMainView {
             fixes,
             shortcuts: Some(&options.options.shortcuts),
             templates: &options.options.templates,
+            info: name_info.as_ref().filter(|i| i.document == document.id),
             values: debugger.as_ref().filter(|d| d.is_paused()).map(|d| &d.values),
         };
         let options = &mut options.options.editor;
