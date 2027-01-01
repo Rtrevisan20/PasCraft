@@ -29,8 +29,12 @@ type
     procedure LeaveDesignParent;
     // Põe no lugar este e os outros soltos no formulário, que tem este tamanho por dentro
     procedure DesignArrange(AWidth, AHeight: Integer);
-    // Desenha a si e aos filhos. ABits: BGRA, de cima para baixo
-    procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer);
+    // A ordem entre os irmãos, e quantos eles são. O último fica na frente
+    function DesignIndex: Integer;
+    function DesignSiblings: Integer;
+    procedure SetDesignIndex(AIndex: Integer);
+    // Desenha a si e aos filhos. ABits: BGRA, de cima para baixo. AFont: a do formulário
+    procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer; AFont: TPersistent);
   end;
 
 function Designed(AComponent: TComponent; out AControl: IPasCraftDesigned): Boolean;
@@ -44,7 +48,7 @@ procedure PaintDesigned(AForm: TComponent; ABits: Pointer; AWidth, AHeight: Inte
 implementation
 
 uses
-  SysUtils;
+  SysUtils, TypInfo;
 
 function Designed(AComponent: TComponent; out AControl: IPasCraftDesigned): Boolean;
 begin
@@ -86,10 +90,14 @@ procedure PaintDesigned(AForm: TComponent; ABits: Pointer; AWidth, AHeight: Inte
 var
   I: Integer;
   Control: IPasCraftDesigned;
+  Font: TPersistent;
 begin
+  Font := nil;
+  if IsPublishedProp(AForm, 'Font') then
+    Font := TPersistent(GetObjectProp(AForm, 'Font'));
   for I := 0 to AForm.ComponentCount - 1 do
     if Designed(AForm.Components[I], Control) and (Control.DesignParent = nil) then
-      Control.DesignPaint(ABits, AWidth, AHeight);
+      Control.DesignPaint(ABits, AWidth, AHeight, Font);
 end;
 
 end.

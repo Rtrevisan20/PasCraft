@@ -1051,6 +1051,7 @@ procedure TPasCraftFormModel.Reorder(const AName, AStep: String);
 var
   Component: TComponent;
   Control: TControl;
+  Foreign: IPasCraftDesigned;
   Table: TDataSet;
   WasOpen: Boolean;
 
@@ -1071,7 +1072,9 @@ var
 
 begin
   Component := Find(AName);
-  if (Component is TField) and (TField(Component).DataSet <> nil) then
+  if Designed(Component, Foreign) then
+    Foreign.SetDesignIndex(Target(Foreign.DesignIndex, Foreign.DesignSiblings))
+  else if (Component is TField) and (TField(Component).DataSet <> nil) then
   begin
     Table := TField(Component).DataSet;
     WasOpen := CloseTable(Table);
@@ -1745,6 +1748,22 @@ begin
     RenameFields(TDataSet(Instance), Old);
 end;
 
+{ "0,5" ou "0.5", seja qual for a vírgula do Windows }
+function ToFloat(const AText: String): Extended;
+var
+  Format: TFormatSettings;
+begin
+  if TryStrToFloat(AText, Result) then
+    Exit;
+  Format := DefaultFormatSettings;
+  if Format.DecimalSeparator = ',' then
+    Format.DecimalSeparator := '.'
+  else
+    Format.DecimalSeparator := ',';
+  if not TryStrToFloat(AText, Result, Format) then
+    raise EPasCraftHost.CreateFmt('%s não é um número.', [AText]);
+end;
+
 procedure TPasCraftFormModel.SetValue(const AProp, AValue: String; AInstance: TPersistent;
   AInfo: PPropInfo);
 var
@@ -1788,7 +1807,7 @@ begin
         SetOrdProp(Instance, Info, Ord(AValue[1]));
     tkEnumeration, tkBool: SetEnumProp(Instance, Info, AValue);
     tkSet: SetSetProp(Instance, Info, AValue);
-    tkFloat: SetFloatProp(Instance, Info, StrToFloat(AValue));
+    tkFloat: SetFloatProp(Instance, Info, ToFloat(AValue));
     tkSString, tkLString, tkAString, tkWString, tkUString:
       SetStrProp(Instance, Info, AValue);
     tkMethod:
@@ -1891,6 +1910,7 @@ begin
       Item.Add('y', Y);
       Item.Add('width', Width);
       Item.Add('height', Height);
+      Item.Add('index', Foreign.DesignIndex);
       Item.Add('container', Foreign.AcceptsDesignChildren);
       Item.Add('clientX', X);
       Item.Add('clientY', Y);
@@ -2150,7 +2170,8 @@ begin
         // Zero é o tamanho do sistema: a pessoa quer saber qual é
         if (Number = 0) and (AInstance is TFont) and SameText(AInfo^.Name, 'Size') then
           Value := IntToStr(SystemFontSize(TFont(AInstance)));
-        if AInfo^.PropType = TypeInfo(TCursor) then
+        // Pelo nome: os do LMX são de outro tipo, com os mesmos valores
+        if AInfo^.PropType^.Name = 'TCursor' then
         begin
           Kind := 'choice';
           Options := CursorNames;

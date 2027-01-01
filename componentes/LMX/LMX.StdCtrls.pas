@@ -7,7 +7,7 @@ unit LMX.StdCtrls;
 interface
 
 uses
-  Classes, SysUtils, LMX.Canvas, LMX.Controls;
+  Classes, SysUtils, LMX.Canvas, LMX.Graphics, LMX.Controls;
 
 type
   { TLMXLabel }
@@ -27,6 +27,7 @@ type
   private
     FHover, FPressed: Boolean;
   protected
+    function CoversParent: Boolean; override;
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
     constructor Create(AOwner: TComponent); override;
@@ -62,6 +63,7 @@ type
     function GetSelected: UnicodeString;
   protected
     FRadius: Single;
+    function CoversParent: Boolean; override;
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
     constructor Create(AOwner: TComponent); override;
@@ -71,6 +73,7 @@ type
     procedure MouseUp(AX, AY: Single); override;
     procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); override;
     procedure KeyText(const AText: UnicodeString); override;
+    function CursorAt(AX, AY: Single): TCursor; override;
     property Selected: UnicodeString read GetSelected;
     property Caret: Integer read FCaret;
     // Quantas letras se pode digitar. Zero: sem limite
@@ -85,6 +88,9 @@ implementation
 const
   AccentHover = $FF3B7DB6;
   AccentPressed = $FF225A8A;
+  SelectionColor = $FFB7D6EF;
+  // Sobre uma cor escolhida, que pode ser escura
+  SelectionOver = $602C6AA0;
   TextInset = 8;
 
 { TLMXLabel }
@@ -97,7 +103,8 @@ end;
 
 procedure TLMXLabel.Paint(const ACanvas: ILMXCanvas);
 begin
-  ACanvas.DrawText(Caption, 0, LMXBaseline(ACanvas, Height), LMXTextFont, LMXTextColor);
+  ACanvas.FillRound(LMXRect(0, 0, Width, Height), 0, LMXColor(Color, 0));
+  ACanvas.DrawText(Caption, 0, Baseline(ACanvas), TextFont, FontColor(LMXTextColor));
 end;
 
 { TLMXButton }
@@ -113,22 +120,38 @@ begin
   Result := True;
 end;
 
+function TLMXButton.CoversParent: Boolean;
+begin
+  Result := Color <> clNone;
+end;
+
 procedure TLMXButton.Paint(const ACanvas: ILMXCanvas);
 var
   Shape: TLMXRect;
-  Color: TLMXColor;
+  Fill, Letters: TLMXColor;
+  Style: TLMXFontData;
 begin
   Shape := LMXRect(0, 0, Width, Height);
-  Color := LMXAccent;
+  Fill := LMXColor(Color, LMXAccent);
   if FPressed and FHover then
-    Color := AccentPressed
+  begin
+    if Color = clDefault then
+      Fill := AccentPressed
+    else
+      Fill := LMXMix(Fill, $FF000000, 0.15);
+  end
   else if FHover then
-    Color := AccentHover;
-  ACanvas.FillRound(Shape, 6, Color);
+    if Color = clDefault then
+      Fill := AccentHover
+    else
+      Fill := LMXMix(Fill, $FFFFFFFF, 0.15);
+  Letters := FontColor($FFFFFFFF);
+  Style := TextFont;
+  ACanvas.FillRound(Shape, 6, Fill);
   if (Host <> nil) and (Host.Focused = Self) then
-    ACanvas.StrokeRound(LMXInflate(Shape, -2, -2), 4, 1, $FFFFFFFF);
-  ACanvas.DrawText(Caption, (Width - ACanvas.TextWidth(Caption, LMXTextFont)) / 2,
-    LMXBaseline(ACanvas, Height), LMXTextFont, $FFFFFFFF);
+    ACanvas.StrokeRound(LMXInflate(Shape, -2, -2), 4, 1, Letters);
+  ACanvas.DrawText(Caption, (Width - ACanvas.TextWidth(Caption, Style)) / 2,
+    Baseline(ACanvas), Style, Letters);
 end;
 
 procedure TLMXButton.MouseDown(AX, AY: Single; AExtend: Boolean);
@@ -163,6 +186,7 @@ end;
 procedure TLMXButton.MouseLeave;
 begin
   FHover := False;
+  FPressed := False;
   Invalidate;
 end;
 
@@ -228,7 +252,7 @@ end;
 
 function TLMXEdit.WidthTo(const ACanvas: ILMXCanvas; AIndex: Integer): Single;
 begin
-  Result := ACanvas.TextWidth(UTF8Encode(Copy(FText, 1, AIndex)), LMXTextFont);
+  Result := ACanvas.TextWidth(UTF8Encode(Copy(FText, 1, AIndex)), TextFont);
 end;
 
 function TLMXEdit.IndexAt(AX: Single): Integer;
@@ -356,28 +380,47 @@ begin
   Replace(AText);
 end;
 
+function TLMXEdit.CursorAt(AX, AY: Single): TCursor;
+begin
+  Result := Cursor;
+  if Result = crDefault then
+    Result := crIBeam;
+end;
+
+function TLMXEdit.CoversParent: Boolean;
+begin
+  Result := Color <> clNone;
+end;
+
 procedure TLMXEdit.Paint(const ACanvas: ILMXCanvas);
 var
   Shape: TLMXRect;
   Focused: Boolean;
-  Position, Other, Swap, Visible, Base, Ascent, Descent: Single;
+  Position, Other, Swap, Room, Base, Ascent, Descent: Single;
+  Style: TLMXFontData;
+  Letters, Marked: TLMXColor;
 begin
   Focused := (Host <> nil) and (Host.Focused = Self);
   Shape := LMXRect(0, 0, Width, Height);
-  ACanvas.FillRound(Shape, FRadius, $FFFFFFFF);
+  Style := TextFont;
+  Letters := FontColor(LMXTextColor);
+  Marked := SelectionColor;
+  if Color <> clDefault then
+    Marked := SelectionOver;
+  ACanvas.FillRound(Shape, FRadius, LMXColor(Color, $FFFFFFFF));
   if Focused then
     ACanvas.StrokeRound(Shape, FRadius, 2, LMXAccent)
   else
     ACanvas.StrokeRound(Shape, FRadius, 1, LMXLineColor);
 
   Position := WidthTo(ACanvas, FCaret);
-  Visible := Width - 2 * TextInset;
-  if Position - FScroll > Visible - 1 then
-    FScroll := Position - Visible + 1;
+  Room := Width - 2 * TextInset;
+  if Position - FScroll > Room - 1 then
+    FScroll := Position - Room + 1;
   if Position < FScroll then
     FScroll := Position;
-  Base := LMXBaseline(ACanvas, Height);
-  ACanvas.FontHeight(LMXTextFont, Ascent, Descent);
+  Base := Baseline(ACanvas);
+  ACanvas.FontHeight(Style, Ascent, Descent);
   ACanvas.Save;
   ACanvas.ClipRect(LMXRect(TextInset - 1, 0, Width - TextInset + 1, Height));
   ACanvas.Translate(TextInset - FScroll, 0);
@@ -390,12 +433,12 @@ begin
       Swap := Other;
       Other := Position;
     end;
-    ACanvas.FillRound(LMXRect(Swap, Base - Ascent, Other, Base + Descent), 0, $FFB7D6EF);
+    ACanvas.FillRound(LMXRect(Swap, Base - Ascent, Other, Base + Descent), 0, Marked);
   end;
-  ACanvas.DrawText(Text, 0, Base, LMXTextFont, LMXTextColor);
+  ACanvas.DrawText(Text, 0, Base, Style, Letters);
   if Focused and Host.CaretShown then
     ACanvas.FillRound(LMXRect(Position, Base - Ascent, Position + 1, Base + Descent), 0,
-      LMXTextColor);
+      Letters);
   ACanvas.Restore;
 end;
 

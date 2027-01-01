@@ -57,6 +57,9 @@ var
 
   sk_canvas_clear: procedure(ACanvas: TSkHandle; AColor: LongWord); cdecl;
   sk_canvas_save: function(ACanvas: TSkHandle): LongInt; cdecl;
+  // ABounds pode ser nil. APaint diz a transparência da camada
+  sk_canvas_save_layer: function(ACanvas: TSkHandle; ABounds: PSkRect;
+    APaint: TSkHandle): LongInt; cdecl;
   sk_canvas_restore: procedure(ACanvas: TSkHandle); cdecl;
   sk_canvas_translate: procedure(ACanvas: TSkHandle; AX, AY: Single); cdecl;
   sk_canvas_scale: procedure(ACanvas: TSkHandle; AX, AY: Single); cdecl;
@@ -137,6 +140,7 @@ begin
   Find(sk_surfaceprops_delete, 'sk_surfaceprops_delete');
   Find(sk_canvas_clear, 'sk_canvas_clear');
   Find(sk_canvas_save, 'sk_canvas_save');
+  Find(sk_canvas_save_layer, 'sk_canvas_save_layer');
   Find(sk_canvas_restore, 'sk_canvas_restore');
   Find(sk_canvas_translate, 'sk_canvas_translate');
   Find(sk_canvas_scale, 'sk_canvas_scale');

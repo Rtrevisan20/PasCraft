@@ -672,7 +672,7 @@ pub fn new_form_unit(unit: &str, form: &str) -> String {
 /// A unit de um formulário da LCL, como ela é em um projeto só do LMX.
 pub fn lmx_unit(source: &str) -> String {
     source
-        .replacen("Forms, Controls, Graphics, Dialogs", "LMX.Forms, LMX.Controls", 1)
+        .replacen("Forms, Controls, Graphics, Dialogs", "LMX.Forms, LMX.Controls, LMX.Graphics", 1)
         .replacen("class(TForm)", &format!("class({LMX_FORM})"), 1)
 }
 

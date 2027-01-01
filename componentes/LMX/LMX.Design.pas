@@ -20,7 +20,10 @@ type
     function AcceptsDesignChildren: Boolean;
     procedure LeaveDesignParent;
     procedure DesignArrange(AWidth, AHeight: Integer);
-    procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer);
+    function DesignIndex: Integer;
+    function DesignSiblings: Integer;
+    procedure SetDesignIndex(AIndex: Integer);
+    procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer; AFont: TPersistent);
   end;
 
 implementation

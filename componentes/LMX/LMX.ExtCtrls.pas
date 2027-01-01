@@ -7,7 +7,7 @@ unit LMX.ExtCtrls;
 interface
 
 uses
-  Classes, LMX.Canvas, LMX.Controls;
+  Classes, LMX.Canvas, LMX.Graphics, LMX.Controls;
 
 type
   { TLMXPanel }
@@ -18,6 +18,7 @@ type
     procedure SetShadowBlur(AValue: Integer);
   protected
     function AcceptsDesignChildren: Boolean; override;
+    function CoversParent: Boolean; override;
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
     constructor Create(AOwner: TComponent); override;
@@ -50,14 +51,20 @@ begin
   Invalidate;
 end;
 
+function TLMXPanel.CoversParent: Boolean;
+begin
+  Result := Color <> clNone;
+end;
+
 procedure TLMXPanel.Paint(const ACanvas: ILMXCanvas);
 var
   Shape: TLMXRect;
 begin
   Shape := LMXRect(0, 0, Width, Height);
-  if FShadowBlur > 0 then
+  // Sem fundo, a sombra apareceria por dentro
+  if (FShadowBlur > 0) and (Color <> clNone) then
     ACanvas.Shadow(LMXOffset(Shape, 0, FShadowBlur / 4), 8, FShadowBlur, $50000000);
-  ACanvas.FillRound(Shape, 8, $FFFFFFFF);
+  ACanvas.FillRound(Shape, 8, LMXColor(Color, $FFFFFFFF));
   ACanvas.StrokeRound(Shape, 8, 1, $FFDCDCDC);
 end;
 

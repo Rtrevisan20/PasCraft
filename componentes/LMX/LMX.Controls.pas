@@ -10,7 +10,7 @@ unit LMX.Controls;
 interface
 
 uses
-  Classes, SysUtils, LMX.Canvas, LMX.Design;
+  Classes, SysUtils, LMX.Canvas, LMX.Design, LMX.Graphics;
 
 type
   TLMXControl = class;
@@ -25,6 +25,8 @@ type
     procedure CopyText(const AText: UnicodeString);
     function PasteText: UnicodeString;
     function Confirm(const AText: String): Boolean;
+    // O controle e os de dentro dele deixam de receber o mouse e o teclado
+    procedure Leaving(AControl: TLMXControl);
     // Medir texto fora do desenho, para achar a letra debaixo do mouse
     function Measure: ILMXCanvas;
   end;
@@ -34,7 +36,8 @@ type
     lkPaste, lkUp, lkDown, lkPageUp, lkPageDown, lkFirst, lkLast, lkInsert, lkDeleteRow, lkEscape,
     lkF2);
 
-  TLMXCursor = (lcArrow, lcSizeWE);
+  // Os números são os da LCL
+  TCursor = -32768..32767;
 
   /// <summary>Encosta o controle em um lado do pai. Os de cima e de baixo ficam com a largura toda, e o
   /// alClient, com o que sobrar.</summary>
@@ -43,6 +46,42 @@ type
   /// <summary>Os lados do pai que o controle acompanha quando ele muda de tamanho.</summary>
   TLMXAnchorKind = (akTop, akLeft, akRight, akBottom);
   TLMXAnchors = set of TLMXAnchorKind;
+
+const
+  // O do pai
+  crDefault = TCursor(0);
+  crNone = TCursor(-1);
+  crArrow = TCursor(-2);
+  crCross = TCursor(-3);
+  crIBeam = TCursor(-4);
+  crSizeNESW = TCursor(-6);
+  crSizeNS = TCursor(-7);
+  crSizeNWSE = TCursor(-8);
+  crSizeWE = TCursor(-9);
+  crUpArrow = TCursor(-10);
+  crHourGlass = TCursor(-11);
+  crDrag = TCursor(-12);
+  crNoDrop = TCursor(-13);
+  crHSplit = TCursor(-14);
+  crVSplit = TCursor(-15);
+  crMultiDrag = TCursor(-16);
+  crSQLWait = TCursor(-17);
+  crNo = TCursor(-18);
+  crAppStart = TCursor(-19);
+  crHelp = TCursor(-20);
+  crHandPoint = TCursor(-21);
+  crSize = TCursor(-22);
+  crSizeAll = TCursor(-22);
+  crSizeNW = TCursor(-23);
+  crSizeN = TCursor(-24);
+  crSizeNE = TCursor(-25);
+  crSizeW = TCursor(-26);
+  crSizeE = TCursor(-27);
+  crSizeSW = TCursor(-28);
+  crSizeS = TCursor(-29);
+  crSizeSE = TCursor(-30);
+
+type
 
   { TLMXSpacing }
 
@@ -107,6 +146,27 @@ type
     // O último tamanho escolhido, para quando o controle deixar o Align
     FFreeWidth, FFreeHeight: Integer;
     FPlacing: Boolean;
+    FColor: TColor;
+    FFont: TLMXFont;
+    FParentFont, FVisible, FEnabled, FShowHint, FParentShowHint: Boolean;
+    FOpacity: Double;
+    FCursor: TCursor;
+    FHint: String;
+    procedure SetColor(AValue: TColor);
+    procedure SetFont(AValue: TLMXFont);
+    procedure SetParentFont(AValue: Boolean);
+    procedure FontChanged(ASender: TObject);
+    procedure SetOpacity(AValue: Double);
+    function IsOpacityStored: Boolean;
+    procedure SetVisible(AValue: Boolean);
+    procedure SetEnabled(AValue: Boolean);
+    function GetShowHint: Boolean;
+    procedure SetShowHint(AValue: Boolean);
+    function IsShowHintStored: Boolean;
+    procedure Leave;
+    procedure PaintChild(AChild: TLMXControl; const ACanvas: ILMXCanvas);
+    // Os que estão no mesmo pai ou, no designer, soltos no formulário. Quem chama libera
+    function Siblings: TFPList;
     procedure SetAlign(AValue: TLMXAlign);
     procedure SetAnchors(AValue: TLMXAnchors);
     procedure SetMargins(AValue: TLMXSpacing);
@@ -131,7 +191,10 @@ type
     function AddDesignChild(AChild: TComponent): Boolean;
     procedure LeaveDesignParent;
     procedure DesignArrange(AWidth, AHeight: Integer);
-    procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer);
+    function DesignIndex: Integer;
+    function DesignSiblings: Integer;
+    procedure SetDesignIndex(AIndex: Integer);
+    procedure DesignPaint(ABits: Pointer; AWidth, AHeight: Integer; AFont: TPersistent);
   protected
     function AcceptsDesignChildren: Boolean; virtual;
     // Como na LCL, um texto igual ao nome acompanha o nome: é assim que um botão novo nasce
@@ -144,6 +207,8 @@ type
     // Põe os filhos nos lugares que o Align e os Anchors deles pedem
     procedure Arrange;
     procedure Paint(const ACanvas: ILMXCanvas); virtual;
+    // O fundo é dele: a cor da fonte dos pais, feita para o fundo deles, não vale aqui
+    function CoversParent: Boolean; virtual;
     function Host: ILMXHost; virtual;
     property Caption: String read FCaption write SetCaption;
     property OnClick: TNotifyEvent read FOnClick write FOnClick;
@@ -152,6 +217,16 @@ type
     property Margins: TLMXSpacing read FMargins write SetMargins;
     property Padding: TLMXSpacing read FPadding write SetPadding;
     property Constraints: TLMXConstraints read FConstraints write SetConstraints;
+    property Color: TColor read FColor write SetColor default clDefault;
+    property Font: TLMXFont read FFont write SetFont;
+    property ParentFont: Boolean read FParentFont write SetParentFont default True;
+    property Opacity: Double read FOpacity write SetOpacity stored IsOpacityStored;
+    property Visible: Boolean read FVisible write SetVisible default True;
+    property Enabled: Boolean read FEnabled write SetEnabled default True;
+    property Cursor: TCursor read FCursor write FCursor default crDefault;
+    property Hint: String read FHint write FHint;
+    property ShowHint: Boolean read GetShowHint write SetShowHint stored IsShowHintStored;
+    property ParentShowHint: Boolean read FParentShowHint write FParentShowHint default True;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -164,6 +239,17 @@ type
     // O controle mais à frente no ponto. X e Y saem relativos a ele
     function ControlAt(var AX, AY: Single): TLMXControl;
     function ChildCount: Integer;
+    // Ele e todos em volta estão visíveis, ou habilitados
+    function IsVisible: Boolean;
+    function IsEnabled: Boolean;
+    // A fonte com que o controle escreve, já com o que vem dos pais
+    function TextFont: TLMXFontData;
+    // A cor da fonte dele ou dos pais. ADefault: se ninguém escolheu uma
+    function FontColor(ADefault: TLMXColor): TLMXColor;
+    // A linha de base que centraliza o texto na altura
+    function Baseline(const ACanvas: ILMXCanvas): Single;
+    // A dica dele ou, se ele não tem, a de quem está em volta. Vazio: nenhuma
+    function ShownHint: String;
     function CanFocus: Boolean; virtual;
     procedure MouseDown(AX, AY: Single; AExtend: Boolean); virtual;
     procedure MouseMove(AX, AY: Single); virtual;
@@ -171,7 +257,7 @@ type
     procedure MouseLeave; virtual;
     // ASteps: para baixo é positivo. Falso: quem está em volta recebe
     function MouseWheel(ASteps: Integer): Boolean; virtual;
-    function CursorAt(AX, AY: Single): TLMXCursor; virtual;
+    function CursorAt(AX, AY: Single): TCursor; virtual;
     procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); virtual;
     procedure KeyText(const AText: UnicodeString); virtual;
     // Falso: o Tab passa para o próximo controle
@@ -201,6 +287,27 @@ type
     property Margins;
     /// <summary>O menor e o maior tamanho do controle.</summary>
     property Constraints;
+    /// <summary>A cor do fundo. clDefault é a de sempre, e clNone não desenha o fundo.</summary>
+    property Color;
+    /// <summary>A fonte do texto. O que não for escolhido vem do pai.</summary>
+    property Font;
+    /// <summary>Usa a fonte do pai. Mudar a fonte desliga esta opção.</summary>
+    property ParentFont;
+    /// <summary>De 0, invisível, a 1. Vale também para os controles de dentro.</summary>
+    property Opacity;
+    /// <summary>Mostra o controle. No designer ele aparece sempre.</summary>
+    property Visible;
+    /// <summary>Desligado, o controle fica apagado e não recebe o mouse nem o teclado.</summary>
+    property Enabled;
+    /// <summary>O ponteiro do mouse sobre o controle. crDefault é o do pai.</summary>
+    property Cursor;
+    /// <summary>A dica que aparece com o mouse parado sobre o controle. Precisa do ShowHint, nele ou no
+    /// formulário.</summary>
+    property Hint;
+    /// <summary>Mostra a dica. Mudar esta opção desliga o ParentShowHint.</summary>
+    property ShowHint;
+    /// <summary>Usa o ShowHint do pai.</summary>
+    property ParentShowHint;
   end;
 
 const
@@ -209,26 +316,57 @@ const
   LMXTextColor = $FF303030;
   LMXLineColor = $FFC4C4C4;
 
-function LMXTextFont: TLMXFont;
-// A linha de base que centraliza o texto na altura
-function LMXBaseline(const ACanvas: ILMXCanvas; AHeight: Integer): Single;
+function LMXTextFont: TLMXFontData;
 
 implementation
 
 uses
   Math, TypInfo;
 
-function LMXTextFont: TLMXFont;
+const
+  DisabledOpacity = 0.5;
+
+  CursorNames: array[0..30] of TIdentMapEntry = (
+    (Value: crDefault; Name: 'crDefault'),
+    (Value: crNone; Name: 'crNone'),
+    (Value: crArrow; Name: 'crArrow'),
+    (Value: crCross; Name: 'crCross'),
+    (Value: crIBeam; Name: 'crIBeam'),
+    (Value: crSizeNESW; Name: 'crSizeNESW'),
+    (Value: crSizeNS; Name: 'crSizeNS'),
+    (Value: crSizeNWSE; Name: 'crSizeNWSE'),
+    (Value: crSizeWE; Name: 'crSizeWE'),
+    (Value: crUpArrow; Name: 'crUpArrow'),
+    (Value: crHourGlass; Name: 'crHourGlass'),
+    (Value: crDrag; Name: 'crDrag'),
+    (Value: crNoDrop; Name: 'crNoDrop'),
+    (Value: crHSplit; Name: 'crHSplit'),
+    (Value: crVSplit; Name: 'crVSplit'),
+    (Value: crMultiDrag; Name: 'crMultiDrag'),
+    (Value: crSQLWait; Name: 'crSQLWait'),
+    (Value: crNo; Name: 'crNo'),
+    (Value: crAppStart; Name: 'crAppStart'),
+    (Value: crHelp; Name: 'crHelp'),
+    (Value: crHandPoint; Name: 'crHandPoint'),
+    (Value: crSizeAll; Name: 'crSizeAll'),
+    (Value: crSizeNW; Name: 'crSizeNW'),
+    (Value: crSizeN; Name: 'crSizeN'),
+    (Value: crSizeNE; Name: 'crSizeNE'),
+    (Value: crSizeW; Name: 'crSizeW'),
+    (Value: crSizeE; Name: 'crSizeE'),
+    (Value: crSizeSW; Name: 'crSizeSW'),
+    (Value: crSizeS; Name: 'crSizeS'),
+    (Value: crSizeSE; Name: 'crSizeSE'),
+    (Value: crSize; Name: 'crSize')
+  );
+
+var
+  // No designer, a do formulário, que é da LCL
+  DesignFont: TLMXFont = nil;
+
+function LMXTextFont: TLMXFontData;
 begin
   Result := LMXFont('Segoe UI', 12); // 9 pt, a do Windows
-end;
-
-function LMXBaseline(const ACanvas: ILMXCanvas; AHeight: Integer): Single;
-var
-  Ascent, Descent: Single;
-begin
-  ACanvas.FontHeight(LMXTextFont, Ascent, Descent);
-  Result := (AHeight + Ascent - Descent) / 2;
 end;
 
 { TLMXSpacing }
@@ -437,7 +575,9 @@ begin
       for I := 0 to AControls.Count - 1 do
       begin
         Control := TLMXControl(AControls[I]);
-        if Control.FAlign <> Side then
+        // Um escondido não ocupa lugar. No designer todos aparecem
+        if (Control.FAlign <> Side)
+          or not (Control.FVisible or (csDesigning in Control.ComponentState)) then
           Continue;
         J := Sorted.Count;
         while (J > 0) and Before(Control, TLMXControl(Sorted[J - 1])) do
@@ -465,6 +605,13 @@ begin
   FPadding := TLMXSpacing.Create(@PaddingChanged);
   FConstraints := TLMXConstraints.Create(@ConstraintsChanged);
   FBaseWidth := -1;
+  FColor := clDefault;
+  FFont := TLMXFont.Create(@FontChanged);
+  FParentFont := True;
+  FParentShowHint := True;
+  FVisible := True;
+  FEnabled := True;
+  FOpacity := 1;
   inherited Create(AOwner);
 end;
 
@@ -478,6 +625,7 @@ begin
   FMargins.Free;
   FPadding.Free;
   FConstraints.Free;
+  FFont.Free;
 end;
 
 procedure TLMXControl.Loaded;
@@ -637,29 +785,77 @@ begin
 end;
 
 { Os que estão soltos no formulário do designer não têm pai: são os outros do mesmo dono }
+function TLMXControl.Siblings: TFPList;
+var
+  I: Integer;
+begin
+  Result := TFPList.Create;
+  if FParent <> nil then
+    Result.Assign(FParent.FChildren)
+  else
+    for I := 0 to Owner.ComponentCount - 1 do
+      if (Owner.Components[I] is TLMXControl) and (TLMXControl(Owner.Components[I]).FParent = nil) then
+        Result.Add(Owner.Components[I]);
+end;
+
+function TLMXControl.DesignIndex: Integer;
+var
+  List: TFPList;
+begin
+  List := Siblings;
+  Result := List.IndexOf(Self);
+  List.Free;
+end;
+
+function TLMXControl.DesignSiblings: Integer;
+var
+  List: TFPList;
+begin
+  List := Siblings;
+  Result := List.Count;
+  List.Free;
+end;
+
+procedure TLMXControl.SetDesignIndex(AIndex: Integer);
+var
+  List: TFPList;
+begin
+  List := Siblings;
+  try
+    // Os soltos são desenhados e gravados na ordem do dono
+    if FParent = nil then
+      ComponentIndex := TLMXControl(List[AIndex]).ComponentIndex
+    else
+      FParent.FChildren.Move(List.IndexOf(Self), AIndex);
+  finally
+    List.Free;
+  end;
+end;
+
 procedure TLMXControl.DesignArrange(AWidth, AHeight: Integer);
 var
   Roots: TFPList;
-  I: Integer;
 begin
-  Roots := TFPList.Create;
+  Roots := Siblings;
   try
-    for I := 0 to Owner.ComponentCount - 1 do
-      if (Owner.Components[I] is TLMXControl) and (TLMXControl(Owner.Components[I]).FParent = nil) then
-        Roots.Add(Owner.Components[I]);
     ArrangeControls(Roots, AWidth, AHeight, nil);
   finally
     Roots.Free;
   end;
 end;
 
-procedure TLMXControl.DesignPaint(ABits: Pointer; AWidth, AHeight: Integer);
+procedure TLMXControl.DesignPaint(ABits: Pointer; AWidth, AHeight: Integer; AFont: TPersistent);
 var
   Canvas: ILMXCanvas;
 begin
+  if DesignFont = nil then
+    DesignFont := TLMXFont.Create(nil);
+  if AFont = nil then
+    DesignFont.Reset
+  else
+    DesignFont.Assign(AFont);
   Canvas := LMXCreateSurface(ABits, AWidth, AHeight, AWidth * 4, 1);
-  Canvas.Translate(FLeft, FTop);
-  PaintTree(Canvas);
+  PaintChild(Self, Canvas);
 end;
 
 function TLMXControl.HasParent: Boolean;
@@ -822,12 +1018,193 @@ var
 begin
   Paint(ACanvas);
   for I := 0 to ChildCount - 1 do
-  begin
+    PaintChild(Children[I], ACanvas);
+end;
+
+procedure TLMXControl.PaintChild(AChild: TLMXControl; const ACanvas: ILMXCanvas);
+var
+  Shown: Double;
+begin
+  if not (AChild.FVisible or (csDesigning in AChild.ComponentState)) then
+    Exit;
+  Shown := AChild.FOpacity;
+  // Dentro de um desabilitado, ele já sai apagado
+  if not AChild.FEnabled and ((AChild.FParent = nil) or AChild.FParent.IsEnabled) then
+    Shown := Shown * DisabledOpacity;
+  if Shown <= 0 then
+    Exit;
+  if Shown < 1 then
+    ACanvas.SaveOpacity(Shown)
+  else
     ACanvas.Save;
-    ACanvas.Translate(Children[I].Left, Children[I].Top);
-    Children[I].PaintTree(ACanvas);
-    ACanvas.Restore;
+  ACanvas.Translate(AChild.Left, AChild.Top);
+  AChild.PaintTree(ACanvas);
+  ACanvas.Restore;
+end;
+
+procedure TLMXControl.SetColor(AValue: TColor);
+begin
+  FColor := AValue;
+  Invalidate;
+end;
+
+procedure TLMXControl.SetFont(AValue: TLMXFont);
+begin
+  FFont.Assign(AValue);
+end;
+
+procedure TLMXControl.FontChanged(ASender: TObject);
+begin
+  if FParentFont then
+  begin
+    // O estilo não tem um valor que queira dizer "o do pai": ao sair dele, fica o que estava valendo
+    if (FFont.Style = []) and not (csLoading in ComponentState) then
+      FFont.TakeStyle(LMXStyles(TextFont));
+    FParentFont := False;
   end;
+  Invalidate;
+end;
+
+procedure TLMXControl.SetParentFont(AValue: Boolean);
+begin
+  if AValue = FParentFont then
+    Exit;
+  if AValue then
+    FFont.Reset
+  else if not (csLoading in ComponentState) then
+    FFont.TakeStyle(LMXStyles(TextFont));
+  FParentFont := AValue;
+  Invalidate;
+end;
+
+function TLMXControl.TextFont: TLMXFontData;
+begin
+  Result := LMXTextFont;
+  if FParent <> nil then
+    Result := FParent.TextFont
+  else if csDesigning in ComponentState then
+  begin
+    if DesignFont <> nil then
+      Result := DesignFont.Over(Result);
+  end
+  else
+    Exit(FFont.Over(Result));
+  if not FParentFont then
+    Result := FFont.Over(Result);
+end;
+
+function TLMXControl.FontColor(ADefault: TLMXColor): TLMXColor;
+begin
+  if FFont.Color <> clDefault then
+    Result := LMXColor(FFont.Color, ADefault)
+  else if CoversParent then
+    Result := ADefault
+  else if FParent <> nil then
+    Result := FParent.FontColor(ADefault)
+  else if (csDesigning in ComponentState) and (DesignFont <> nil) then
+    Result := LMXColor(DesignFont.Color, ADefault)
+  else
+    Result := ADefault;
+end;
+
+function TLMXControl.CoversParent: Boolean;
+begin
+  Result := False;
+end;
+
+function TLMXControl.Baseline(const ACanvas: ILMXCanvas): Single;
+var
+  Ascent, Descent: Single;
+begin
+  ACanvas.FontHeight(TextFont, Ascent, Descent);
+  Result := (Height + Ascent - Descent) / 2;
+end;
+
+procedure TLMXControl.SetOpacity(AValue: Double);
+begin
+  FOpacity := EnsureRange(AValue, 0, 1);
+  Invalidate;
+end;
+
+function TLMXControl.IsOpacityStored: Boolean;
+begin
+  Result := FOpacity <> 1;
+end;
+
+{ Tira dele o foco e o mouse }
+procedure TLMXControl.Leave;
+var
+  Shown: ILMXHost;
+begin
+  Shown := Host;
+  if (Shown <> nil) and (ComponentState * [csLoading, csDestroying] = []) then
+    Shown.Leaving(Self);
+end;
+
+procedure TLMXControl.SetVisible(AValue: Boolean);
+begin
+  if AValue = FVisible then
+    Exit;
+  FVisible := AValue;
+  if FAlign <> alNone then
+    ArrangeParent;
+  Invalidate;
+  if not AValue then
+    Leave;
+end;
+
+procedure TLMXControl.SetEnabled(AValue: Boolean);
+begin
+  if AValue = FEnabled then
+    Exit;
+  FEnabled := AValue;
+  Invalidate;
+  if not AValue then
+    Leave;
+end;
+
+function TLMXControl.IsVisible: Boolean;
+begin
+  Result := FVisible and ((FParent = nil) or FParent.IsVisible);
+end;
+
+function TLMXControl.IsEnabled: Boolean;
+begin
+  Result := FEnabled and ((FParent = nil) or FParent.IsEnabled);
+end;
+
+function TLMXControl.GetShowHint: Boolean;
+begin
+  if FParentShowHint and (FParent <> nil) then
+    Result := FParent.ShowHint
+  else
+    Result := FShowHint;
+end;
+
+procedure TLMXControl.SetShowHint(AValue: Boolean);
+begin
+  FShowHint := AValue;
+  FParentShowHint := False;
+end;
+
+function TLMXControl.IsShowHintStored: Boolean;
+begin
+  Result := not FParentShowHint;
+end;
+
+function TLMXControl.ShownHint: String;
+begin
+  if FHint = '' then
+  begin
+    Result := '';
+    if FParent <> nil then
+      Result := FParent.ShownHint;
+  end
+  else if ShowHint then
+    // Depois da barra vem o texto longo, que na LCL vai para a barra de status
+    Result := Copy(FHint, 1, Pos('|', FHint + '|') - 1)
+  else
+    Result := '';
 end;
 
 function TLMXControl.ControlAt(var AX, AY: Single): TLMXControl;
@@ -836,7 +1213,7 @@ var
 begin
   for I := ChildCount - 1 downto 0 do
     with Children[I] do
-      if (AX >= Left) and (AY >= Top) and (AX < Left + Width) and (AY < Top + Height) then
+      if FVisible and (AX >= Left) and (AY >= Top) and (AX < Left + Width) and (AY < Top + Height) then
       begin
         AX := AX - Left;
         AY := AY - Top;
@@ -871,9 +1248,11 @@ begin
   Result := False;
 end;
 
-function TLMXControl.CursorAt(AX, AY: Single): TLMXCursor;
+function TLMXControl.CursorAt(AX, AY: Single): TCursor;
 begin
-  Result := lcArrow;
+  Result := FCursor;
+  if (Result = crDefault) and (FParent <> nil) then
+    Result := FParent.CursorAt(AX + FLeft, AY + FTop);
 end;
 
 procedure TLMXControl.KeyDown(AKey: TLMXKey; AExtend: Boolean);
@@ -892,5 +1271,21 @@ end;
 procedure TLMXControl.FocusLeft;
 begin
 end;
+
+function CursorToIdent(AValue: LongInt; var AIdent: String): Boolean;
+begin
+  Result := IntToIdent(AValue, AIdent, CursorNames);
+end;
+
+function IdentToCursor(const AIdent: String; var AValue: LongInt): Boolean;
+begin
+  Result := IdentToInt(AIdent, AValue, CursorNames);
+end;
+
+initialization
+  RegisterIntegerConsts(TypeInfo(TCursor), @IdentToCursor, @CursorToIdent);
+
+finalization
+  DesignFont.Free;
 
 end.

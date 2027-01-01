@@ -13,7 +13,7 @@ unit LMX.DBGrids;
 interface
 
 uses
-  Classes, SysUtils, DB, LMX.Canvas, LMX.Controls, LMX.StdCtrls;
+  Classes, SysUtils, DB, LMX.Canvas, LMX.Graphics, LMX.Controls, LMX.StdCtrls;
 
 type
   TLMXDBGrid = class;
@@ -131,6 +131,9 @@ type
     // A barra e a parte dela que se arrasta
     procedure VerticalBar(out ABar, AThumb: TLMXRect);
     procedure HorizontalBar(out ABar, AThumb: TLMXRect);
+    function CellFont(ABold: Boolean = False): TLMXFontData;
+    function RowHeight: Integer;
+    function HeaderHeight: Integer;
     procedure PaintCell(const ACanvas: ILMXCanvas; AField: TField; const ACell: TLMXRect);
     procedure PaintHint(const ACanvas: ILMXCanvas);
     function Accepts(const AText: UnicodeString): Boolean;
@@ -150,6 +153,7 @@ type
   protected
     procedure Loaded; override;
     procedure Notification(AComponent: TComponent; AOperation: TOperation); override;
+    function CoversParent: Boolean; override;
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
     constructor Create(AOwner: TComponent); override;
@@ -160,7 +164,7 @@ type
     procedure MouseMove(AX, AY: Single); override;
     procedure MouseUp(AX, AY: Single); override;
     function MouseWheel(ASteps: Integer): Boolean; override;
-    function CursorAt(AX, AY: Single): TLMXCursor; override;
+    function CursorAt(AX, AY: Single): TCursor; override;
     procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); override;
     procedure KeyText(const AText: UnicodeString); override;
     /// <summary>Uma célula está aberta para digitar.</summary>
@@ -194,7 +198,6 @@ uses
 
 const
   Accent = $FF2C6AA0;
-  TextColor = $FF303030;
   MutedColor = $FF8A8A8A;
   LineColor = $FFC4C4C4;
   RowLineColor = $FFECECEC;
@@ -203,8 +206,11 @@ const
   RowColors: array[Boolean] of TLMXColor = ($FFE6E6E6, $FFCFE4F5);
   ThumbColor = $FFB8B8B8;
 
-  RowHeight = 26;
-  HeaderHeight = 30;
+  // Sobre uma cor escolhida, que pode ser escura
+  RowOver: array[Boolean] of TLMXColor = ($30808080, $402C6AA0);
+  LineOver = $26808080;
+
+  MinRowHeight = 26;
   BarSize = 12;
   TextInset = 8;
   MinWidth = 24;
@@ -213,11 +219,6 @@ const
   CharWidth = 7; // um número em Segoe UI 12
   Border = 1;
   WheelRows = 3;
-
-function CellFont(ABold: Boolean = False): TLMXFont;
-begin
-  Result := LMXFont('Segoe UI', 12, ABold);
-end;
 
 function LMXFieldText(AField: TField): String;
 begin
@@ -723,12 +724,29 @@ begin
   end;
 end;
 
-function TLMXDBGrid.CursorAt(AX, AY: Single): TLMXCursor;
+function TLMXDBGrid.CursorAt(AX, AY: Single): TCursor;
 begin
   if (FDrag = ldColumn) or (BorderAt(AX, AY) >= 0) then
-    Result := lcSizeWE
+    Result := crSizeWE
   else
-    Result := lcArrow;
+    Result := inherited CursorAt(AX, AY);
+end;
+
+function TLMXDBGrid.CellFont(ABold: Boolean): TLMXFontData;
+begin
+  Result := TextFont;
+  Result.Bold := Result.Bold or ABold;
+end;
+
+{ Cresce com a fonte }
+function TLMXDBGrid.RowHeight: Integer;
+begin
+  Result := Max(MinRowHeight, Round(TextFont.Size * 4 / 3) + 10);
+end;
+
+function TLMXDBGrid.HeaderHeight: Integer;
+begin
+  Result := RowHeight + 4;
 end;
 
 function TLMXDBGrid.CanFocus: Boolean;
@@ -963,6 +981,9 @@ begin
     FEditor.FRadius := 2;
     FEditor.OnChange := @EditorChanged;
   end;
+  // O texto dele já tem a cor e a fonte da grade
+  FEditor.Color := Color;
+  FEditor.Font.Color := Font.Color;
   FEditor.MaxLength := 0;
   if SelectedField is TStringField then
     FEditor.MaxLength := SelectedField.Size;
@@ -1120,7 +1141,8 @@ begin
     taCenter: X := X + (Room - ACanvas.TextWidth(Text, CellFont)) / 2;
   end;
   ACanvas.FontHeight(CellFont, Ascent, Descent);
-  ACanvas.DrawText(Text, X, (ACell.Top + ACell.Bottom + Ascent - Descent) / 2, CellFont, TextColor);
+  ACanvas.DrawText(Text, X, (ACell.Top + ACell.Bottom + Ascent - Descent) / 2, CellFont,
+    FontColor(LMXTextColor));
 end;
 
 { No designer, o que falta para a grade mostrar os dados }
@@ -1141,6 +1163,11 @@ begin
     Border + HeaderHeight + 24, CellFont, MutedColor);
 end;
 
+function TLMXDBGrid.CoversParent: Boolean;
+begin
+  Result := Color <> clNone;
+end;
+
 procedure TLMXDBGrid.Paint(const ACanvas: ILMXCanvas);
 var
   Shape, Bar, Thumb: TLMXRect;
@@ -1148,13 +1175,23 @@ var
   I, Row, Rows, Active, ColumnX, RowY: Integer;
   X, Ascent, Descent: Single;
   Title: String;
+  Selection, Header, Line: TLMXColor;
 begin
   Shape := LMXRect(0, 0, Width, Height);
   Focused := FEditing or (Host <> nil) and (Host.Focused = Self);
-  ACanvas.FillRound(Shape, 4, $FFFFFFFF);
+  Selection := RowColors[Focused];
+  Header := HeaderColor;
+  Line := RowLineColor;
+  if Color <> clDefault then
+  begin
+    Selection := RowOver[Focused];
+    Header := LineOver;
+    Line := LineOver;
+  end;
+  ACanvas.FillRound(Shape, 4, LMXColor(Color, $FFFFFFFF));
   ACanvas.Save;
   ACanvas.ClipRect(LMXInflate(Shape, -Border, -Border));
-  ACanvas.FillRound(LMXRect(Border, Border, Width - Border, Border + HeaderHeight), 0, HeaderColor);
+  ACanvas.FillRound(LMXRect(Border, Border, Width - Border, Border + HeaderHeight), 0, Header);
 
   ACanvas.Save;
   ACanvas.ClipRect(LMXRect(Border, Border, Border + ViewWidth, Border + HeaderHeight + BodyHeight));
@@ -1167,11 +1204,11 @@ begin
   end;
   if Rows > 0 then
     ACanvas.FillRound(LMXRect(Border, Border + HeaderHeight + Active * RowHeight, Border + ViewWidth,
-      Border + HeaderHeight + (Active + 1) * RowHeight), 0, RowColors[Focused]);
+      Border + HeaderHeight + (Active + 1) * RowHeight), 0, Selection);
   for Row := 1 to Rows do
   begin
     RowY := Border + HeaderHeight + Row * RowHeight;
-    ACanvas.FillRound(LMXRect(Border, RowY - 1, Border + ViewWidth, RowY), 0, RowLineColor);
+    ACanvas.FillRound(LMXRect(Border, RowY - 1, Border + ViewWidth, RowY), 0, Line);
   end;
 
   ACanvas.FontHeight(CellFont(True), Ascent, Descent);
@@ -1186,7 +1223,7 @@ begin
       if (FShown[I].Field <> nil) and (FShown[I].Field.Alignment = taRightJustify) then
         X := ColumnX + FShown[I].Width - TextInset - ACanvas.TextWidth(Title, CellFont(True));
       ACanvas.DrawText(Title, X, Border + (HeaderHeight + Ascent - Descent) / 2, CellFont(True),
-        TextColor);
+        FontColor(LMXTextColor));
       ACanvas.FillRound(LMXRect(ColumnX + FShown[I].Width - 1, Border + 6, ColumnX + FShown[I].Width,
         Border + HeaderHeight - 6), 0, LineColor);
       if FShown[I].Field <> nil then

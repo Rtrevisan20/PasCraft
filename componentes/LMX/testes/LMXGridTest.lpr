@@ -140,7 +140,7 @@ end;
 procedure TestText;
 var
   Canvas: ILMXCanvas;
-  Font: TLMXFont;
+  Font: TLMXFontData;
   Text: String;
   Room: Integer;
   Fits: Boolean;
@@ -298,8 +298,8 @@ begin
   Drag(181, 15, -300, 15);
   Check('a coluna não some', 24, Grid.Columns[0].Width);
   Grid.Columns[0].Width := 120;
-  Check('a borda mostra a seta de largura', Grid.CursorAt(121, 15) = lcSizeWE);
-  Check('fora dela, a comum', Grid.CursorAt(60, 15) = lcArrow);
+  Check('a borda mostra a seta de largura', Grid.CursorAt(121, 15) = crSizeWE);
+  Check('fora dela, a comum', Grid.CursorAt(60, 15) = crDefault);
   SavePng('grade-colunas.png');
 
   // Mudar os dados por fora

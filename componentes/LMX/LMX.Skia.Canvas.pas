@@ -27,6 +27,7 @@ type
   TSkiaCanvas = class(TInterfacedObject, ILMXCanvas)
   private
     FSurface, FCanvas, FPaint, FRound: TSkHandle;
+    FScale: Single;
     procedure SetPaint(AColor: TLMXColor; AStyle: LongInt; AWidth: Single);
     procedure DrawRound(const ARect: TLMXRect; ARadius: Single);
   public
@@ -34,20 +35,21 @@ type
     destructor Destroy; override;
     procedure Clear(AColor: TLMXColor);
     procedure Save;
+    procedure SaveOpacity(AOpacity: Single);
     procedure Restore;
     procedure Translate(AX, AY: Single);
     procedure ClipRect(const ARect: TLMXRect);
     procedure FillRound(const ARect: TLMXRect; ARadius: Single; AColor: TLMXColor);
     procedure StrokeRound(const ARect: TLMXRect; ARadius, AWidth: Single; AColor: TLMXColor);
     procedure Shadow(const ARect: TLMXRect; ARadius, ABlur: Single; AColor: TLMXColor);
-    procedure DrawText(const AText: String; AX, AY: Single; const AFont: TLMXFont;
+    procedure DrawText(const AText: String; AX, AY: Single; const AFont: TLMXFontData;
       AColor: TLMXColor);
-    function TextWidth(const AText: String; const AFont: TLMXFont): Single;
-    procedure FontHeight(const AFont: TLMXFont; out AAscent, ADescent: Single);
+    function TextWidth(const AText: String; const AFont: TLMXFontData): Single;
+    procedure FontHeight(const AFont: TLMXFontData; out AAscent, ADescent: Single);
   end;
 
   TCachedFont = record
-    Font: TLMXFont;
+    Font: TLMXFontData;
     Handle: TSkHandle;
     // As fontes que já emprestaram uma letra a esta
     Spares: array of TSkHandle;
@@ -62,6 +64,7 @@ var
 
 const
   Weights: array[Boolean] of LongInt = (400, 700);
+  Slants: array[Boolean] of LongInt = (0, 1);
 
 function NewFont(ATypeface: TSkHandle; ASize: Single): TSkHandle;
 begin
@@ -72,18 +75,18 @@ begin
 end;
 
 { A posição em Fonts }
-function FontIndex(const AFont: TLMXFont): Integer;
+function FontIndex(const AFont: TLMXFontData): Integer;
 var
   I: Integer;
   Style, Typeface: TSkHandle;
 begin
   for I := 0 to High(Fonts) do
     if (Fonts[I].Font.Size = AFont.Size) and (Fonts[I].Font.Bold = AFont.Bold)
-      and (Fonts[I].Font.Name = AFont.Name) then
+      and (Fonts[I].Font.Italic = AFont.Italic) and (Fonts[I].Font.Name = AFont.Name) then
       Exit(I);
   if Manager = nil then
     Manager := sk_fontmgr_create_default();
-  Style := sk_fontstyle_new(Weights[AFont.Bold], 5, 0);
+  Style := sk_fontstyle_new(Weights[AFont.Bold], 5, Slants[AFont.Italic]);
   Typeface := sk_fontmgr_match_family_style(Manager, PChar(AFont.Name), Style);
   if Typeface = nil then
     Typeface := sk_fontmgr_match_family_style(Manager, 'Segoe UI', Style);
@@ -113,7 +116,8 @@ begin
   for I := 0 to High(Fonts[AIndex].Unknown) do
     if Fonts[AIndex].Unknown[I] = ACharacter then
       Exit;
-  Style := sk_fontstyle_new(Weights[Fonts[AIndex].Font.Bold], 5, 0);
+  Style := sk_fontstyle_new(Weights[Fonts[AIndex].Font.Bold], 5,
+    Slants[Fonts[AIndex].Font.Italic]);
   Typeface := sk_fontmgr_match_family_style_character(Manager, PChar(Fonts[AIndex].Font.Name),
     Style, nil, 0, ACharacter);
   sk_fontstyle_delete(Style);
@@ -187,6 +191,7 @@ begin
     FPaint := sk_paint_new();
     sk_paint_set_antialias(FPaint, True);
     FRound := sk_rrect_new();
+    FScale := AScale;
     sk_canvas_scale(FCanvas, AScale, AScale);
   finally
     SetExceptionMask(Mask);
@@ -243,6 +248,19 @@ begin
   Mask := SetExceptionMask(AllMasked);
   try
     sk_canvas_save(FCanvas);
+  finally
+    SetExceptionMask(Mask);
+  end;
+end;
+
+procedure TSkiaCanvas.SaveOpacity(AOpacity: Single);
+var
+  Mask: TFPUExceptionMask;
+begin
+  Mask := SetExceptionMask(AllMasked);
+  try
+    SetPaint(TLMXColor(Round(EnsureRange(AOpacity, 0, 1) * 255)) shl 24, SK_STYLE_FILL, 0);
+    sk_canvas_save_layer(FCanvas, nil, FPaint);
   finally
     SetExceptionMask(Mask);
   end;
@@ -332,17 +350,34 @@ begin
   end;
 end;
 
-procedure TSkiaCanvas.DrawText(const AText: String; AX, AY: Single; const AFont: TLMXFont;
+procedure TSkiaCanvas.DrawText(const AText: String; AX, AY: Single; const AFont: TLMXFontData;
   AColor: TLMXColor);
 var
   Mask: TFPUExceptionMask;
   Index, Start, Count: Integer;
   Font: TSkHandle;
+  First: Single;
+  Metrics: TSkFontMetrics;
+
+  // ADown: a partir da linha de base
+  procedure Line(ADown, AThickness: Single);
+  var
+    Rect: TLMXRect;
+  begin
+    // Há fontes que não dizem a grossura
+    AThickness := Max(Round(AThickness * FScale), 1) / FScale;
+    // Em pontos inteiros da tela, para não sair borrada
+    ADown := Round((AY + ADown) * FScale) / FScale;
+    Rect := LMXRect(First, ADown, AX, ADown + AThickness);
+    sk_canvas_draw_rect(FCanvas, @Rect, FPaint);
+  end;
+
 begin
   Mask := SetExceptionMask(AllMasked);
   try
     if AText = '' then
       Exit;
+    First := AX;
     SetPaint(AColor, SK_STYLE_FILL, 0);
     Index := FontIndex(AFont);
     Start := 1;
@@ -351,15 +386,24 @@ begin
       Font := NextRun(Index, AText, Start, Count);
       sk_canvas_draw_simple_text(FCanvas, @AText[Start], Count, SK_TEXT_UTF8, AX, AY, Font, FPaint);
       Inc(Start, Count);
-      if Start <= Length(AText) then
+      if (Start <= Length(AText)) or AFont.Underline or AFont.StrikeOut then
         AX := AX + sk_font_measure_text(Font, @AText[Start - Count], Count, SK_TEXT_UTF8, nil, nil);
+    end;
+    if AFont.Underline or AFont.StrikeOut then
+    begin
+      Metrics := Default(TSkFontMetrics);
+      sk_font_get_metrics(Fonts[Index].Handle, @Metrics);
+      if AFont.Underline then
+        Line(Metrics.UnderlinePosition, Metrics.UnderlineThickness);
+      if AFont.StrikeOut then
+        Line(Metrics.StrikeoutPosition, Metrics.StrikeoutThickness);
     end;
   finally
     SetExceptionMask(Mask);
   end;
 end;
 
-function TSkiaCanvas.TextWidth(const AText: String; const AFont: TLMXFont): Single;
+function TSkiaCanvas.TextWidth(const AText: String; const AFont: TLMXFontData): Single;
 var
   Mask: TFPUExceptionMask;
   Index, Start, Count: Integer;
@@ -383,7 +427,7 @@ begin
   end;
 end;
 
-procedure TSkiaCanvas.FontHeight(const AFont: TLMXFont; out AAscent, ADescent: Single);
+procedure TSkiaCanvas.FontHeight(const AFont: TLMXFontData; out AAscent, ADescent: Single);
 var
   Metrics: TSkFontMetrics;
   Mask: TFPUExceptionMask;

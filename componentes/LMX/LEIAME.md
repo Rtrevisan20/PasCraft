@@ -14,6 +14,15 @@ Como na LCL, no designer e no programa:
 - **`Margins`** é o espaço em volta de um controle com `Align`; **`Padding`**, o espaço por dentro do painel. `Around` soma nos quatro lados.
 - **`Constraints`** limita o tamanho, também o da janela.
 
+## Aparência
+- **`Color`** é a cor do fundo, com os nomes da LCL (`clRed`, `clBtnFace`), da unit `LMX.Graphics`. `clDefault` é a de sempre, e `clNone` não desenha o fundo.
+- **`Font`** vale para os controles de dentro que não escolherem outra (`ParentFont`). A cor dela só não passa para quem tem fundo próprio, como o campo e o botão.
+- **`Opacity`** vai de 0 a 1 e vale também para os controles de dentro.
+- **`Visible`**: um escondido não ocupa o lugar do `Align`. No designer ele continua aparecendo.
+- **`Enabled`**: desligado, o controle e os de dentro ficam apagados, sem mouse nem teclado.
+- **`Cursor`**: com `crDefault`, é o do pai.
+- **`Hint`** aparece com `ShowHint` ligado no controle ou, pelo `ParentShowHint`, no formulário.
+
 ## Como rodar
 ```
 sh componentes/LMX/baixar-skia.sh          # uma vez: a DLL do Skia, 13 MB, fora do Git

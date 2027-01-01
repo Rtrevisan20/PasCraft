@@ -12,7 +12,8 @@ unit LMX.Forms;
 interface
 
 uses
-  Windows, Messages, Classes, SysUtils, Math, LMX.Canvas, LMX.Skia.Canvas, LMX.Controls;
+  Windows, Messages, Classes, SysUtils, Math, LMX.Canvas, LMX.Skia.Canvas, LMX.Graphics,
+  LMX.Controls;
 
 type
   { TLMXForm }
@@ -33,6 +34,8 @@ type
     FFrameMs: Double;
     FReady: Boolean; // a janela já tem o tamanho do formulário, e passa a mandar nele
     FSizing: Boolean;
+    FTip: HWND;
+    FTipText: String;
     FOnCreate, FOnShow, FOnDestroy: TNotifyEvent;
     function GetClientWidth: Integer;
     function GetClientHeight: Integer;
@@ -49,6 +52,7 @@ type
     function SetPointer: Boolean;
     procedure Key(ACode: WPARAM);
     procedure FocusNext(AStep: Integer);
+    procedure ShowTip(const AText: String);
     procedure CollectFocusable(AParent: TLMXControl; AList: TFPList);
     function HandleMessage(AMessage: UINT; AWParam: WPARAM; ALParam: LPARAM; out AResult: LRESULT): Boolean;
     // ILMXHost
@@ -59,6 +63,7 @@ type
     procedure CopyText(const AText: UnicodeString);
     function PasteText: UnicodeString;
     function Confirm(const AText: String): Boolean;
+    procedure Leaving(AControl: TLMXControl);
     function Measure: ILMXCanvas;
   protected
     procedure Notification(AComponent: TComponent; AOperation: TOperation); override;
@@ -88,6 +93,15 @@ type
     property ClientHeight: Integer read GetClientHeight write SetClientHeight stored False;
     /// <summary>O menor e o maior tamanho por dentro da janela.</summary>
     property Constraints;
+    /// <summary>A cor do fundo da janela.</summary>
+    property Color;
+    /// <summary>A fonte dos controles que não escolherem outra.</summary>
+    property Font;
+    /// <summary>O ponteiro do mouse na janela, e nos controles com crDefault.</summary>
+    property Cursor;
+    property Hint;
+    /// <summary>Mostra as dicas da janela e dos controles que usam o ParentShowHint.</summary>
+    property ShowHint;
     property OnCreate: TNotifyEvent read FOnCreate write FOnCreate;
     property OnShow: TNotifyEvent read FOnShow write FOnShow;
     property OnDestroy: TNotifyEvent read FOnDestroy write FOnDestroy;
@@ -121,9 +135,13 @@ procedure ShowMessage(const AText: String);
 
 implementation
 
+uses
+  CommCtrl;
+
 const
   WindowClass = 'LMXForm';
   CaretTimer = 1;
+  FormColor = $FFF3F3F3;
   WM_DPICHANGED = $02E0;
 
 type
@@ -141,7 +159,8 @@ var
 procedure TSkipper.PropertyNotFound(AReader: TReader; AInstance: TPersistent;
   var APropName: String; AIsPath: Boolean; var AHandled, ASkip: Boolean);
 begin
-  if AInstance is TLMXForm then
+  // E o que só existe na fonte da LCL, como CharSet
+  if (AInstance is TLMXForm) or (AInstance is TLMXFont) then
   begin
     AHandled := True;
     ASkip := True;
@@ -343,7 +362,10 @@ end;
 
 procedure TLMXForm.Paint(const ACanvas: ILMXCanvas);
 begin
-  ACanvas.Clear($FFF3F3F3);
+  if Color = clNone then
+    ACanvas.Clear(FormColor)
+  else
+    ACanvas.Clear(LMXColor(Color, FormColor));
 end;
 
 procedure TLMXForm.Show;
@@ -543,7 +565,13 @@ begin
     end;
   end
   else
+  begin
     Hit := ControlAt(X, Y);
+    ShowTip(Hit.ShownHint);
+    // Um desabilitado segura o mouse, e não faz nada com ele
+    if not Hit.IsEnabled then
+      Hit := Self;
+  end;
   if Hit <> FHover then
   begin
     if FHover <> nil then
@@ -573,7 +601,7 @@ begin
     Track.cbSize := SizeOf(Track);
     Track.dwFlags := TME_LEAVE;
     Track.hwndTrack := FHandle;
-    TrackMouseEvent(Track);
+    Windows.TrackMouseEvent(@Track);
   end;
 end;
 
@@ -599,7 +627,7 @@ begin
   X := P.X / FScale;
   Y := P.Y / FScale;
   Hit := ControlAt(X, Y);
-  while (Hit <> nil) and not Hit.MouseWheel(-Steps) do
+  while (Hit <> nil) and not (Hit.IsEnabled and Hit.MouseWheel(-Steps)) do
     Hit := Hit.Parent;
 end;
 
@@ -608,15 +636,41 @@ var
   P: TPoint;
   X, Y: Single;
   Hit: TLMXControl;
+  Shape: TCursor;
+  Arrow: PChar;
 begin
   GetCursorPos(P);
   ScreenToClient(FHandle, P);
   X := P.X / FScale;
   Y := P.Y / FScale;
   Hit := ControlAt(X, Y);
-  Result := Hit.CursorAt(X, Y) = lcSizeWE;
-  if Result then
-    SetCursor(LoadCursor(0, IDC_SIZEWE));
+  Result := Hit.IsEnabled;
+  if not Result then
+    Exit;
+  Shape := Hit.CursorAt(X, Y);
+  Arrow := IDC_ARROW;
+  case Shape of
+    crDefault: Exit(False);
+    crNone:
+    begin
+      SetCursor(0);
+      Exit;
+    end;
+    crCross: Arrow := IDC_CROSS;
+    crIBeam: Arrow := IDC_IBEAM;
+    crSizeNESW, crSizeNE, crSizeSW: Arrow := IDC_SIZENESW;
+    crSizeNWSE, crSizeNW, crSizeSE: Arrow := IDC_SIZENWSE;
+    crSizeNS, crSizeN, crSizeS, crVSplit: Arrow := IDC_SIZENS;
+    crSizeWE, crSizeW, crSizeE, crHSplit: Arrow := IDC_SIZEWE;
+    crSizeAll: Arrow := IDC_SIZEALL;
+    crUpArrow: Arrow := IDC_UPARROW;
+    crHourGlass, crSQLWait: Arrow := IDC_WAIT;
+    crAppStart: Arrow := IDC_APPSTARTING;
+    crNo, crNoDrop: Arrow := IDC_NO;
+    crHelp: Arrow := IDC_HELP;
+    crHandPoint: Arrow := IDC_HAND;
+  end;
+  SetCursor(LoadCursor(0, Arrow));
 end;
 
 procedure TLMXForm.Key(ACode: WPARAM);
@@ -662,13 +716,19 @@ begin
   end;
 end;
 
+function CanTake(AControl: TLMXControl): Boolean;
+begin
+  Result := AControl.CanFocus and AControl.IsVisible and AControl.IsEnabled;
+end;
+
 procedure TLMXForm.CollectFocusable(AParent: TLMXControl; AList: TFPList);
 var
   I: Integer;
 begin
   for I := 0 to AParent.ChildCount - 1 do
   begin
-    if AParent.Children[I].CanFocus then
+    // O atual entra mesmo que não possa mais ter o foco: é dele que se acha o próximo
+    if (AParent.Children[I] = FFocused) or CanTake(AParent.Children[I]) then
       AList.Add(AParent.Children[I]);
     CollectFocusable(AParent.Children[I], AList);
   end;
@@ -678,6 +738,7 @@ procedure TLMXForm.FocusNext(AStep: Integer);
 var
   List: TFPList;
   I: Integer;
+  Next: TLMXControl;
 begin
   List := TFPList.Create;
   try
@@ -687,7 +748,10 @@ begin
     I := List.IndexOf(FFocused);
     if (I < 0) and (AStep < 0) then
       I := 0;
-    Focus(TLMXControl(List[(I + AStep + List.Count) mod List.Count]));
+    Next := TLMXControl(List[(I + AStep + List.Count) mod List.Count]);
+    if not CanTake(Next) then
+      Next := nil;
+    Focus(Next);
   finally
     List.Free;
   end;
@@ -695,7 +759,78 @@ end;
 
 procedure TLMXForm.FocusControl(AControl: TLMXControl);
 begin
-  Focus(AControl);
+  if (AControl = nil) or (AControl.IsVisible and AControl.IsEnabled) then
+    Focus(AControl);
+end;
+
+{ AControl foi escondido ou desabilitado }
+procedure TLMXForm.Leaving(AControl: TLMXControl);
+
+  function Inside(AInner: TLMXControl): Boolean;
+  begin
+    while (AInner <> nil) and (AInner <> AControl) do
+      AInner := AInner.Parent;
+    Result := AInner <> nil;
+  end;
+
+begin
+  if Inside(FCaptured) then
+  begin
+    FCaptured := nil;
+    ReleaseCapture;
+  end;
+  if Inside(FHover) then
+  begin
+    FHover.MouseLeave;
+    FHover := nil;
+  end;
+  if Inside(FFocused) then
+    FocusNext(1);
+end;
+
+type
+  // Sem o lpReserved, que só a comctl32 6 conhece: o programa pode não ter o manifesto dela
+  TTipInfo = record
+    Size, Flags: UINT;
+    Window: HWND;
+    Id: PtrUInt;
+    Area: TRect;
+    Instance: HINST;
+    Text: PWideChar;
+    Param: LPARAM;
+  end;
+
+{ A dica é a janelinha do Windows, que cuida do tempo e do lugar. Vazio: nenhuma }
+procedure TLMXForm.ShowTip(const AText: String);
+var
+  Info: TTipInfo;
+  Wide: UnicodeString;
+begin
+  if (AText = FTipText) or (FHandle = 0) then
+    Exit;
+  FTipText := AText;
+  Wide := UTF8Decode(AText);
+  Info := Default(TTipInfo);
+  Info.Size := SizeOf(Info);
+  Info.Flags := TTF_IDISHWND or TTF_SUBCLASS;
+  Info.Window := FHandle;
+  Info.Id := FHandle;
+  Info.Text := PWideChar(Wide);
+  if FTip = 0 then
+  begin
+    InitCommonControls;
+    FTip := CreateWindowExW(WS_EX_TOPMOST, 'tooltips_class32', nil,
+      WS_POPUP or TTS_ALWAYSTIP or TTS_NOPREFIX, 0, 0, 0, 0, FHandle, 0, HInstance, nil);
+    SendMessageW(FTip, TTM_ADDTOOLW, 0, LPARAM(@Info));
+    // Com uma largura, a dica aceita mais de uma linha
+    SendMessageW(FTip, TTM_SETMAXTIPWIDTH, 0, Round(400 * FScale));
+  end
+  else
+  begin
+    // A anterior some, e o tempo de espera recomeça
+    SendMessageW(FTip, TTM_POP, 0, 0);
+    SendMessageW(FTip, TTM_UPDATETIPTEXTW, 0, LPARAM(@Info));
+  end;
 end;
 
 procedure TLMXForm.Redraw;
@@ -793,11 +928,14 @@ begin
     WM_ERASEBKGND: AResult := 1;
     WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP: Mouse(AMessage, ALParam);
     WM_MOUSELEAVE:
+    begin
+      ShowTip('');
       if FHover <> nil then
       begin
         FHover.MouseLeave;
         FHover := nil;
       end;
+    end;
     WM_MOUSEWHEEL: Wheel(SmallInt(HiWord(DWORD(AWParam))), ALParam);
     WM_SETCURSOR:
       if (LoWord(DWORD(ALParam)) = HTCLIENT) and SetPointer then
@@ -845,6 +983,9 @@ begin
     begin
       KillTimer(FHandle, CaretTimer);
       FHandle := 0;
+      // O Windows a destrói junto com a dona
+      FTip := 0;
+      FTipText := '';
       FReady := False;
       if Self = Application.MainForm then
         PostQuitMessage(0);

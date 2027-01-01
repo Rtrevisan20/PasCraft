@@ -31,6 +31,10 @@
         <UnitName Value="LMX.Skia.Canvas"/>
       </Item>
       <Item>
+        <Filename Value="LMX.Graphics.pas"/>
+        <UnitName Value="LMX.Graphics"/>
+      </Item>
+      <Item>
         <Filename Value="LMX.Controls.pas"/>
         <UnitName Value="LMX.Controls"/>
       </Item>

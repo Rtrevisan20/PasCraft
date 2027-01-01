@@ -386,7 +386,7 @@ fn converts_a_project_with_the_old_names() {
     let old = |path: &Path| {
         let text = std::fs::read_to_string(path).unwrap();
         let text = text.replace("LMX.Forms", "LmxForms").replace("LMX.Controls", "LmxControls");
-        let text = text.replace(", LMX.StdCtrls", "").replace("TLMX", "TLmx");
+        let text = text.replace(", LMX.StdCtrls", "").replace(", LMX.Graphics", "").replace("TLMX", "TLmx");
         std::fs::write(path, &text).unwrap();
         text
     };
@@ -531,6 +531,113 @@ fn aligns_controls_in_the_designer() {
     window.settle();
     assert_eq!(window.designer().load_error, None);
     assert_eq!(window.lfm(), lfm);
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn changes_the_look_of_lmx_controls() {
+    use pascraft::controller::pascraft_designer::Action;
+    let dir = temp_dir("lmx aparencia");
+    let mut window = window(&dir, ProjectKind::Lmx);
+    let prop = |w: &Window, name: &str| {
+        w.designer().design.props.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("sem {name}")).clone()
+    };
+    let pixel = |w: &Window, x: usize, y: usize| {
+        let at = (y * w.designer().design.width + x) * 4;
+        let bgra = &w.designer().image[at..at + 3];
+        [bgra[2], bgra[1], bgra[0]]
+    };
+    let set = |w: &mut Window, prop: &str, value: &str| {
+        w.set(prop, value);
+        w.settle();
+        assert_eq!(w.designer().message, "", "{prop} = {value}");
+    };
+    // No formulário, que aqui é da LCL
+    set(&mut window, "Font.Style", "fsBold");
+    set(&mut window, "Font.Color", "clRed");
+    set(&mut window, "Color", "clSkyBlue");
+    set(&mut window, "ShowHint", "True");
+
+    window.add("TLMXLabel", 40.0, 200.0);
+    let red = |w: &Window| (40..200).any(|x| (200..220).any(|y| { let [r, g, b] = pixel(w, x, y); r > 200 && g < 60 && b < 60 }));
+    assert!(red(&window), "o rótulo usa a cor do formulário");
+    assert_eq!(pixel(&window, 190, 202), [0xA6, 0xCA, 0xF0], "e deixa ver o fundo");
+    set(&mut window, "Font.Color", "clNavy");
+    assert_eq!(prop(&window, "ParentFont").value, "False");
+    assert!(!red(&window));
+    set(&mut window, "Hint", "O nome");
+
+    window.add("TLMXButton", 40.0, 40.0);
+    assert_eq!(prop(&window, "Color").kind, "color");
+    assert!(prop(&window, "Cursor").options.iter().any(|o| o == "crHandPoint"));
+    assert_eq!(prop(&window, "Font").kind, "group");
+    let clean = window.lfm();
+    let button = clean.split("object LMXButton1").nth(1).unwrap();
+    for unchanged in ["Color", "Font", "Opacity", "Visible", "Enabled", "Cursor", "ShowHint"] {
+        assert!(!button.contains(unchanged), "{button}");
+    }
+    set(&mut window, "Color", "$00302010");
+    assert_eq!(pixel(&window, 48, 45), [0x10, 0x20, 0x30]);
+    set(&mut window, "Color", "clLime");
+    assert_eq!((prop(&window, "Color").value.as_str(), pixel(&window, 48, 45)), ("clLime", [0, 255, 0]));
+    set(&mut window, "Opacity", "0,3");
+    set(&mut window, "Opacity", "0.5");
+    let [r, _, _] = pixel(&window, 48, 45);
+    assert!((0x51..=0x55).contains(&r), "metade do fundo: {r}");
+    set(&mut window, "Opacity", "1");
+    set(&mut window, "Cursor", "crHandPoint");
+    set(&mut window, "Visible", "False");
+    assert_eq!(pixel(&window, 48, 45), [0, 255, 0], "no designer ele continua à vista");
+    set(&mut window, "Enabled", "False");
+    assert_ne!(pixel(&window, 48, 45), [0, 255, 0], "apagado");
+
+    // Um painel por cima do botão, e depois por trás
+    window.add("TLMXPanel", 300.0, 60.0);
+    window.run(Command::Design(Action::Move { name: "LMXPanel1".into(), left: 30, top: 30, size: Some((120, 60)), gesture: 0 }));
+    window.settle();
+    assert_eq!(pixel(&window, 48, 45), [255, 255, 255]);
+    let order = |w: &mut Window, name: &str, step| {
+        w.run(Command::Design(Action::Reorder { name: name.into(), step }));
+        w.settle();
+        assert_eq!(w.designer().message, "");
+    };
+    order(&mut window, "LMXButton1", "last");
+    assert_ne!(pixel(&window, 48, 45), [255, 255, 255]);
+    let lfm = window.lfm();
+    assert!(lfm.find("LMXPanel1") < lfm.find("LMXButton1"), "a ordem fica gravada: {lfm}");
+    order(&mut window, "LMXButton1", "first");
+    assert_eq!(pixel(&window, 48, 45), [255, 255, 255]);
+    window.run(Command::Design(Action::Undo));
+    window.settle();
+    assert_eq!(window.lfm(), lfm);
+
+    // O programa lê tudo isso, também o que só a fonte da LCL tem
+    compile(&mut window);
+    let project = window.view.workspace.project.as_ref().unwrap();
+    let (lpr, exe) = (project.file.with_extension("lpr"), project.executable.clone());
+    let source = std::fs::read_to_string(&lpr).unwrap();
+    let begin = source.rfind("begin").unwrap();
+    let source = source[..begin].replacen("LMX.Forms,", "Classes, SysUtils, LMX.Graphics, LMX.Controls, LMX.Forms,", 1)
+        + "var\n  Answer: TStringList;\nbegin\n  Answer := TStringList.Create;\n  try\n    \
+           Application.Initialize;\n    Application.CreateForm(TForm1, Form1);\n    with Form1 do\n      \
+           Answer.Text := Format('%x %s %s %x %s %d %s %s', [Integer(Color), BoolToStr(LMXLabel1.TextFont.Bold, True), \
+           LMXLabel1.ShownHint, LMXLabel1.FontColor(0), BoolToStr(LMXButton1.Visible or LMXButton1.Enabled, True), \
+           LMXButton1.Cursor, BoolToStr(LMXButton1.Color = clLime, True), BoolToStr(LMXButton1.ParentFont, True)]);\n  \
+           except\n    on E: Exception do\n      Answer.Text := E.ClassName + ': ' + E.Message;\n  end;\n  \
+           Answer.SaveToFile('resposta.txt');\nend.\n";
+    std::fs::write(&lpr, source).unwrap();
+    compile(&mut window);
+    let folder = exe.parent().unwrap();
+    let mut program = Process::new(&exe).current_dir(folder).spawn().unwrap();
+    let start = std::time::Instant::now();
+    while program.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = program.kill();
+    let _ = program.wait();
+    let answer = std::fs::read_to_string(folder.join("resposta.txt")).expect("o programa não respondeu");
+    assert_eq!(answer.trim(), "F0CAA6 True O nome FF000080 False -21 True True");
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

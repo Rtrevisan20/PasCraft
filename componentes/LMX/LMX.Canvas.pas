@@ -18,16 +18,19 @@ type
     Left, Top, Right, Bottom: Single;
   end;
 
-  TLMXFont = record
+  // A fonte de um desenho, com o tamanho em pontos da tela. A propriedade Font é TLMXFont
+  TLMXFontData = record
     Name: String;
     Size: Single;
-    Bold: Boolean;
+    Bold, Italic, Underline, StrikeOut: Boolean;
   end;
 
   ILMXCanvas = interface
     ['{5B0B5C0E-6E0B-4C6B-9F2D-3C1B7F1A9D01}']
     procedure Clear(AColor: TLMXColor);
     procedure Save;
+    // O que vier até o Restore sai com esta opacidade, de 0 a 1
+    procedure SaveOpacity(AOpacity: Single);
     procedure Restore;
     procedure Translate(AX, AY: Single);
     procedure ClipRect(const ARect: TLMXRect);
@@ -36,11 +39,11 @@ type
     // ARect é a forma que faz a sombra
     procedure Shadow(const ARect: TLMXRect; ARadius, ABlur: Single; AColor: TLMXColor);
     // AY é a linha de base. AText em UTF-8
-    procedure DrawText(const AText: String; AX, AY: Single; const AFont: TLMXFont;
+    procedure DrawText(const AText: String; AX, AY: Single; const AFont: TLMXFontData;
       AColor: TLMXColor);
-    function TextWidth(const AText: String; const AFont: TLMXFont): Single;
+    function TextWidth(const AText: String; const AFont: TLMXFontData): Single;
     // Os dois positivos, a partir da linha de base
-    procedure FontHeight(const AFont: TLMXFont; out AAscent, ADescent: Single);
+    procedure FontHeight(const AFont: TLMXFontData; out AAscent, ADescent: Single);
   end;
 
   // ABits: 32 bits por ponto (BGRA), de cima para baixo. Tem que viver mais que a superfície
@@ -53,12 +56,12 @@ var
 function LMXRect(ALeft, ATop, ARight, ABottom: Single): TLMXRect;
 function LMXInflate(const ARect: TLMXRect; AX, AY: Single): TLMXRect;
 function LMXOffset(const ARect: TLMXRect; AX, AY: Single): TLMXRect;
-function LMXFont(const AName: String; ASize: Single; ABold: Boolean = False): TLMXFont;
+function LMXFont(const AName: String; ASize: Single; ABold: Boolean = False): TLMXFontData;
 
 { Lê a letra que começa em AIndex e põe AIndex na seguinte. Um byte inválido vale $FFFD }
 function LMXNextChar(const AText: String; var AIndex: Integer): Cardinal;
 { O texto em uma linha e dentro de AWidth, com "…" no fim se não couber inteiro }
-function LMXFitText(const ACanvas: ILMXCanvas; const AText: String; const AFont: TLMXFont;
+function LMXFitText(const ACanvas: ILMXCanvas; const AText: String; const AFont: TLMXFontData;
   AWidth: Single): String;
 
 implementation
@@ -84,8 +87,9 @@ begin
   Result := LMXRect(ARect.Left + AX, ARect.Top + AY, ARect.Right + AX, ARect.Bottom + AY);
 end;
 
-function LMXFont(const AName: String; ASize: Single; ABold: Boolean): TLMXFont;
+function LMXFont(const AName: String; ASize: Single; ABold: Boolean): TLMXFontData;
 begin
+  Result := Default(TLMXFontData);
   Result.Name := AName;
   Result.Size := ASize;
   Result.Bold := ABold;
@@ -126,7 +130,7 @@ begin
   end;
 end;
 
-function LMXFitText(const ACanvas: ILMXCanvas; const AText: String; const AFont: TLMXFont;
+function LMXFitText(const ACanvas: ILMXCanvas; const AText: String; const AFont: TLMXFontData;
   AWidth: Single): String;
 const
   Ellipsis = #$E2#$80#$A6; // …
