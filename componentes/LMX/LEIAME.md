@@ -45,6 +45,23 @@ O que convém saber:
 - **`CornerRadius`** é o arredondado dos cantos. 0 os deixa retos.
 - **Como na LCL:** `Alignment`, `TextHint`, `MaxLength`, `ReadOnly`, `PasswordChar`, `CharCase`, `NumbersOnly`, `AutoSelect` e `OnEditingDone`. O `NumbersOnly` só aceita algarismos, sem sinal nem vírgula.
 
+## Rótulo, botão e painel
+- **Texto:** `Alignment` e `WordWrap` nos três. Na altura, o rótulo tem o `Layout`, e o painel, o `VerticalAlignment`. O painel nasce com o `Caption` vazio.
+- **`AutoSize`**, no rótulo e no botão, deixa o controle do tamanho do texto. Com o `WordWrap`, só a altura muda. Ele nasce desligado, diferente do `TLabel` da LCL.
+- **`Border`** e **`CornerRadius`**, no botão e no painel, são os mesmos do campo de texto. A borda do botão nasce desligada, e escolher a cor, a espessura ou os lados dela a liga.
+- **`Default`** e **`Cancel`**, no botão: o Enter e o Esc clicam nele de qualquer lugar do formulário. Na grade, o Enter continua abrindo a célula.
+- **`ModalResult`**, no botão, fecha um formulário aberto com o `ShowModal`, que devolve esse valor. No `OnClick`, `ModalResult := mrNone` desiste de fechar.
+
+```pascal
+Form2 := TForm2.Create(nil);
+try
+  if Form2.ShowModal = mrOK then
+    Gravar;
+finally
+  Form2.Free;
+end;
+```
+
 ## Botão e grade
 - **`FocusLine`**, no botão, é a linha por dentro de quem tem o foco: `Visible` liga e desliga, `Color` é a cor, `Width`, a espessura, e `Spacing`, o espaço até a borda.
 - **`Appearance`**, na grade, junta as cores dela:
@@ -86,7 +103,7 @@ Para editar:
 ## O que falta resolver
 - O `LMXTest` travou 2 vezes, com a suíte da IDE rodando junto. Não se repetiu em cerca de 950 execuções, e a causa não é conhecida.
 - No designer, o formulário é um `TForm` que faz o papel do `TLMXForm`, só com as propriedades que os dois têm. Os controles ainda não mudam de ordem.
-- Faltam `ShowModal`, temporizador, menus, caixas de diálogo e os outros controles. Para avisos há o `ShowMessage`.
+- Faltam temporizador, menus, caixas de diálogo e os outros controles. Para avisos há o `ShowMessage`.
 - Os emojis feitos de várias partes, como as famílias, saem separados, e o árabe sai sem ligar as letras.
 - Sem leitor de tela, sem posição da janela de composição (chinês, japonês) e sem escrita da direita para a esquerda.
 

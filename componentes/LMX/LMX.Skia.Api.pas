@@ -106,14 +106,25 @@ var
 
 { Levanta um erro se a DLL não estiver lá ou se faltar uma função }
 procedure NeedSkia;
+{ O caminho do programa }
+function ProgramFile: UnicodeString;
 
 implementation
 
 uses
-  SysUtils, dynlibs;
+  Windows, SysUtils, dynlibs;
 
 var
   Loaded: TLibHandle = NilHandle;
+
+{ O ParamStr vem na codificação do Windows, e o LMX muda o programa para UTF-8: uma pasta com
+  acento não seria achada }
+function ProgramFile: UnicodeString;
+var
+  Path: array[0..32767] of WideChar;
+begin
+  SetString(Result, PWideChar(@Path[0]), GetModuleFileNameW(0, @Path[0], Length(Path)));
+end;
 
 procedure NeedSkia;
 var
@@ -130,7 +141,7 @@ begin
   if Loaded <> NilHandle then
     Exit;
   // Do lado do programa primeiro, e não da pasta atual
-  Handle := LoadLibrary(ExtractFilePath(ParamStr(0)) + SkiaLibrary);
+  Handle := dynlibs.LoadLibrary(ExtractFilePath(ProgramFile) + UnicodeString(SkiaLibrary));
   if Handle = NilHandle then
     raise Exception.CreateFmt('Não achei a %s ao lado do programa.', [SkiaLibrary]);
   Find(sk_surface_new_raster_direct, 'sk_surface_new_raster_direct');

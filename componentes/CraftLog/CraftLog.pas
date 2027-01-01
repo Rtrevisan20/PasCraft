@@ -270,6 +270,23 @@ begin
   Result := Result + Copy(aText, Start, Last - Start + 1);
 end;
 
+{ O caminho do programa. No Windows o ParamStr vem na codificação do sistema, e um programa que usa
+  UTF-8 leria errado um nome com acento }
+function ProgramFile: string;
+{$IFDEF WINDOWS}
+var
+  Path: array[0..32767] of WideChar;
+  Name: UnicodeString;
+begin
+  SetString(Name, PWideChar(@Path[0]), GetModuleFileNameW(0, @Path[0], Length(Path)));
+  Result := string(Name);
+end;
+{$ELSE}
+begin
+  Result := ParamStr(0);
+end;
+{$ENDIF}
+
 function LogLine(const aEntry: TLogEntry): UTF8String;
 var
   Start: UTF8String;
@@ -306,7 +323,7 @@ procedure TLogFile.SetName(const aValue: string);
 begin
   Close;
   if aValue = '' then
-    FName := ChangeFileExt(ParamStr(0), '.log')
+    FName := ChangeFileExt(ProgramFile, '.log')
   else
     FName := ExpandFileName(aValue);
 end;
@@ -396,7 +413,7 @@ begin
       DeleteOldDays;
     Exit;
   end;
-  if SameFileName(FName, ChangeFileExt(ParamStr(0), '.log'))
+  if SameFileName(FName, ChangeFileExt(ProgramFile, '.log'))
     and OpenIn(IncludeTrailingPathDelimiter(GetAppConfigDir(False)) + ExtractFileName(Stem)) then
   begin
     if FRotation = lrDaily then

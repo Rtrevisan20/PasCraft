@@ -80,6 +80,7 @@ type
     function KeyTab(ABack: Boolean): Boolean; override;
     procedure FocusLeft; override;
     function KeyTarget: TLMXControl; override;
+    function WantsKey(AKey: TLMXKey): Boolean; override;
   end;
 
   TLMXGridDrag = (ldNone, ldColumn, ldVertical, ldHorizontal);
@@ -212,6 +213,7 @@ type
     procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); override;
     // Só sobre uma linha: as barras e os títulos não contam
     function Clickable: Boolean; override;
+    function WantsKey(AKey: TLMXKey): Boolean; override;
     procedure MouseCancel; override;
     procedure MouseDown(AX, AY: Single; AExtend: Boolean); override;
     procedure MouseMove(AX, AY: Single); override;
@@ -450,6 +452,12 @@ begin
     FGrid.SelectedColumn := Column + 1;
   if FGrid.SelectedColumn <> Column then
     FGrid.OpenEditor;
+end;
+
+{ O Enter e o Esc fecham a célula }
+function TLMXCellEdit.WantsKey(AKey: TLMXKey): Boolean;
+begin
+  Result := AKey in [lkEnter, lkEscape];
 end;
 
 { As teclas da célula são da grade, como na LCL }
@@ -972,6 +980,13 @@ end;
 function TLMXDBGrid.Clickable: Boolean;
 begin
   Result := FOnRow;
+end;
+
+{ O Enter abre a célula, e o Esc desiste do que foi mudado na linha }
+function TLMXDBGrid.WantsKey(AKey: TLMXKey): Boolean;
+begin
+  Result := (AKey = lkEnter)
+    or (AKey = lkEscape) and FLink.Active and (FLink.DataSet.State in dsEditModes);
 end;
 
 procedure TLMXDBGrid.MouseCancel;

@@ -1767,6 +1767,11 @@ begin
     raise EPasCraftHost.CreateFmt('%s não é um número.', [AText]);
 end;
 
+const
+  // O .lfm guarda o número, e o programa não saberia ler o nome
+  ModalNames: array[0..11] of String = ('mrNone', 'mrOK', 'mrCancel', 'mrAbort', 'mrRetry', 'mrIgnore',
+    'mrYes', 'mrNo', 'mrAll', 'mrNoToAll', 'mrYesToAll', 'mrClose');
+
 procedure TPasCraftFormModel.SetValue(const AProp, AValue: String; AInstance: TPersistent;
   AInfo: PPropInfo);
 var
@@ -1787,7 +1792,9 @@ begin
       [TComponent(Instance).Name]);
   case Info^.PropType^.Kind of
     tkInteger:
-      if Info^.PropType = TypeInfo(TShortCut) then
+      if (Info^.PropType^.Name = 'TModalResult') and (AnsiIndexText(AValue, ModalNames) >= 0) then
+        SetOrdProp(Instance, Info, AnsiIndexText(AValue, ModalNames))
+      else if Info^.PropType = TypeInfo(TShortCut) then
       begin
         Number := TextToShortCutRaw(AValue);
         if (Number = 0) and (Trim(AValue) <> '') then
@@ -2148,7 +2155,7 @@ end;
 function TPasCraftFormModel.PropToJSON(AInstance: TPersistent; AInfo: PPropInfo;
   const APath: String): TJSONObject;
 var
-  Kind, Value, Color: String;
+  Kind, Value, Color, Name: String;
   Options: TJSONArray;
   ToIdent: TIntToIdent;
   Number: Int64;
@@ -2173,6 +2180,15 @@ begin
         // Zero é o tamanho do sistema: a pessoa quer saber qual é
         if (Number = 0) and (AInstance is TFont) and SameText(AInfo^.Name, 'Size') then
           Value := IntToStr(SystemFontSize(TFont(AInstance)));
+        if AInfo^.PropType^.Name = 'TModalResult' then
+        begin
+          Kind := 'choice';
+          Options := TJSONArray.Create;
+          for Name in ModalNames do
+            Options.Add(Name);
+          if (Number >= 0) and (Number <= High(ModalNames)) then
+            Value := ModalNames[Number];
+        end;
         // Pelo nome: os do LMX são de outro tipo, com os mesmos valores
         if AInfo^.PropType^.Name = 'TCursor' then
         begin

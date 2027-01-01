@@ -13,12 +13,27 @@ type
   { TLMXLabel }
 
   TLMXLabel = class(TLMXVisualControl)
+  private
+    FAlignment: TAlignment;
+    FLayout: TTextLayout;
+    FWordWrap: Boolean;
+    procedure SetAlignment(AValue: TAlignment);
+    procedure SetLayout(AValue: TTextLayout);
+    procedure SetWordWrap(AValue: Boolean);
   protected
+    procedure FitSize(var AWidth, AHeight: Integer); override;
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
     constructor Create(AOwner: TComponent); override;
   published
     property Caption;
+    property Alignment: TAlignment read FAlignment write SetAlignment default taLeftJustify;
+    /// <summary>O lugar do texto na altura do controle.</summary>
+    property Layout: TTextLayout read FLayout write SetLayout default tlCenter;
+    /// <summary>Quebra em mais linhas o texto que não couber na largura.</summary>
+    property WordWrap: Boolean read FWordWrap write SetWordWrap default False;
+    /// <summary>O controle fica do tamanho do texto. Com o WordWrap, só a altura muda.</summary>
+    property AutoSize;
     property OnDblClick;
   end;
 
@@ -53,10 +68,20 @@ type
   TLMXButton = class(TLMXFocusControl)
   private
     FHover, FPressed: Boolean;
+    FDefault, FCancel, FWordWrap: Boolean;
+    FModalResult: TModalResult;
+    FAlignment: TAlignment;
+    FCornerRadius: Integer;
+    FBorder: TLMXBorderLine;
     FFocusLine: TLMXFocusLine;
     procedure SetFocusLine(AValue: TLMXFocusLine);
+    procedure SetBorder(AValue: TLMXBorderLine);
+    procedure SetAlignment(AValue: TAlignment);
+    procedure SetWordWrap(AValue: Boolean);
+    procedure SetCornerRadius(AValue: Integer);
     procedure FocusLineChanged(ASender: TObject);
   protected
+    procedure FitSize(var AWidth, AHeight: Integer); override;
     function CoversParent: Boolean; override;
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
@@ -67,6 +92,9 @@ type
     procedure MouseUp(AX, AY: Single); override;
     procedure MouseLeave; override;
     function TakesDblClick: Boolean; override;
+    procedure Click; override;
+    function WantsKey(AKey: TLMXKey): Boolean; override;
+    function Answers(AKey: TLMXKey): Boolean; override;
     procedure MouseCancel; override;
     procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); override;
     procedure KeyText(const AText: UnicodeString); override;
@@ -74,45 +102,21 @@ type
     property Caption;
     /// <summary>A linha por dentro do botão quando ele tem o foco.</summary>
     property FocusLine: TLMXFocusLine read FFocusLine write SetFocusLine;
-  end;
-
-  TLMXLineSide = (lsLeft, lsTop, lsRight, lsBottom);
-  TLMXLineSides = set of TLMXLineSide;
-
-const
-  AllLineSides = [lsLeft, lsTop, lsRight, lsBottom];
-
-type
-  { TLMXBorderLine }
-
-  /// <summary>Uma linha em volta do controle, ou só em alguns lados.</summary>
-  TLMXBorderLine = class(TPersistent)
-  private
-    FVisible: Boolean;
-    FColor: TColor;
-    FWidth, FUsualWidth: Integer;
-    FSides: TLMXLineSides;
-    FOnChange: TNotifyEvent;
-    procedure SetVisible(AValue: Boolean);
-    procedure SetColor(AValue: TColor);
-    procedure SetWidth(AValue: Integer);
-    procedure SetSides(AValue: TLMXLineSides);
-    function IsWidthStored: Boolean;
-  public
-    constructor Create(AOnChange: TNotifyEvent; AWidth: Integer);
-    procedure Assign(ASource: TPersistent); override;
-    // Aparece em algum lado
-    function Shown: Boolean;
-    procedure Paint(const ACanvas: ILMXCanvas; const AShape: TLMXRect; ARadius: Single; AUsual: TLMXColor);
-  published
-    /// <summary>Desligado, a linha não aparece.</summary>
-    property Visible: Boolean read FVisible write SetVisible default True;
-    /// <summary>clDefault é a cor de sempre.</summary>
-    property Color: TColor read FColor write SetColor default clDefault;
-    /// <summary>A espessura, em pixels.</summary>
-    property Width: Integer read FWidth write SetWidth stored IsWidthStored;
-    /// <summary>Os lados em que a linha aparece. Só lsBottom a deixa embaixo do texto.</summary>
-    property Sides: TLMXLineSides read FSides write SetSides default AllLineSides;
+    /// <summary>A linha em volta do botão. Nasce desligada, e escolher a cor a liga.</summary>
+    property Border: TLMXBorderLine read FBorder write SetBorder;
+    /// <summary>O arredondado dos cantos, em pixels. 0 deixa os cantos retos.</summary>
+    property CornerRadius: Integer read FCornerRadius write SetCornerRadius default 6;
+    property Alignment: TAlignment read FAlignment write SetAlignment default taCenter;
+    /// <summary>Quebra em mais linhas o texto que não couber na largura.</summary>
+    property WordWrap: Boolean read FWordWrap write SetWordWrap default False;
+    /// <summary>O botão fica do tamanho do texto. Com o WordWrap, só a altura muda.</summary>
+    property AutoSize;
+    /// <summary>O Enter clica neste botão, de qualquer lugar do formulário.</summary>
+    property Default: Boolean read FDefault write FDefault default False;
+    /// <summary>O Esc clica neste botão, de qualquer lugar do formulário.</summary>
+    property Cancel: Boolean read FCancel write FCancel default False;
+    /// <summary>Clicar fecha um formulário aberto com o ShowModal, que devolve este valor.</summary>
+    property ModalResult: TModalResult read FModalResult write FModalResult default mrNone;
   end;
 
   // Os nomes são os da LCL
@@ -219,12 +223,15 @@ const
   // Sobre uma cor escolhida, que pode ser escura
   SelectionOver = $602C6AA0;
   TextInset = 8;
-  ButtonRadius = 6;
+  // Entre os lados do botão e o texto
+  ButtonSide = 16;
+  ButtonTop = 7;
 
 { TLMXLabel }
 
 constructor TLMXLabel.Create(AOwner: TComponent);
 begin
+  FLayout := tlCenter;
   inherited Create(AOwner);
   SetBounds(0, 0, 160, 20);
 end;
@@ -232,7 +239,45 @@ end;
 procedure TLMXLabel.Paint(const ACanvas: ILMXCanvas);
 begin
   ACanvas.FillRound(LMXRect(0, 0, Width, Height), 0, LMXColor(Color, 0));
-  ACanvas.DrawText(Caption, 0, Baseline(ACanvas), TextFont, FontColor(LMXTextColor));
+  PaintText(ACanvas, LMXRect(0, 0, Width, Height), Caption, FAlignment, FLayout, FWordWrap,
+    FontColor(LMXTextColor));
+end;
+
+procedure TLMXLabel.SetAlignment(AValue: TAlignment);
+begin
+  FAlignment := AValue;
+  Invalidate;
+end;
+
+procedure TLMXLabel.SetLayout(AValue: TTextLayout);
+begin
+  FLayout := AValue;
+  Invalidate;
+end;
+
+procedure TLMXLabel.SetWordWrap(AValue: Boolean);
+begin
+  FWordWrap := AValue;
+  AdjustSize;
+  Invalidate;
+end;
+
+{ O lado que o Align estica não é do texto }
+procedure FitText(AAlign: TLMXAlign; AWrap: Boolean; AFitWidth, AFitHeight: Integer;
+  var AWidth, AHeight: Integer);
+begin
+  if not AWrap and not (AAlign in [alTop, alBottom, alClient]) then
+    AWidth := Max(AFitWidth, 1);
+  if not (AAlign in [alLeft, alRight, alClient]) then
+    AHeight := AFitHeight;
+end;
+
+procedure TLMXLabel.FitSize(var AWidth, AHeight: Integer);
+var
+  W, H: Integer;
+begin
+  MeasureText(Caption, Ord(FWordWrap) * AWidth, W, H);
+  FitText(Align, FWordWrap, W, H, AWidth, AHeight);
 end;
 
 { TLMXFocusLine }
@@ -291,6 +336,60 @@ destructor TLMXButton.Destroy;
 begin
   inherited Destroy;
   FFocusLine.Free;
+  FBorder.Free;
+end;
+
+procedure TLMXButton.SetBorder(AValue: TLMXBorderLine);
+begin
+  FBorder.Assign(AValue);
+end;
+
+procedure TLMXButton.SetAlignment(AValue: TAlignment);
+begin
+  FAlignment := AValue;
+  Invalidate;
+end;
+
+procedure TLMXButton.SetWordWrap(AValue: Boolean);
+begin
+  FWordWrap := AValue;
+  AdjustSize;
+  Invalidate;
+end;
+
+procedure TLMXButton.SetCornerRadius(AValue: Integer);
+begin
+  FCornerRadius := Max(AValue, 0);
+  Invalidate;
+end;
+
+procedure TLMXButton.FitSize(var AWidth, AHeight: Integer);
+var
+  W, H: Integer;
+begin
+  MeasureText(Caption, Ord(FWordWrap) * Max(AWidth - ButtonSide, 1), W, H);
+  FitText(Align, FWordWrap, W + 2 * ButtonSide, H + 2 * ButtonTop, AWidth, AHeight);
+end;
+
+procedure TLMXButton.Click;
+var
+  Shown: ILMXHost;
+begin
+  // Antes do OnClick, que pode desistir com ModalResult := mrNone no formulário
+  Shown := Host;
+  if (FModalResult <> mrNone) and (Shown <> nil) then
+    Shown.SetModalResult(FModalResult);
+  inherited Click;
+end;
+
+function TLMXButton.WantsKey(AKey: TLMXKey): Boolean;
+begin
+  Result := AKey = lkEnter;
+end;
+
+function TLMXButton.Answers(AKey: TLMXKey): Boolean;
+begin
+  Result := FDefault and (AKey = lkEnter) or FCancel and (AKey = lkEscape);
 end;
 
 procedure TLMXButton.SetFocusLine(AValue: TLMXFocusLine);
@@ -306,6 +405,9 @@ end;
 constructor TLMXButton.Create(AOwner: TComponent);
 begin
   FFocusLine := TLMXFocusLine.Create(@FocusLineChanged);
+  FBorder := TLMXBorderLine.Create(Self, @FocusLineChanged, 1, False);
+  FCornerRadius := 6;
+  FAlignment := taCenter;
   inherited Create(AOwner);
   SetBounds(0, 0, 96, 32);
 end;
@@ -324,7 +426,7 @@ procedure TLMXButton.Paint(const ACanvas: ILMXCanvas);
 var
   Shape: TLMXRect;
   Fill, Letters: TLMXColor;
-  Style: TLMXFontData;
+  Gap: Integer;
 begin
   Shape := LMXRect(0, 0, Width, Height);
   Fill := LMXColor(Color, LMXAccent);
@@ -341,16 +443,19 @@ begin
     else
       Fill := LMXMix(Fill, $FFFFFFFF, 0.15);
   Letters := FontColor($FFFFFFFF);
-  Style := TextFont;
-  ACanvas.FillRound(Shape, ButtonRadius, Fill);
+  ACanvas.FillRound(Shape, CornerRadius, Fill);
+  Border.Paint(ACanvas, Shape, CornerRadius, Letters);
+  // A linha do foco fica para dentro da borda
+  Gap := FocusLine.Spacing;
+  if Border.Shown then
+    Inc(Gap, Border.Width);
   // Com um espaço grande demais, a linha não cabe no botão
   if Focused and FocusLine.Visible and (FocusLine.Width > 0)
-    and (Min(Width, Height) > 2 * (FocusLine.Spacing + FocusLine.Width)) then
-    ACanvas.StrokeRound(LMXInflate(Shape, -FocusLine.Spacing, -FocusLine.Spacing),
-      Max(ButtonRadius - FocusLine.Spacing, FocusLine.Width / 2), FocusLine.Width,
+    and (Min(Width, Height) > 2 * (Gap + FocusLine.Width)) then
+    ACanvas.StrokeRound(LMXInflate(Shape, -Gap, -Gap),
+      Max(CornerRadius - Gap, FocusLine.Width / 2), FocusLine.Width,
       LMXColor(FocusLine.Color, Letters));
-  ACanvas.DrawText(Caption, (Width - ACanvas.TextWidth(Caption, Style)) / 2,
-    Baseline(ACanvas), Style, Letters);
+  PaintText(ACanvas, LMXInflate(Shape, -ButtonSide / 2, 0), Caption, FAlignment, tlCenter, FWordWrap, Letters);
 end;
 
 procedure TLMXButton.MouseDown(AX, AY: Single; AExtend: Boolean);
@@ -401,125 +506,12 @@ begin
     Click;
 end;
 
-{ TLMXBorderLine }
-
-constructor TLMXBorderLine.Create(AOnChange: TNotifyEvent; AWidth: Integer);
-begin
-  inherited Create;
-  FVisible := True;
-  FColor := clDefault;
-  FWidth := AWidth;
-  FUsualWidth := AWidth;
-  FSides := AllLineSides;
-  FOnChange := AOnChange;
-end;
-
-procedure TLMXBorderLine.Assign(ASource: TPersistent);
-begin
-  if not (ASource is TLMXBorderLine) then
-  begin
-    inherited Assign(ASource);
-    Exit;
-  end;
-  FVisible := TLMXBorderLine(ASource).FVisible;
-  FColor := TLMXBorderLine(ASource).FColor;
-  FWidth := TLMXBorderLine(ASource).FWidth;
-  FSides := TLMXBorderLine(ASource).FSides;
-  FOnChange(Self);
-end;
-
-procedure TLMXBorderLine.SetVisible(AValue: Boolean);
-begin
-  FVisible := AValue;
-  FOnChange(Self);
-end;
-
-procedure TLMXBorderLine.SetColor(AValue: TColor);
-begin
-  FColor := AValue;
-  FOnChange(Self);
-end;
-
-procedure TLMXBorderLine.SetWidth(AValue: Integer);
-begin
-  FWidth := Max(AValue, 0);
-  FOnChange(Self);
-end;
-
-procedure TLMXBorderLine.SetSides(AValue: TLMXLineSides);
-begin
-  FSides := AValue;
-  FOnChange(Self);
-end;
-
-function TLMXBorderLine.IsWidthStored: Boolean;
-begin
-  Result := FWidth <> FUsualWidth;
-end;
-
-function TLMXBorderLine.Shown: Boolean;
-begin
-  Result := FVisible and (FWidth > 0) and (FSides <> []);
-end;
-
-procedure TLMXBorderLine.Paint(const ACanvas: ILMXCanvas; const AShape: TLMXRect; ARadius: Single;
-  AUsual: TLMXColor);
-var
-  Ink: TLMXColor;
-  Thick, Corner: Single;
-
-  { O pedaço da forma que está neste lado: as pontas acompanham os cantos }
-  procedure Side(ASide: TLMXLineSide; ALeft, ATop, ARight, ABottom: Single);
-  begin
-    if not (ASide in FSides) then
-      Exit;
-    ACanvas.Save;
-    ACanvas.ClipRect(LMXRect(ALeft, ATop, ARight, ABottom));
-    ACanvas.FillRound(AShape, ARadius, Ink);
-    ACanvas.Restore;
-  end;
-
-  { A curva entre dois lados que aparecem }
-  procedure Curve(ASides: TLMXLineSides; ALeft, ATop: Single);
-  begin
-    if not (ASides <= FSides) then
-      Exit;
-    ACanvas.Save;
-    ACanvas.ClipRect(LMXRect(ALeft, ATop, ALeft + Corner, ATop + Corner));
-    ACanvas.StrokeRound(AShape, ARadius, Thick, Ink);
-    ACanvas.Restore;
-  end;
-
-begin
-  if not Shown then
-    Exit;
-  Ink := LMXColor(FColor, AUsual);
-  with AShape do
-  begin
-    Thick := Min(FWidth, Min(Right - Left, Bottom - Top) / 2);
-    if FSides = AllLineSides then
-    begin
-      ACanvas.StrokeRound(AShape, ARadius, Thick, Ink);
-      Exit;
-    end;
-    Side(lsLeft, Left, Top, Left + Thick, Bottom);
-    Side(lsTop, Left, Top, Right, Top + Thick);
-    Side(lsRight, Right - Thick, Top, Right, Bottom);
-    Side(lsBottom, Left, Bottom - Thick, Right, Bottom);
-    Corner := Max(ARadius, Thick);
-    Curve([lsLeft, lsTop], Left, Top);
-    Curve([lsTop, lsRight], Right - Corner, Top);
-    Curve([lsRight, lsBottom], Right - Corner, Bottom - Corner);
-    Curve([lsLeft, lsBottom], Left, Bottom - Corner);
-  end;
-end;
-
 { TLMXEdit }
 
 constructor TLMXEdit.Create(AOwner: TComponent);
 begin
-  FFocusLine := TLMXBorderLine.Create(@LineChanged, 2);
-  FBorder := TLMXBorderLine.Create(@LineChanged, 1);
+  FFocusLine := TLMXBorderLine.Create(Self, @LineChanged, 2);
+  FBorder := TLMXBorderLine.Create(Self, @LineChanged, 1);
   FAutoSelect := True;
   FRadius := 6;
   inherited Create(AOwner);

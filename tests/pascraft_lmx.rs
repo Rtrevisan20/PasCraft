@@ -788,3 +788,72 @@ fn changes_the_lines_of_an_edit() {
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_dialog_answers_with_its_buttons() {
+    let dir = temp_dir("lmx modal");
+    let mut window = window(&dir, ProjectKind::Lmx);
+    let prop = |w: &Window, name: &str| {
+        let props = &w.designer().design.props;
+        props.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("sem {name}")).value.clone()
+    };
+    let change = |w: &mut Window, name: &str, value: &str| {
+        w.set(name, value);
+        w.settle();
+        assert_eq!(w.designer().message, "", "{name}");
+        assert_eq!(prop(w, name), value, "{name}");
+    };
+    window.add("TLMXLabel", 40.0, 40.0);
+    change(&mut window, "AutoSize", "True");
+    let narrow: i32 = prop(&window, "Width").parse().unwrap();
+    change(&mut window, "Caption", "Um texto bem maior que o nome do rótulo");
+    let wide: i32 = prop(&window, "Width").parse().unwrap();
+    assert!(wide > narrow + 50, "no designer também: {narrow} e {wide}");
+    window.add("TLMXPanel", 240.0, 120.0);
+    assert_eq!(prop(&window, "Caption"), "");
+    change(&mut window, "VerticalAlignment", "taAlignTop");
+    change(&mut window, "Border.Sides", "[lsLeft]");
+    window.add("TLMXButton", 40.0, 120.0);
+    assert_eq!(prop(&window, "ModalResult"), "mrNone");
+    change(&mut window, "ModalResult", "mrYes");
+    change(&mut window, "Default", "True");
+    change(&mut window, "Border.Color", "clRed");
+    assert_eq!(prop(&window, "Border.Visible"), "True");
+    assert!(window.lfm().contains("ModalResult = 6"), "{}", window.lfm());
+
+    // O programa abre o próprio formulário, aperta o Enter e escreve a resposta
+    window.run(Command::Save { overwrite: false });
+    let project = window.view.workspace.project.as_ref().unwrap();
+    let (exe, main) = (project.executable.clone(), project.file.with_extension("lpr"));
+    let code = std::fs::read_to_string(&main).unwrap().replace("\r\n", "\n");
+    let code = code.replacen("LMX.Forms,", "Windows, Messages, SysUtils, Classes, LMX.Forms, LMX.Controls,", 1);
+    let code = code.replacen(
+        "begin\n",
+        "type\n  TAnswer = class\n    procedure Show(Sender: TObject);\n  end;\n\n\
+         procedure TAnswer.Show(Sender: TObject);\nbegin\n  \
+         PostMessageW(TLMXForm(Sender).Handle, WM_KEYDOWN, VK_RETURN, 0);\nend;\n\n\
+         var\n  Asked: TForm1;\n  Text: TStringList;\n\nbegin\n  \
+         Application.Initialize;\n  Asked := TForm1.Create(nil);\n  Asked.OnShow := @TAnswer(nil).Show;\n  Text := TStringList.Create;\n  \
+         if Asked.ShowModal = mrYes then\n    Text.Text := Application.Title\n  else\n    Text.Text := 'outro';\n  \
+         Text.SaveToFile('resposta.txt');\n  Halt(0);\n",
+        1,
+    );
+    std::fs::write(&main, &code).unwrap();
+    compile(&mut window);
+    let folder = exe.parent().unwrap();
+    // Com acento também no nome do programa
+    let accented = folder.join("programação.exe");
+    std::fs::copy(&exe, &accented).unwrap();
+    let mut program = Process::new(&accented).current_dir(folder).spawn().unwrap();
+    for _ in 0..100 {
+        if program.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = program.kill();
+    let _ = program.wait();
+    assert_eq!(std::fs::read_to_string(folder.join("resposta.txt")).unwrap().trim(), "programação", "{code}");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}

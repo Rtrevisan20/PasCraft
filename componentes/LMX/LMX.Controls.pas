@@ -10,10 +10,12 @@ unit LMX.Controls;
 interface
 
 uses
-  Classes, SysUtils, LMX.Canvas, LMX.Design, LMX.Graphics;
+  Classes, SysUtils, System.UITypes, LMX.Canvas, LMX.Design, LMX.Graphics;
 
 type
   TLMXControl = class;
+
+  TModalResult = System.UITypes.TModalResult;
 
   { O que os controles pedem a quem os mostra. No designer não há ninguém }
   ILMXHost = interface
@@ -29,6 +31,7 @@ type
     procedure Leaving(AControl: TLMXControl);
     // Medir texto fora do desenho, para achar a letra debaixo do mouse
     function Measure: ILMXCanvas;
+    procedure SetModalResult(AValue: TModalResult);
   end;
 
   // lkFirst e lkLast: Ctrl+Home e Ctrl+End. lkDeleteRow: Ctrl+Delete
@@ -60,6 +63,20 @@ type
   TLMXAnchors = set of TLMXAnchorKind;
 
 const
+  // Como o ShowModal terminou
+  mrNone = System.UITypes.mrNone;
+  mrOK = System.UITypes.mrOK;
+  mrCancel = System.UITypes.mrCancel;
+  mrAbort = System.UITypes.mrAbort;
+  mrRetry = System.UITypes.mrRetry;
+  mrIgnore = System.UITypes.mrIgnore;
+  mrYes = System.UITypes.mrYes;
+  mrNo = System.UITypes.mrNo;
+  mrAll = System.UITypes.mrAll;
+  mrNoToAll = System.UITypes.mrNoToAll;
+  mrYesToAll = System.UITypes.mrYesToAll;
+  mrClose = System.UITypes.mrClose;
+
   // O do pai
   crDefault = TCursor(0);
   crNone = TCursor(-1);
@@ -138,6 +155,52 @@ type
     property MaxHeight: Integer index 3 read GetLimit write SetLimit default 0;
   end;
 
+  TLMXLineSide = (lsLeft, lsTop, lsRight, lsBottom);
+  TLMXLineSides = set of TLMXLineSide;
+
+const
+  AllLineSides = [lsLeft, lsTop, lsRight, lsBottom];
+
+type
+  { TLMXBorderLine }
+
+  /// <summary>Uma linha em volta do controle, ou só em alguns lados.</summary>
+  TLMXBorderLine = class(TPersistent)
+  private
+    FOwner: TComponent;
+    FVisible, FUsualVisible: Boolean;
+    FColor: TColor;
+    FWidth, FUsualWidth: Integer;
+    FSides: TLMXLineSides;
+    FOnChange: TNotifyEvent;
+    procedure SetVisible(AValue: Boolean);
+    procedure SetColor(AValue: TColor);
+    procedure SetWidth(AValue: Integer);
+    procedure SetSides(AValue: TLMXLineSides);
+    function IsWidthStored: Boolean;
+    function IsVisibleStored: Boolean;
+    procedure Chosen;
+  public
+    // AVisible: False para uma linha que só aparece quando alguém mexe nela
+    constructor Create(AOwner: TComponent; AOnChange: TNotifyEvent; AWidth: Integer; AVisible: Boolean = True);
+    procedure Assign(ASource: TPersistent); override;
+    // Aparece em algum lado
+    function Shown: Boolean;
+    procedure Paint(const ACanvas: ILMXCanvas; const AShape: TLMXRect; ARadius: Single; AUsual: TLMXColor);
+  published
+    /// <summary>Desligado, a linha não aparece.</summary>
+    property Visible: Boolean read FVisible write SetVisible stored IsVisibleStored;
+    /// <summary>clDefault é a cor de sempre.</summary>
+    property Color: TColor read FColor write SetColor default clDefault;
+    /// <summary>A espessura, em pixels.</summary>
+    property Width: Integer read FWidth write SetWidth stored IsWidthStored;
+    /// <summary>Os lados em que a linha aparece. Só lsBottom a deixa embaixo do texto.</summary>
+    property Sides: TLMXLineSides read FSides write SetSides default AllLineSides;
+  end;
+
+  // Onde o texto fica na altura, com os nomes da LCL
+  TTextLayout = (tlTop, tlCenter, tlBottom);
+
   { TLMXControl }
 
   TLMXControl = class(TComponent, IPasCraftDesigned)
@@ -165,7 +228,7 @@ type
     FBaseWidth, FBaseHeight: Integer;
     // O último tamanho escolhido, para quando o controle deixar o Align
     FFreeWidth, FFreeHeight: Integer;
-    FPlacing: Boolean;
+    FPlacing, FAutoSize: Boolean;
     FColor: TColor;
     FFont: TLMXFont;
     FParentFont, FVisible, FEnabled, FShowHint, FParentShowHint: Boolean;
@@ -182,6 +245,7 @@ type
     function IsOpacityStored: Boolean;
     procedure SetVisible(AValue: Boolean);
     procedure SetEnabled(AValue: Boolean);
+    procedure SetAutoSize(AValue: Boolean);
     function GetShowHint: Boolean;
     procedure SetShowHint(AValue: Boolean);
     function IsShowHintStored: Boolean;
@@ -235,6 +299,15 @@ type
     // Põe os filhos nos lugares que o Align e os Anchors deles pedem
     procedure Arrange;
     procedure Paint(const ACanvas: ILMXCanvas); virtual;
+    // O tamanho que o AutoSize pede. Vem com o atual, e o que não mudar fica como está
+    procedure FitSize(var AWidth, AHeight: Integer); virtual;
+    // Pede o FitSize de novo: o texto ou a fonte mudou
+    procedure AdjustSize;
+    // O texto dentro de ARect, em uma ou mais linhas. AWrap: quebra o que não couber na largura
+    procedure PaintText(const ACanvas: ILMXCanvas; const ARect: TLMXRect; const AText: String;
+      AAlignment: TAlignment; ALayout: TTextLayout; AWrap: Boolean; AColor: TLMXColor);
+    // O tamanho do texto. AWrap: a maior largura, ou 0 para não quebrar
+    procedure MeasureText(const AText: String; AWrap: Integer; out AWidth, AHeight: Integer);
     // O fundo é dele: a cor da fonte dos pais, feita para o fundo deles, não vale aqui
     function CoversParent: Boolean; virtual;
     // A fonte com que ele escreve mudou, nele ou em um dos pais
@@ -262,6 +335,7 @@ type
     property Margins: TLMXSpacing read FMargins write SetMargins;
     property Padding: TLMXSpacing read FPadding write SetPadding;
     property Constraints: TLMXConstraints read FConstraints write SetConstraints;
+    property AutoSize: Boolean read FAutoSize write SetAutoSize default False;
     property Color: TColor read FColor write SetColor default clDefault;
     property Font: TLMXFont read FFont write SetFont;
     property ParentFont: Boolean read FParentFont write SetParentFont default True;
@@ -336,6 +410,10 @@ type
     function CursorAt(AX, AY: Single): TCursor; virtual;
     procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); virtual;
     procedure KeyText(const AText: UnicodeString); virtual;
+    // A tecla é dele, e não vai para o botão Default ou Cancel do formulário
+    function WantsKey(AKey: TLMXKey): Boolean; virtual;
+    // É o botão que o Enter ou o Esc clica de qualquer lugar do formulário
+    function Answers(AKey: TLMXKey): Boolean; virtual;
     // Falso: o Tab passa para o próximo controle
     function KeyTab(ABack: Boolean): Boolean; virtual;
     // O foco vai para outro controle. Uma exceção aqui o segura neste
@@ -629,6 +707,8 @@ var
       W := AControl.FWidth;
     if AControl.FAlign in [alTop, alBottom] then
       H := AControl.FHeight;
+    if AControl.FAutoSize then
+      AControl.FitSize(W, H);
     AControl.FConstraints.Apply(W, H);
     if AControl.FAlign = alRight then
       Room.Left := Room.Right - W;
@@ -707,6 +787,135 @@ begin
       Anchor(TLMXControl(AControls[I]));
 end;
 
+{ TLMXBorderLine }
+
+constructor TLMXBorderLine.Create(AOwner: TComponent; AOnChange: TNotifyEvent; AWidth: Integer;
+  AVisible: Boolean);
+begin
+  inherited Create;
+  FOwner := AOwner;
+  FVisible := AVisible;
+  FUsualVisible := AVisible;
+  FColor := clDefault;
+  FWidth := AWidth;
+  FUsualWidth := AWidth;
+  FSides := AllLineSides;
+  FOnChange := AOnChange;
+end;
+
+procedure TLMXBorderLine.Assign(ASource: TPersistent);
+begin
+  if not (ASource is TLMXBorderLine) then
+  begin
+    inherited Assign(ASource);
+    Exit;
+  end;
+  FVisible := TLMXBorderLine(ASource).FVisible;
+  FColor := TLMXBorderLine(ASource).FColor;
+  FWidth := TLMXBorderLine(ASource).FWidth;
+  FSides := TLMXBorderLine(ASource).FSides;
+  FOnChange(Self);
+end;
+
+procedure TLMXBorderLine.SetVisible(AValue: Boolean);
+begin
+  FVisible := AValue;
+  FOnChange(Self);
+end;
+
+procedure TLMXBorderLine.SetColor(AValue: TColor);
+begin
+  FColor := AValue;
+  Chosen;
+end;
+
+procedure TLMXBorderLine.SetWidth(AValue: Integer);
+begin
+  FWidth := Max(AValue, 0);
+  Chosen;
+end;
+
+procedure TLMXBorderLine.SetSides(AValue: TLMXLineSides);
+begin
+  FSides := AValue;
+  Chosen;
+end;
+
+{ Escolher a cor, a espessura ou os lados de uma linha que nasce desligada a liga }
+procedure TLMXBorderLine.Chosen;
+begin
+  if not FUsualVisible and not (csLoading in FOwner.ComponentState) then
+    FVisible := True;
+  FOnChange(Self);
+end;
+
+function TLMXBorderLine.IsVisibleStored: Boolean;
+begin
+  Result := FVisible <> FUsualVisible;
+end;
+
+function TLMXBorderLine.IsWidthStored: Boolean;
+begin
+  Result := FWidth <> FUsualWidth;
+end;
+
+function TLMXBorderLine.Shown: Boolean;
+begin
+  Result := FVisible and (FWidth > 0) and (FSides <> []);
+end;
+
+procedure TLMXBorderLine.Paint(const ACanvas: ILMXCanvas; const AShape: TLMXRect; ARadius: Single;
+  AUsual: TLMXColor);
+var
+  Ink: TLMXColor;
+  Thick, Corner: Single;
+
+  { O pedaço da forma que está neste lado: as pontas acompanham os cantos }
+  procedure Side(ASide: TLMXLineSide; ALeft, ATop, ARight, ABottom: Single);
+  begin
+    if not (ASide in FSides) then
+      Exit;
+    ACanvas.Save;
+    ACanvas.ClipRect(LMXRect(ALeft, ATop, ARight, ABottom));
+    ACanvas.FillRound(AShape, ARadius, Ink);
+    ACanvas.Restore;
+  end;
+
+  { A curva entre dois lados que aparecem }
+  procedure Curve(ASides: TLMXLineSides; ALeft, ATop: Single);
+  begin
+    if not (ASides <= FSides) then
+      Exit;
+    ACanvas.Save;
+    ACanvas.ClipRect(LMXRect(ALeft, ATop, ALeft + Corner, ATop + Corner));
+    ACanvas.StrokeRound(AShape, ARadius, Thick, Ink);
+    ACanvas.Restore;
+  end;
+
+begin
+  if not Shown then
+    Exit;
+  Ink := LMXColor(FColor, AUsual);
+  with AShape do
+  begin
+    Thick := Min(FWidth, Min(Right - Left, Bottom - Top) / 2);
+    if FSides = AllLineSides then
+    begin
+      ACanvas.StrokeRound(AShape, ARadius, Thick, Ink);
+      Exit;
+    end;
+    Side(lsLeft, Left, Top, Left + Thick, Bottom);
+    Side(lsTop, Left, Top, Right, Top + Thick);
+    Side(lsRight, Right - Thick, Top, Right, Bottom);
+    Side(lsBottom, Left, Bottom - Thick, Right, Bottom);
+    Corner := Max(ARadius, Thick);
+    Curve([lsLeft, lsTop], Left, Top);
+    Curve([lsTop, lsRight], Right - Corner, Top);
+    Curve([lsRight, lsBottom], Right - Corner, Bottom - Corner);
+    Curve([lsLeft, lsBottom], Left, Bottom - Corner);
+  end;
+end;
+
 { TLMXControl }
 
 constructor TLMXControl.Create(AOwner: TComponent);
@@ -745,6 +954,7 @@ end;
 procedure TLMXControl.Loaded;
 begin
   inherited Loaded;
+  AdjustSize;
   Arrange;
 end;
 
@@ -1069,7 +1279,11 @@ begin
   if AHeight <= 0 then
     AHeight := FHeight;
   if not (csLoading in ComponentState) then
+  begin
+    if FAutoSize then
+      FitSize(AWidth, AHeight);
     FConstraints.Apply(AWidth, AHeight);
+  end;
   Resized := (AWidth <> FWidth) or (AHeight <> FHeight);
   Chosen := not FPlacing;
   if Chosen then
@@ -1135,7 +1349,85 @@ end;
 procedure TLMXControl.SetCaption(const AValue: String);
 begin
   FCaption := AValue;
+  AdjustSize;
   Invalidate;
+end;
+
+procedure TLMXControl.SetAutoSize(AValue: Boolean);
+begin
+  FAutoSize := AValue;
+  AdjustSize;
+end;
+
+procedure TLMXControl.FitSize(var AWidth, AHeight: Integer);
+begin
+end;
+
+procedure TLMXControl.AdjustSize;
+begin
+  if FAutoSize and (ComponentState * [csLoading, csDestroying] = []) then
+    SetBounds(FLeft, FTop, FWidth, FHeight);
+end;
+
+procedure TLMXControl.PaintText(const ACanvas: ILMXCanvas; const ARect: TLMXRect; const AText: String;
+  AAlignment: TAlignment; ALayout: TTextLayout; AWrap: Boolean; AColor: TLMXColor);
+var
+  Style: TLMXFontData;
+  Lines: TStringArray;
+  Ascent, Descent, X, Y, Room: Single;
+  I: Integer;
+begin
+  if AText = '' then
+    Exit;
+  Style := TextFont;
+  Room := 0;
+  if AWrap then
+    Room := Max(ARect.Right - ARect.Left, 1);
+  Lines := LMXBreakText(ACanvas, AText, Style, Room);
+  ACanvas.FontHeight(Style, Ascent, Descent);
+  Room := ARect.Bottom - ARect.Top - Length(Lines) * (Ascent + Descent);
+  Y := ARect.Top + Ascent;
+  case ALayout of
+    tlCenter: Y := Y + Room / 2;
+    tlBottom: Y := Y + Room;
+  end;
+  for I := 0 to High(Lines) do
+  begin
+    X := ARect.Left;
+    Room := ARect.Right - ARect.Left;
+    if AAlignment <> taLeftJustify then
+      Room := Room - ACanvas.TextWidth(Lines[I], Style);
+    case AAlignment of
+      taRightJustify: X := X + Room;
+      taCenter: X := X + Room / 2;
+    end;
+    ACanvas.DrawText(Lines[I], X, Y, Style, AColor);
+    Y := Y + Ascent + Descent;
+  end;
+end;
+
+procedure TLMXControl.MeasureText(const AText: String; AWrap: Integer; out AWidth, AHeight: Integer);
+var
+  Canvas: ILMXCanvas;
+  Dot: LongWord;
+  Lines: TStringArray;
+  Style: TLMXFontData;
+  Ascent, Descent, Widest: Single;
+  I: Integer;
+begin
+  // O texto também é medido no designer, e antes de a janela existir
+  Dot := 0;
+  Canvas := LMXCreateSurface(@Dot, 1, 1, SizeOf(Dot), 1);
+  Style := TextFont;
+  Lines := LMXBreakText(Canvas, AText, Style, AWrap);
+  Canvas.FontHeight(Style, Ascent, Descent);
+  Widest := 0;
+  for I := 0 to High(Lines) do
+    Widest := Max(Widest, Canvas.TextWidth(Lines[I], Style));
+  AWidth := Ceil(Widest);
+  AHeight := Ceil(Length(Lines) * (Ascent + Descent));
+  // Antes de Dot sair da pilha
+  Canvas := nil;
 end;
 
 procedure TLMXControl.Paint(const ACanvas: ILMXCanvas);
@@ -1246,6 +1538,7 @@ var
 begin
   for I := 0 to ChildCount - 1 do
     Children[I].TextFontChanged;
+  AdjustSize;
 end;
 
 function TLMXControl.CoversParent: Boolean;
@@ -1640,6 +1933,16 @@ end;
 
 procedure TLMXControl.KeyText(const AText: UnicodeString);
 begin
+end;
+
+function TLMXControl.WantsKey(AKey: TLMXKey): Boolean;
+begin
+  Result := False;
+end;
+
+function TLMXControl.Answers(AKey: TLMXKey): Boolean;
+begin
+  Result := False;
 end;
 
 function TLMXControl.KeyTab(ABack: Boolean): Boolean;

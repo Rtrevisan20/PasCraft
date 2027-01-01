@@ -11,6 +11,9 @@ unit LMX.Canvas;
 
 interface
 
+uses
+  SysUtils;
+
 type
   TLMXColor = type Cardinal; // $AARRGGBB
 
@@ -63,11 +66,12 @@ function LMXNextChar(const AText: String; var AIndex: Integer): Cardinal;
 { O texto em uma linha e dentro de AWidth, com "…" no fim se não couber inteiro }
 function LMXFitText(const ACanvas: ILMXCanvas; const AText: String; const AFont: TLMXFontData;
   AWidth: Single): String;
+{ O texto em linhas. AWidth: quebra entre as palavras o que não couber, ou 0 para só seguir as
+  quebras do texto }
+function LMXBreakText(const ACanvas: ILMXCanvas; const AText: String; const AFont: TLMXFontData;
+  AWidth: Single): TStringArray;
 
 implementation
-
-uses
-  SysUtils;
 
 function LMXRect(ALeft, ATop, ARight, ABottom: Single): TLMXRect;
 begin
@@ -85,6 +89,79 @@ end;
 function LMXOffset(const ARect: TLMXRect; AX, AY: Single): TLMXRect;
 begin
   Result := LMXRect(ARect.Left + AX, ARect.Top + AY, ARect.Right + AX, ARect.Bottom + AY);
+end;
+
+function LMXBreakText(const ACanvas: ILMXCanvas; const AText: String; const AFont: TLMXFontData;
+  AWidth: Single): TStringArray;
+
+  procedure Add(const ALine: String);
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := ALine;
+  end;
+
+  function Fits(const ALine: String): Boolean;
+  begin
+    Result := ACanvas.TextWidth(ALine, AFont) <= AWidth;
+  end;
+
+  { Uma palavra maior que a linha é cortada entre as letras. Devolve o que sobrou }
+  function Cut(AWord: String): String;
+  var
+    At, Next: Integer;
+  begin
+    while not Fits(AWord) do
+    begin
+      At := 1;
+      LMXNextChar(AWord, At);
+      // Pelo menos uma letra em cada linha
+      while At <= Length(AWord) do
+      begin
+        Next := At;
+        LMXNextChar(AWord, Next);
+        if not Fits(Copy(AWord, 1, Next - 1)) then
+          Break;
+        At := Next;
+      end;
+      if At > Length(AWord) then
+        Break;
+      Add(Copy(AWord, 1, At - 1));
+      Delete(AWord, 1, At - 1);
+    end;
+    Result := AWord;
+  end;
+
+var
+  Part, Word, Line: String;
+  First: Boolean;
+begin
+  Result := nil;
+  for Part in AText.Replace(#13#10, #10).Replace(#13, #10).Split([#10]) do
+  begin
+    if (AWidth <= 0) or Fits(Part) then
+    begin
+      Add(Part);
+      Continue;
+    end;
+    First := True;
+    Line := '';
+    for Word in Part.Split([' ']) do
+      if First then
+      begin
+        Line := Cut(Word);
+        First := False;
+      end
+      else if Fits(Line + ' ' + Word) then
+        Line := Line + ' ' + Word
+      else
+      begin
+        Add(Line);
+        Line := Cut(Word);
+      end;
+    Add(Line);
+  end;
+  if Result = nil then
+    Add('');
 end;
 
 function LMXFont(const AName: String; ASize: Single; ABold: Boolean): TLMXFontData;

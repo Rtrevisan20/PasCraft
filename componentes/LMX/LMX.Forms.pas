@@ -40,6 +40,9 @@ type
     FSilent: Boolean;       // o mouse está sobre um desabilitado
     FSkipChar: Boolean;     // o OnKeyDown ficou com a tecla: a letra dela não entra
     FKeyPreview: Boolean;
+    FModal, FEnded: Boolean;  // dentro do ShowModal, e ele já pode terminar
+    FModalResult: TModalResult;
+    FOwnerWindow: HWND;       // a janela que fica atrás desta no ShowModal
     FCaretShown: Boolean;
     FSurrogate: WideChar;
     FWheel: Integer;
@@ -69,6 +72,9 @@ type
     function KeyEvent(var AKey: Word; AUp: Boolean): Boolean;
     procedure Typed(AText: UnicodeString);
     procedure CloseWindow;
+    procedure EndModal;
+    function ClickAnswer(AParent: TLMXControl; AKey: TLMXKey): Boolean;
+    procedure SetModalResult(AValue: TModalResult);
     function SetPointer: Boolean;
     procedure Key(ACode: WPARAM);
     procedure FocusNext(AStep: Integer);
@@ -98,6 +104,11 @@ type
     procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); override;
     procedure Show;
     procedure Hide;
+    /// <summary>Mostra o formulário e espera ele fechar, com os outros parados. Devolve o
+    /// ModalResult, que é mrCancel se a pessoa fechar a janela.</summary>
+    function ShowModal: Integer;
+    // Diferente de mrNone, termina o ShowModal
+    property ModalResult: TModalResult read FModalResult write FModalResult;
     // Fecha, se o OnCloseQuery deixar: a principal encerra o programa, as outras só se escondem
     procedure Close;
     // Libera o formulário depois que o evento em andamento terminar
@@ -183,7 +194,7 @@ procedure ShowMessage(const AText: String);
 implementation
 
 uses
-  CommCtrl;
+  CommCtrl, LMX.Skia.Api;
 
 const
   WindowClass = 'LMXForm';
@@ -191,6 +202,7 @@ const
   FormColor = $FFF3F3F3;
   WM_DPICHANGED = $02E0;
   WM_LMXRELEASE = WM_APP + $4C4;
+  WM_LMXENDMODAL = WM_LMXRELEASE + 1;
   ButtonKeys = MK_LBUTTON or MK_RBUTTON or MK_MBUTTON or $20 or $40; // os dois últimos: XBUTTON1 e 2
 
 type
@@ -277,7 +289,7 @@ end;
 procedure TLMXApplication.Initialize;
 begin
   if FTitle = '' then
-    FTitle := ChangeFileExt(ExtractFileName(ParamStr(0)), '');
+    FTitle := ChangeFileExt(ExtractFileName(String(ProgramFile)), '');
 end;
 
 procedure TLMXApplication.Notification(AComponent: TComponent; AOperation: TOperation);
@@ -437,7 +449,7 @@ begin
   begin
     RegisterWindow;
     FHandle := CreateWindowExW(0, WindowClass, PWideChar(UTF8Decode(Caption)),
-      WS_OVERLAPPEDWINDOW, Left, Top, 100, 100, 0, 0,
+      WS_OVERLAPPEDWINDOW, Left, Top, 100, 100, FOwnerWindow, 0,
       HInstance, Self);
     if FHandle = 0 then
       RaiseLastOSError;
@@ -485,6 +497,13 @@ var
   Can: Boolean;
   Action: TCloseAction;
 begin
+  if FModal then
+  begin
+    // Quem fecha é o ShowModal
+    if FModalResult = mrNone then
+      FModalResult := mrCancel;
+    Exit;
+  end;
   Can := True;
   if Assigned(FOnCloseQuery) then
     FOnCloseQuery(Self, Can);
@@ -646,6 +665,110 @@ begin
     FFrameMs := (Stop - Start) * 1000 / Frequency;
   finally
     EndPaint(FHandle, Info);
+  end;
+end;
+
+procedure TLMXForm.SetModalResult(AValue: TModalResult);
+begin
+  FModalResult := AValue;
+end;
+
+{ O OnCloseQuery e o OnClose no fim do ShowModal. Cada um pode desistir }
+procedure TLMXForm.EndModal;
+var
+  Can: Boolean;
+  Action: TCloseAction;
+begin
+  Can := True;
+  if Assigned(FOnCloseQuery) then
+    FOnCloseQuery(Self, Can);
+  if not Can then
+    Exit;
+  Action := caHide;
+  if Assigned(FOnClose) then
+    FOnClose(Self, Action);
+  if Action in [caNone, caMinimize] then
+    Exit;
+  FEnded := True;
+  if Action = caFree then
+    Release;
+end;
+
+type
+  TWindowList = class
+    Items: array of HWND;
+  end;
+
+{ As janelas do programa que o ShowModal tem que parar }
+function StopWindow(AWindow: HWND; AList: LPARAM): WINBOOL; stdcall;
+begin
+  Result := True;
+  if not IsWindowVisible(AWindow) or not IsWindowEnabled(AWindow) then
+    Exit;
+  with TWindowList(AList) do
+  begin
+    SetLength(Items, Length(Items) + 1);
+    Items[High(Items)] := AWindow;
+  end;
+end;
+
+function TLMXForm.ShowModal: Integer;
+var
+  Message: TMsg;
+  Stopped: TWindowList;
+  Window, Behind: HWND;
+begin
+  if FModal or (FHandle <> 0) and IsWindowVisible(FHandle) then
+    raise EInvalidOperation.CreateFmt('%s já está aberto.', [Name]);
+  Behind := GetActiveWindow;
+  if (Behind = 0) and (Application.MainForm <> nil) and (Application.MainForm <> Self) then
+    Behind := Application.MainForm.Handle;
+  Stopped := TWindowList.Create;
+  FModal := True;
+  FEnded := False;
+  FModalResult := mrNone;
+  try
+    EnumThreadWindows(GetCurrentThreadId, @StopWindow, LPARAM(Stopped));
+    for Window in Stopped.Items do
+      EnableWindow(Window, False);
+    FOwnerWindow := Behind;
+    if FHandle <> 0 then
+      SetWindowLongPtr(FHandle, GWLP_HWNDPARENT, LONG_PTR(Behind));
+    Show;
+    while FHandle <> 0 do
+    begin
+      if FModalResult <> mrNone then
+      begin
+        // Por uma mensagem, um erro no OnClose aparece como os outros
+        SendMessageW(FHandle, WM_LMXENDMODAL, 0, 0);
+        if FEnded then
+          Break;
+        FModalResult := mrNone;
+      end;
+      if Integer(GetMessageW(@Message, 0, 0, 0)) <= 0 then
+      begin
+        // O programa está terminando: o Run também precisa saber
+        PostQuitMessage(Message.wParam);
+        Break;
+      end;
+      TranslateMessage(Message);
+      DispatchMessageW(Message);
+    end;
+    if FModalResult = mrNone then
+      FModalResult := mrCancel;
+    Result := FModalResult;
+  finally
+    // Antes de esconder: senão o Windows ativaria a janela de outro programa
+    for Window in Stopped.Items do
+      EnableWindow(Window, True);
+    Stopped.Free;
+    FModal := False;
+    FOwnerWindow := 0;
+    Hide;
+    if FHandle <> 0 then
+      SetWindowLongPtr(FHandle, GWLP_HWNDPARENT, 0);
+    if Behind <> 0 then
+      SetActiveWindow(Behind);
   end;
 end;
 
@@ -911,6 +1034,17 @@ var
       FFocused.KeyDown(AKey, Shift);
   end;
 
+  { O Enter e o Esc vão também para o botão Default ou Cancel, se o controle não ficar com eles }
+  procedure SendAnswer(AKey: TLMXKey);
+  var
+    Taken: Boolean;
+  begin
+    Taken := (FFocused <> nil) and FFocused.WantsKey(AKey);
+    Send(AKey);
+    if not Taken then
+      ClickAnswer(Self, AKey);
+  end;
+
 begin
   Shift := GetKeyState(VK_SHIFT) < 0;
   // AltGr chega como Ctrl com Alt, e escreve
@@ -934,9 +1068,9 @@ begin
     VK_BACK: Send(lkBack);
     VK_DELETE: if Control then Send(lkDeleteRow) else Send(lkDelete);
     VK_INSERT: if not Control and not Shift then Send(lkInsert);
-    VK_ESCAPE: Send(lkEscape);
+    VK_ESCAPE: SendAnswer(lkEscape);
     VK_F2: Send(lkF2);
-    VK_RETURN: Send(lkEnter);
+    VK_RETURN: SendAnswer(lkEnter);
     Ord('A'): if Control then Send(lkAll);
     Ord('C'): if Control then Send(lkCopy);
     Ord('X'): if Control then Send(lkCut);
@@ -991,6 +1125,27 @@ end;
 function CanTake(AControl: TLMXControl): Boolean;
 begin
   Result := AControl.CanFocus and AControl.IsVisible and AControl.IsEnabled;
+end;
+
+function TLMXForm.ClickAnswer(AParent: TLMXControl; AKey: TLMXKey): Boolean;
+var
+  I: Integer;
+  Child: TLMXControl;
+begin
+  for I := 0 to AParent.ChildCount - 1 do
+  begin
+    Child := AParent.Children[I];
+    if not Child.IsVisible or not Child.IsEnabled then
+      Continue;
+    if Child.Answers(AKey) then
+    begin
+      Child.Click;
+      Exit(True);
+    end;
+    if ClickAnswer(Child, AKey) then
+      Exit(True);
+  end;
+  Result := False;
 end;
 
 procedure TLMXForm.CollectFocusable(AParent: TLMXControl; AList: TFPList);
@@ -1318,7 +1473,11 @@ begin
       // Com outra tecla no lugar, a letra desta não vale mais
       FSkipChar := Code <> AWParam;
       if AMessage = WM_KEYDOWN then
-        Key(Code)
+      begin
+        // Segurar o Enter que abriu um formulário não pode fechá-lo
+        if not ((Code = VK_RETURN) or (Code = VK_ESCAPE)) or (ALParam and $40000000 = 0) then
+          Key(Code);
+      end
       else
         // Alt+F4 e os outros do Windows
         Result := FSkipChar;
@@ -1376,6 +1535,7 @@ begin
     end;
     WM_CLOSE: CloseWindow;
     WM_LMXRELEASE: Free;
+    WM_LMXENDMODAL: EndModal;
     WM_DESTROY:
     begin
       KillTimer(FHandle, CaretTimer);
