@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::pascraft_layout::{Desk, Layout};
 use super::pascraft_format::FormatOptions;
+use super::pascraft_linux_targets::LinuxOptions;
 use super::pascraft_shortcuts::Shortcuts;
 use super::pascraft_templates::Template;
 use super::pascraft_uses_order::UsesOptions;
@@ -282,6 +283,8 @@ pub struct Options {
     pub debug_layout: Option<Layout>,
     /// Troca para o de depuração ao depurar, e volta no fim.
     pub follow_debugger: bool,
+    /// Onde os programas de Linux são executados.
+    pub linux: LinuxOptions,
 }
 
 /// Um layout que esta versão não entende não pode levar junto as outras opções.
@@ -312,6 +315,7 @@ impl Default for Options {
             shortcuts: Shortcuts::default(),
             uses: UsesOptions::default(),
             format: FormatOptions::default(),
+            linux: LinuxOptions::default(),
             templates: Vec::new(),
             layout: Layout::default(),
             debug_layout: None,

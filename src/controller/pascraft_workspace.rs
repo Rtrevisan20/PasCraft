@@ -8,14 +8,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::pascraft_assistant::{Answer, FoundInfo, PasCraftAssistant, Question, Request};
-use super::pascraft_build::{Build, BuildEvent, Program, clean};
+use super::pascraft_build::{Build, BuildEvent, clean};
 use super::pascraft_check::{OpenFile, PasCraftCheck, remove_compiled};
 use super::pascraft_debugger::{Breakpoint, DebugEvent, PasCraftDebugger, Step, Variable};
 use super::pascraft_designer::{Action, HostStatus, PasCraftDesigner, Wake};
 use super::pascraft_lazarus::{can_build, check_lazarus, find_lazarus, lazarus_dir};
+use super::pascraft_linux::Linux;
 use super::pascraft_options_manager::PasCraftOptionsManager;
 use super::pascraft_package_manager::PasCraftPackageManager;
 use super::pascraft_plugin_manager::PasCraftPluginManager;
+use super::pascraft_program::Program;
 use super::pascraft_project_search::PasCraftProjectSearch;
 use super::pascraft_session_manager::PasCraftSessionManager;
 use super::pascraft_unit_finder::PasCraftUnitFinder;
@@ -3903,10 +3905,6 @@ impl PasCraftWorkspace {
             self.status = "O programa ainda está aberto. Pare-o antes de compilar.".into();
             return;
         }
-        if after == AfterBuild::Debug && self.project.as_ref().is_some_and(|p| p.platform.is_linux()) {
-            self.status = "A depuração só funciona no Windows. Troque a plataforma, ou use Executar.".into();
-            return;
-        }
         let retry = match after {
             AfterBuild::Nothing if rebuild => Command::Build,
             AfterBuild::Nothing => Command::Compile,
@@ -4046,8 +4044,9 @@ impl PasCraftWorkspace {
         if success && self.after_build == AfterBuild::Debug {
             if let Some(project) = &project {
                 let (breaks, wake) = (&self.breakpoints, self.wake.clone());
+                let linux = Linux::new(&self.options.options.linux);
                 let debugger =
-                    PasCraftDebugger::start(project, breaks, self.stop_on_exceptions, wake);
+                    PasCraftDebugger::start(project, breaks, self.stop_on_exceptions, &linux, wake);
                 self.debugger = Some(debugger);
             }
         } else if success
@@ -4059,7 +4058,7 @@ impl PasCraftWorkspace {
                 self.messages.push(Message::new(Severity::Error, error));
             }
         } else if success && self.after_build == AfterBuild::Run {
-            match project.as_ref().map(Program::start) {
+            match project.as_ref().map(|p| Program::start(p, &Linux::new(&self.options.options.linux))) {
                 Some(Ok(program)) => self.program = Some(program),
                 Some(Err(error)) => self.messages.push(Message::new(Severity::Error, error)),
                 None => {}
@@ -4200,9 +4199,13 @@ impl PasCraftWorkspace {
 
         if let Some(code) = self.program.as_mut().and_then(Program::finished) {
             let program = self.program.take();
-            let text = format!("O programa terminou com o código {code}.");
-            self.messages.push(Message::new(Severity::Info, text));
-            self.messages.extend(program.map(|p| p.explain(code)).unwrap_or_default());
+            // Um que nem abriu não terminou: fica só o motivo
+            let reasons = program.map(Program::explain).unwrap_or_default();
+            if code >= 0 || reasons.is_empty() {
+                let text = format!("O programa terminou com o código {code}.");
+                self.messages.push(Message::new(Severity::Info, text));
+            }
+            self.messages.extend(reasons);
         }
     }
 }

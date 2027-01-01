@@ -190,15 +190,31 @@ sem `.exe`, feito no próprio Windows.
   uma área de trabalho com X11, ou com XWayland, que as de Wayland costumam trazer.
 - Um programa com banco de dados usa as bibliotecas do Linux, como o pacote `libpq5` do PostgreSQL ou o
   `libsqlite3-0`. Elas têm de ser do mesmo tamanho do programa, 32 ou 64 bits.
-- **Executar** abre o programa pelo WSL, no mesmo computador. Sem o WSL, copie o arquivo para um Linux e
-  dê a ele a permissão de executar: `chmod +x projeto1`.
+- **Executar** e **Depurar** abrem o programa pelo WSL, no mesmo computador, ou em
+  [outro Linux](#executar-em-outro-linux), pela rede.
 - Pelo WSL, um banco SQLite em `D:\pasta\dados.db` também abre: o CraftDAC o procura em `/mnt/d`.
 - Um programa de 32 bits com banco pede as bibliotecas de 32 bits. No Ubuntu:
   `sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install libc6:i386 libsqlite3-0:i386 libpq5:i386`
 - Se o programa fechar com um erro que ele não tratou, a mensagem e a linha aparecem em **Mensagens**.
-- A depuração, por enquanto, é só no Windows. Como o resto do código é o mesmo, depure nele.
+- A depuração funciona como no Windows, nos dois tamanhos, e pede um Linux de 64 bits.
 - O Free Pascal não lê do Linux o formato das datas e dos números. Ajuste o `DefaultFormatSettings` no
   começo do programa, se ele mostrar datas.
+
+### Executar em outro Linux
+
+Em **Ferramentas > Opções da IDE**, página **Conexões Linux**, fica onde os programas são abertos: no WSL, que não
+pede configuração, ou em outro computador, pelo SSH.
+
+1. No Linux, instale o servidor SSH. No Ubuntu: `sudo apt install openssh-server`.
+2. Na IDE, clique em **Nova conexão** e preencha o endereço e o usuário.
+3. Clique em **Preparar o acesso** e digite a senha no console que abre. É só uma vez: a IDE passa a
+   entrar com uma chave, e não guarda a senha.
+4. Clique em **Testar a conexão**. Ela diz se o Linux é de 32 ou 64 bits, se há uma área de trabalho
+   aberta e quais bibliotecas de banco faltam.
+
+A cada **Executar**, a IDE compila no Windows e envia o programa para a pasta de destino. Só ele é
+enviado: os outros arquivos que ele usa têm de estar lá. A janela aparece na tela do Linux, se o mesmo
+usuário estiver na área de trabalho. Um programa de console abre em um console aqui no Windows.
 
 ## Pastas de busca e Boss
 

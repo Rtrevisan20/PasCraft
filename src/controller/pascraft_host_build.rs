@@ -83,7 +83,18 @@ pub fn run_fpc(
     what: &str,
     options: impl FnOnce(&mut Command),
 ) -> Result<(), String> {
-    let mut command = fpc_command(bin, "fpc.exe")?;
+    run_compiler(bin, "fpc.exe", folder, what, options)
+}
+
+/// O mesmo, com o compilador de outra plataforma.
+pub fn run_compiler(
+    bin: &Path,
+    compiler: &str,
+    folder: &Path,
+    what: &str,
+    options: impl FnOnce(&mut Command),
+) -> Result<(), String> {
+    let mut command = fpc_command(bin, compiler)?;
     command
         .current_dir(folder)
         .args(["-MObjFPC", "-Scghi", "-O1", "-Xs", "-FcUTF8", "-vew"]);

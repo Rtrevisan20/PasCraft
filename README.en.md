@@ -37,8 +37,8 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
   side by side.
 - Debugger with breakpoints, stepping, variables, expressions and the call stack.
 - 32-bit and 64-bit programs, for Windows and Linux, in Debug and Release, each in its own folder like in
-  Delphi. Linux programs are built on Windows and run through WSL. They can be console programs or use
-  LMX; LCL forms are Windows only.
+  Delphi. Linux programs are built on Windows, and run and debugged through WSL or on another Linux
+  machine over SSH. They can be console programs or use LMX; LCL forms are Windows only.
 - Project groups with several programs, saved in the `.lpg` format of Lazarus, and a right-click menu on
   each project to compile, build, clean, reorder and more.
 - CraftDAC, database components for SQLite, PostgreSQL, Firebird, MySQL and MariaDB, and data modules.

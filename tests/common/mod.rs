@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -328,6 +328,16 @@ impl Window {
             value: value.into(),
             gesture: 0,
         }));
+    }
+}
+
+/// Apaga a pasta do teste. O WSL pode segurar o programa por um instante depois que ele termina.
+#[allow(dead_code)]
+pub fn remove_dir(dir: &Path) {
+    let start = std::time::Instant::now();
+    while let Err(error) = std::fs::remove_dir_all(dir) {
+        assert!(start.elapsed().as_secs() < 10, "{}: {error}", dir.display());
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
 

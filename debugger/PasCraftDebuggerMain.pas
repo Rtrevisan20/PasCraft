@@ -9,7 +9,8 @@ procedure RunDebugger;
 implementation
 
 uses
-  Windows, Classes, SysUtils, Math, SyncObjs, LazUTF8, fpjson, jsonparser,
+  {$IFDEF WINDOWS}Windows,{$ELSE}BaseUnix, Syscall, TermIO, LConvEncoding,{$ENDIF}
+  Classes, SysUtils, Math, SyncObjs, LazUTF8, fpjson, jsonparser,
   DbgIntfBaseTypes, FpDbgController, FpDbgClasses, FpDbgCommon, FpDbgInfo, FpDbgUtil,
   FpdMemoryTools, FpPascalParser, FpPascalBuilder, FpErrorMessages,
   FpDbgDwarfDataClasses,
@@ -60,6 +61,10 @@ type
     FReason, FText: String;
     FExited: Boolean;
     FPauseWanted: Boolean;
+    FStep: String; // o passo em andamento
+    FStepBase: TDBGPtr;
+    FFalseBreak: Boolean;
+    FPausedAt: TDBGPtr; // onde foi a última parada que a IDE viu
     FLoaded: Boolean; // o Windows já avisou que carregou um programa de 32 bits
     function PointerSize: Integer;
     function FindClassName(AObject: TDBGPtr): String;
@@ -88,6 +93,7 @@ type
     function EvaluateOnce(const AExpression: String; AFrame: Integer; out AOk: Boolean): String;
     function Evaluate(const AExpression: String; AFrame: Integer; out AOk: Boolean): String;
     procedure ReportPause;
+    procedure RepeatStep;
     procedure RunUntilPause;
     procedure Start(ACommand: TJSONObject);
     { Os comandos que valem com o programa rodando ou parado }
@@ -117,6 +123,36 @@ begin
     AData.Free;
   end;
 end;
+
+{$IFNDEF WINDOWS}
+{ O programa foi compilado no Windows, e os nomes dos arquivos são os de lá }
+function WinCPToUTF8(const AText: String): String;
+begin
+  Result := CP1252ToUTF8(AText);
+end;
+
+function UTF8ToWinCP(const AText: String): String;
+begin
+  Result := UTF8ToCP1252(AText);
+end;
+
+{ A IDE abre outro processo igual a este, com --terminal, em uma janela de console. Ele escreve neste
+  arquivo qual é o terminal dele, e espera o programa acabar. }
+function TerminalFile(const AId: String): String;
+begin
+  Result := GetUserDir + '.pascraft-terminal-' + AId;
+end;
+
+procedure ExitProcess(ACode: Integer);
+begin
+  if ParamStr(1) = '--console' then
+    SysUtils.DeleteFile(TerminalFile(ParamStr(2)));
+  // No Linux, o programa depurado não acaba junto com o depurador
+  if (Debugger <> nil) and (Debugger.FController.CurrentProcess <> nil) then
+    fpKill(Debugger.FController.CurrentProcess.ProcessID, SIGKILL);
+  fpExit(ACode);
+end;
+{$ENDIF}
 
 { O FPC grava os nomes dos arquivos na página de código do Windows }
 function AsUTF8(const AText: String): String;
@@ -299,21 +335,59 @@ begin
   FReason := 'created';
 end;
 
+{$IFNDEF WINDOWS}
+const
+  TRAP_BRKPT = 1;
+  SI_KERNEL = $80; // o que o int3 dá nos x86
+
+{ Depois de cada instrução, o FpDebug acredita em um ponto de parada se o byte anterior for CC, mas ele
+  pode ser só o fim dela, como em lea eax, [ebp-$34]. O mesmo vale para o sinal com que o pausamos. O
+  Linux sabe por que o programa parou. }
+function StopCode(AThread: Integer): LongInt;
+const
+  PTRACE_GETSIGINFO = $4202;
+var
+  Info: array[0..63] of LongInt; // sinal, erro, motivo...
+begin
+  FillChar(Info, SizeOf(Info), 0);
+  if Do_SysCall(syscall_nr_ptrace, PTRACE_GETSIGINFO, AThread, 0, TSysParam(@Info)) = 0 then
+    Result := Info[2]
+  else
+    Result := SI_KERNEL;
+end;
+
+function IsRealBreak(AThread: Integer): Boolean;
+begin
+  Result := StopCode(AThread) in [TRAP_BRKPT, SI_KERNEL];
+end;
+{$ENDIF}
+
 procedure TDebugger.HitBreak(var AContinue: Boolean; const ABreak: TFpDbgBreakpoint;
   AEvent: TFPDEvent; AMore: Boolean);
 var
   I: Integer;
   Instance: TDBGPtr;
 begin
+  {$IFNDEF WINDOWS}
+  // Zero ou menos: um sinal nosso, que pode chegar depois de o programa já ter parado. Ele é entregue
+  // ao continuar, antes de qualquer instrução, e a mesma parada não pode aparecer de novo
+  if (StopCode(FController.CurrentThread.ID) <= 0) and ((ABreak = nil)
+    or (FController.CurrentThread.GetInstructionPointerRegisterValue = FPausedAt)) then
+  begin
+    FFalseBreak := True;
+    AContinue := False;
+    Exit;
+  end;
+  {$ENDIF}
   if ABreak <> nil then
   begin
     if ABreak = FRaise then
     begin
-      // O objeto vem em RCX ou, em 32 bits, em EAX
+      // O objeto vem em RCX, no Linux em RDI ou, em 32 bits, em EAX
       if PointerSize = 4 then
         I := 0
       else
-        I := 2;
+        I := {$IFDEF WINDOWS}2{$ELSE}5{$ENDIF};
       Instance := FController.CurrentThread.RegisterValueList.FindRegisterByDwarfIndex(I).NumValue;
       if FExceptions and not IsSilent(Instance) then
       begin
@@ -335,10 +409,21 @@ begin
     if FReason = '' then
       FReason := 'step';
   end
+  {$IFNDEF WINDOWS}
+  else if (AEvent = deHardCodedBreakpoint) and not IsRealBreak(FController.CurrentThread.ID) then
+  begin
+    if FReason = '' then
+      if (FStep <> '') and FController.CurrentThread.IsAtStartOfLine
+        and (FController.CurrentThread.CompareStepInfo = dcsiNewLine) then
+        FReason := 'step'
+      else
+        FFalseBreak := True;
+  end
+  {$ENDIF}
   else if AEvent = deHardCodedBreakpoint then
   begin
     // Em um programa de 32 bits, a primeira parada é do Windows, antes do código dele
-    if (PointerSize = 8) or FLoaded then
+    if {$IFDEF WINDOWS}(PointerSize = 8) or FLoaded{$ELSE}True{$ENDIF} then
     begin
       if FReason = '' then
         FReason := 'break';
@@ -889,6 +974,22 @@ begin
   end;
 end;
 
+{ Segue com o passo que uma parada falsa interrompeu }
+procedure TDebugger.RepeatStep;
+begin
+  case FStep of
+    'over': FController.Next;
+    'into': FController.Step;
+    'out':
+      if FController.CurrentThread.GetStackPointerRegisterValue > FStepBase then
+        FController.Next // já saiu da rotina
+      else
+        FController.StepOut;
+  else
+    FController.ContinueRun;
+  end;
+end;
+
 procedure TDebugger.RunUntilPause;
 var
   Continue: Boolean;
@@ -907,6 +1008,7 @@ begin
   repeat
     FReason := '';
     FText := '';
+    FFalseBreak := False;
     repeat
       FController.ProcessLoop;
       FController.SendEvents(Continue);
@@ -921,20 +1023,28 @@ begin
       FController.CurrentThreadId := FController.MainProcess.MainThread.ID;
     end;
     if FReason = '' then
-      FController.ContinueRun;
+      if FFalseBreak then
+        RepeatStep
+      else
+        FController.ContinueRun;
   until FReason <> '';
+  FStep := '';
   Running := False;
   FreeAndNil(FRunTo);
   if not FExited then
+  begin
+    FPausedAt := FController.CurrentThread.GetInstructionPointerRegisterValue;
     ReportPause;
+  end;
 end;
 
 procedure TDebugger.Start(ACommand: TJSONObject);
 var
   Continue: Boolean;
 begin
-  FController.ExecutableFilename := ACommand.Get('exe', '');
-  FController.WorkingDirectory := ACommand.Get('dir', '');
+  // Pelo SSH, eles partem da pasta da pessoa
+  FController.ExecutableFilename := ExpandFileName(ACommand.Get('exe', ''));
+  FController.WorkingDirectory := ExpandFileName(ACommand.Get('dir', ''));
   FExceptions := ACommand.Get('exceptions', True);
   if not FController.Run then
   begin
@@ -973,6 +1083,13 @@ var
   Text: String;
 begin
   Result := True;
+  case ACommand.Get('cmd', '') of
+    'over', 'into', 'out':
+      begin
+        FStep := ACommand.Get('cmd', '');
+        FStepBase := FController.CurrentThread.GetStackBasePointerRegisterValue;
+      end;
+  end;
   case ACommand.Get('cmd', '') of
     'continue': FController.ContinueRun;
     'over': FController.Next;
@@ -1037,6 +1154,7 @@ begin
   until FExited;
 end;
 
+{$IFDEF WINDOWS}
 { O programa de console usa o console deste processo, e não os canais com a IDE }
 procedure UseConsole;
 var
@@ -1070,11 +1188,99 @@ begin
   WriteConsoleW(GetStdHandle(STD_OUTPUT_HANDLE), PWideChar(Text), Length(Text), @Count, nil);
   ReadConsoleW(GetStdHandle(STD_INPUT_HANDLE), @Buffer, Length(Buffer), @Count, nil);
 end;
+{$ELSE}
+procedure UseConsole;
+var
+  Name: String;
+  I: Integer;
+begin
+  for I := 1 to 200 do
+  begin
+    Name := TerminalFile(ParamStr(2));
+    if FileExists(Name) then
+    begin
+      with TStringList.Create do
+      try
+        LoadFromFile(Name);
+        if Count > 1 then // a segunda linha diz que ele acabou de escrever
+        begin
+          Debugger.FController.ConsoleTty := Strings[0];
+          Exit;
+        end;
+      finally
+        Free;
+      end;
+    end;
+    Sleep(50);
+  end;
+end;
+
+procedure WaitForKey;
+begin
+  // O terminal percebe que o arquivo sumiu
+  SysUtils.DeleteFile(TerminalFile(ParamStr(2)));
+end;
+
+{ A janela foi fechada }
+procedure HangUp(ASignal: cint); cdecl;
+begin
+  fpUnlink(TerminalFile(ParamStr(2)));
+  fpExit(1);
+end;
+
+procedure RunTerminal;
+var
+  Name: String;
+begin
+  Name := TerminalFile(ParamStr(2));
+  fpSignal(SIGHUP, @HangUp);
+  with TStringList.Create do
+  try
+    Add(TTYName(0));
+    Add('pronto');
+    SaveToFile(Name);
+  finally
+    Free;
+  end;
+  while FileExists(Name) do
+    Sleep(100);
+  WriteLn;
+  WriteLn('O programa terminou. Pressione Enter para fechar.');
+  ReadLn;
+end;
+
+const
+  STD_INPUT_HANDLE = 0;
+  STD_OUTPUT_HANDLE = 1;
+
+{ Uma cópia do canal com a IDE, que o programa depurado não recebe }
+function GetStdHandle(AHandle: THandle): THandle;
+var
+  Null: cint;
+begin
+  Result := fpDup(AHandle);
+  fpFcntl(Result, F_SETFD, 1); // FD_CLOEXEC
+  if AHandle = STD_INPUT_HANDLE then
+    Null := fpOpen('/dev/null', O_RDONLY)
+  else
+    Null := fpOpen('/dev/null', O_WRONLY);
+  fpDup2(Null, AHandle);
+  fpClose(Null);
+end;
+{$ENDIF}
 
 procedure RunDebugger;
 var
   Reader: TInputThread;
 begin
+  {$IFNDEF WINDOWS}
+  AllowDirectorySeparators := ['/', '\'];
+  if ParamStr(1) = '--terminal' then
+  begin
+    RunTerminal;
+    Exit;
+  end;
+  {$ENDIF}
   Output := THandleStream.Create(GetStdHandle(STD_OUTPUT_HANDLE));
   Commands := TThreadList.Create;
   Arrived := TEvent.Create(nil, False, False, '');

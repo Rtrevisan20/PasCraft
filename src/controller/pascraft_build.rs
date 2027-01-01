@@ -1,7 +1,7 @@
 //! Controller: compila e executa o projeto, sem parar a janela.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -67,7 +67,7 @@ impl Drop for Build {
     }
 }
 
-fn kill_tree(child: &mut Child) {
+pub fn kill_tree(child: &mut Child) {
     if matches!(child.try_wait(), Ok(None)) {
         // O fpc.exe chama o compilador, e o console chama o programa
         let _ = Command::new("taskkill")
@@ -369,118 +369,4 @@ fn create_resource(project: &Project) -> Result<(), String> {
     let icon = std::fs::read(&ico).ok();
     let new = pascraft_resource::update(entries, &settings, &lpi, icon.as_deref());
     std::fs::write(&res, pascraft_resource::write(&new)).map_err(failed)
-}
-
-/// O programa da pessoa, em execução.
-pub struct Program {
-    child: Child,
-    /// O que um programa de Linux com janelas escreve no canal de erros, que não tem onde aparecer.
-    errors: Option<Receiver<String>>,
-    platform: Platform,
-}
-
-impl Program {
-    pub fn start(project: &Project) -> Result<Self, String> {
-        let exe = &project.executable;
-        let mut command;
-        let listen = project.platform.is_linux() && project.graphical;
-        if project.platform.is_linux() {
-            let name = exe.file_name().unwrap_or_default().to_string_lossy();
-            if project.graphical {
-                command = Command::new("wsl.exe");
-                command.arg("--exec").arg(format!("./{name}")).creation_flags(CREATE_NO_WINDOW);
-            } else {
-                command = Command::new("cmd");
-                command
-                    .raw_arg(format!("/c \"wsl.exe --exec \"./{name}\" & pause\""))
-                    .creation_flags(CREATE_NEW_CONSOLE);
-            }
-        } else if project.graphical {
-            command = Command::new(exe);
-        } else {
-            // O console espera uma tecla, para dar tempo de ler o resultado
-            command = Command::new("cmd");
-            command
-                .raw_arg(format!("/c \"\"{}\" & pause\"", exe.display()))
-                .creation_flags(CREATE_NEW_CONSOLE);
-        }
-        if listen {
-            command.stderr(Stdio::piped());
-        }
-        let mut child = command
-            .current_dir(exe.parent().unwrap_or(Path::new("")))
-            .spawn()
-            .map_err(|e| format!("Não foi possível executar {}: {e}", exe.display()))?;
-        let errors = child.stderr.take().map(|mut pipe| {
-            let (sender, errors) = mpsc::channel();
-            thread::spawn(move || {
-                // Lê até o fim, para o programa não travar escrevendo, mas só guarda o começo
-                let (mut text, mut part) = (Vec::new(), [0; 4096]);
-                while let Ok(count @ 1..) = pipe.read(&mut part) {
-                    if text.len() < 64 * 1024 {
-                        text.extend_from_slice(&part[..count]);
-                    }
-                }
-                let _ = sender.send(String::from_utf8_lossy(&text).replace('\0', ""));
-            });
-            errors
-        });
-        Ok(Self { child, errors, platform: project.platform })
-    }
-
-    /// Por que ele acabou com este código: o erro que não tratou, e onde foi.
-    pub fn explain(&self, code: i32) -> Vec<Message> {
-        let Some(errors) = self.errors.as_ref().filter(|_| code != 0) else { return Vec::new() };
-        let text = errors.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
-        explain_exit(&text, code, self.platform)
-    }
-
-    /// O código de saída, se já acabou.
-    pub fn finished(&mut self) -> Option<i32> {
-        self.child.try_wait().ok().flatten().map(|status| status.code().unwrap_or(-1))
-    }
-
-    pub fn stop(&mut self) {
-        kill_tree(&mut self.child);
-    }
-}
-
-fn explain_exit(text: &str, code: i32, platform: Platform) -> Vec<Message> {
-    if code == 127 && platform == Platform::Linux32 {
-        let text = "O Linux não conseguiu abrir o programa de 32 bits. Com banco de dados, ele precisa das \
-                    bibliotecas de 32 bits. No Ubuntu: sudo dpkg --add-architecture i386 && sudo apt update \
-                    && sudo apt install libc6:i386 libsqlite3-0:i386 libpq5:i386";
-        return vec![Message::new(Severity::Error, text)];
-    }
-    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let (trace, said): (Vec<_>, Vec<_>) = lines.partition(|l| l.starts_with('$'));
-    // "An unhandled exception occurred at $...:" não diz nada a mais do que a linha seguinte
-    let said: Vec<_> = said.into_iter().filter(|l| !l.starts_with("An unhandled exception")).take(8).collect();
-    let mut messages = Vec::new();
-    if !said.is_empty() {
-        messages.push(Message::new(Severity::Error, said.join(" ")));
-    }
-    let places = trace.iter().filter_map(|l| Some(l.split_once("  ")?.1)).filter(|l| l.contains("line "));
-    messages.extend(places.take(8).map(|place| Message::new(Severity::Info, format!("em {place}"))));
-    messages
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn says_why_a_linux_program_ended() {
-        let text = "An unhandled exception occurred at $0000000000509F2E:\nEMeu: não deu\n  $0000000000509F2E  Fail,  \
-                    line 15 of U.pas\n  $000000000044EA93\n  $0000000000401187  $main,  line 12 of p.lpr\n\n";
-        let list = explain_exit(text, 217, Platform::Linux64);
-        let list: Vec<_> = list.iter().map(|m| (m.severity, m.text.as_str())).collect();
-        assert_eq!(list, [
-            (Severity::Error, "EMeu: não deu"),
-            (Severity::Info, "em Fail,  line 15 of U.pas"),
-            (Severity::Info, "em $main,  line 12 of p.lpr"),
-        ]);
-        assert!(explain_exit("", 127, Platform::Linux32)[0].text.contains("libc6:i386"));
-        assert!(explain_exit("", 1, Platform::Linux64).is_empty());
-    }
 }

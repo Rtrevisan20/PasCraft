@@ -17,6 +17,7 @@ pub mod pascraft_icon;
 pub mod pascraft_layout;
 pub mod pascraft_lexer;
 pub mod pascraft_lfm;
+pub mod pascraft_linux_targets;
 pub mod pascraft_library;
 pub mod pascraft_lpi;
 pub mod pascraft_compile_progress;

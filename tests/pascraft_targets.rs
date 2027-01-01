@@ -212,9 +212,6 @@ fn a_console_program_for_linux() {
             _ => eprintln!("sem o WSL, o programa não foi executado"),
         }
     }
-    // Depurar não serve aqui, e a IDE diz isso em vez de tentar
-    window.run(Command::Debug);
-    assert!(window.view.workspace.status.contains("só funciona no Windows"), "{}", window.view.workspace.status);
     // O do Windows continua no lugar dele
     assert!(!is_32(&dir.join(r"win64\Debug\demo.exe")));
     let project = dir.join("demo.lpi");
@@ -222,7 +219,7 @@ fn a_console_program_for_linux() {
     assert!(!dir.join("linux32").join("Debug").join("demo").exists());
     assert!(dir.join("linux64").join("Debug").join("demo").exists());
     drop(window);
-    fs::remove_dir_all(dir).unwrap();
+    common::remove_dir(&dir);
 }
 
 #[test]

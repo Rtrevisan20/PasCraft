@@ -10,6 +10,7 @@ use super::pascraft_designer_view::ICON_NAMES;
 use super::pascraft_paths_view::path_list;
 use super::pascraft_shortcuts_view::PasCraftShortcutsView;
 use super::pascraft_templates_view::PasCraftTemplatesView;
+use super::pascraft_linux_view::PasCraftLinuxView;
 use super::pascraft_theme as theme;
 use crate::controller::pascraft_options_manager::{export_theme, import_theme};
 use crate::model::pascraft_uses_order::{UsesOptions, UsesOrder};
@@ -30,6 +31,7 @@ pub enum Page {
     Shortcuts,
     Uses,
     Library,
+    Linux,
     Templates,
     Format,
 }
@@ -40,6 +42,7 @@ pub struct PasCraftOptionsView {
     pub shortcuts: PasCraftShortcutsView,
     pub page: Page,
     pub templates: PasCraftTemplatesView,
+    pub linux: PasCraftLinuxView,
     /// As fontes do Windows, lidas na primeira vez que a página do editor aparece.
     fonts: Vec<FontFile>,
     loading: Option<Receiver<Vec<FontFile>>>,
@@ -123,7 +126,7 @@ impl PasCraftOptionsView {
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.set_width(600.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (page, text) in [
                         (Page::Appearance, "Aparência"),
                         (Page::Editor, "Editor"),
@@ -132,6 +135,7 @@ impl PasCraftOptionsView {
                         (Page::Shortcuts, "Atalhos"),
                         (Page::Uses, "Uses"),
                         (Page::Library, "Library Path"),
+                        (Page::Linux, "Conexões Linux"),
                     ] {
                         let text = RichText::new(text).heading();
                         if ui.selectable_value(&mut self.page, page, text).clicked() {
@@ -148,6 +152,7 @@ impl PasCraftOptionsView {
                     Page::Templates => self.templates.show(ui, &mut options.templates),
                     Page::Uses => uses(ui, &mut options.uses),
                     Page::Library => library(ui, options),
+                    Page::Linux => self.linux.show(ui, &mut options.linux),
                 }
                 if !self.error.is_empty() {
                     ui.colored_label(theme::error(), &self.error);

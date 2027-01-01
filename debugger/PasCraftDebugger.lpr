@@ -11,7 +11,7 @@ program PasCraftDebugger;
 }
 
 uses
-  LazUTF8, PasCraftDebuggerMain;
+  {$IFDEF UNIX}cthreads,{$ENDIF} LazUTF8, PasCraftDebuggerMain;
 
 begin
   RunDebugger;

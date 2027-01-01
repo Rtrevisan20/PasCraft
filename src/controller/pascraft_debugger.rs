@@ -9,24 +9,32 @@ use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::pascraft_build::CREATE_NEW_CONSOLE;
 use super::pascraft_designer::Wake;
-use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, run_fpc};
-use super::pascraft_lazarus::lazarus_dir;
+use super::pascraft_host_build::{CREATE_NO_WINDOW, data_dir, find_fpc, run_compiler, run_fpc};
+use super::pascraft_lazarus::{can_build, compiler_name, lazarus_dir};
+use super::pascraft_linux::{Linux, Running, explain_ssh};
+use crate::model::pascraft_build_modes::Platform;
+use crate::model::pascraft_linux_targets::quote;
 use crate::model::pascraft_missing_password::explain_exception;
 use crate::model::pascraft_packages::PackageFinder;
 use crate::model::pascraft_project::Project;
 
 const EXE: &str = "PasCraftDebugger.exe";
+const LINUX_EXE: &str = "PasCraftDebugger";
+/// No lugar da unit da LCL, que o FpDebug pede e que não existe para o Linux daqui.
+const LINUX_SOURCES: &[(&str, &str)] =
+    &[("LCLType.pas", include_str!("../../debugger/linux/LCLType.pas"))];
 const SOURCES: &[(&str, &str)] = &[
     ("PasCraftDebugger.lpr", include_str!("../../debugger/PasCraftDebugger.lpr")),
     ("PasCraftDebuggerMain.pas", include_str!("../../debugger/PasCraftDebuggerMain.pas")),
@@ -135,12 +143,6 @@ pub enum Step {
     Out,
 }
 
-#[derive(Default)]
-struct Process {
-    child: Option<Child>,
-    closed: bool,
-}
-
 pub struct PasCraftDebugger {
     pub status: DebugStatus,
     /// Por que parou, quando não é óbvio.
@@ -160,22 +162,35 @@ pub struct PasCraftDebugger {
     pub revision: u64,
     commands: Sender<String>,
     events: Receiver<Event>,
-    process: Arc<Mutex<Process>>,
+    process: Arc<Mutex<Running>>,
 }
 
 impl PasCraftDebugger {
-    pub fn start(project: &Project, breaks: &[Breakpoint], exceptions: bool, wake: Wake) -> Self {
+    pub fn start(project: &Project, breaks: &[Breakpoint], exceptions: bool, linux: &Linux, wake: Wake) -> Self {
         let (commands, queue) = mpsc::channel();
         let (sender, events) = mpsc::channel();
-        let process = Arc::new(Mutex::new(Process::default()));
+        let process = Arc::new(Mutex::new(Running::default()));
         let shared = process.clone();
         let console = !project.graphical;
+        let remote = project.platform.is_linux().then(|| (linux.clone(), project.executable.clone()));
+        // No Linux, os caminhos são os de lá
+        let (exe, dir) = match &remote {
+            Some((linux, exe)) => {
+                let folder = linux.folder(exe).unwrap_or_default();
+                (format!("{folder}/{}", exe.file_name().unwrap_or_default().to_string_lossy()).into(), folder.into())
+            }
+            None => (project.executable.clone(), project.executable.parent().unwrap_or(Path::new("")).to_owned()),
+        };
         thread::spawn(move || {
             let send = |event| {
                 let _ = sender.send(event);
                 wake();
             };
-            let reason = run(console, queue, &shared, &send).err();
+            let reason = match &remote {
+                Some((linux, exe)) => run_linux(linux, exe, console, queue, &shared, &send),
+                None => run(console, queue, &shared, &send),
+            }
+            .err();
             send(Event::Closed { reason });
         });
         let debugger = Self {
@@ -195,8 +210,8 @@ impl PasCraftDebugger {
         };
         debugger.send(json!({
             "cmd": "start",
-            "exe": project.executable,
-            "dir": project.executable.parent(),
+            "exe": exe,
+            "dir": dir,
             "exceptions": exceptions,
             "breaks": list(breaks),
         }));
@@ -355,11 +370,7 @@ impl PasCraftDebugger {
 impl Drop for PasCraftDebugger {
     fn drop(&mut self) {
         if let Ok(mut process) = self.process.lock() {
-            process.closed = true;
-            if let Some(mut child) = process.child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            process.stop();
         }
     }
 }
@@ -416,11 +427,11 @@ fn build(root: &Path) -> Result<PathBuf, String> {
 fn run(
     console: bool,
     commands: Receiver<String>,
-    process: &Mutex<Process>,
+    process: &Mutex<Running>,
     send: &dyn Fn(Event),
 ) -> Result<(), String> {
     let exe = build(&data_dir().join("debugger"))?;
-    let (mut input, output) = {
+    let (input, output) = {
         let mut process = process.lock().map_err(|e| e.to_string())?;
         if process.closed {
             return Ok(()); // a pessoa parou durante a compilação
@@ -441,6 +452,15 @@ fn run(
         process.child = Some(child);
         pipes.ok_or("O depurador abriu sem entrada e saída.")?
     };
+    obey(input, commands);
+    for line in BufReader::new(output).split(b'\n') {
+        send(parse(&line.map_err(|e| e.to_string())?)?);
+    }
+    Ok(())
+}
+
+/// Passa os comandos da janela para o depurador.
+fn obey(mut input: impl Write + Send + 'static, commands: Receiver<String>) {
     thread::spawn(move || {
         while let Ok(command) = commands.recv() {
             if input.write_all(command.as_bytes()).and_then(|()| input.write_all(b"\n")).is_err() {
@@ -448,15 +468,170 @@ fn run(
             }
         }
     });
+}
+
+fn parse(line: &[u8]) -> Result<Event, String> {
+    // O texto do programa pode não ser UTF-8
+    serde_json::from_str(&String::from_utf8_lossy(line))
+        .map_err(|e| format!("Resposta inválida do depurador: {e}"))
+}
+
+/// O depurador para Linux, compilado do código dos pacotes: as units prontas são as do Windows.
+fn build_linux(root: &Path) -> Result<PathBuf, String> {
+    let lazarus = lazarus_dir();
+    can_build(&lazarus, Platform::Linux64)?;
+    let bin = find_fpc(&lazarus)?;
+    let packages = PackageFinder::for_user(&lazarus).resolve(&[("fpdebug".to_owned(), None)]);
+    let Some(main) = packages.sources.iter().map(|p| p.join("fpdbgcontroller.pas")).find(|f| f.is_file()) else {
+        return Err("O código do FpDebug não foi encontrado, e a depuração no Linux precisa dele.".into());
+    };
+    let mut hasher = DefaultHasher::new();
+    (SOURCES, LINUX_SOURCES, &bin).hash(&mut hasher);
+    for file in [main, bin.join(compiler_name(Platform::Linux64))] {
+        let info = std::fs::metadata(&file).map_err(|e| e.to_string())?;
+        (file, info.len(), info.modified().ok()).hash(&mut hasher);
+    }
+    let target = root.join(format!("linux-{:016x}", hasher.finish()));
+    let exe = target.join(LINUX_EXE);
+    if exe.is_file() {
+        return Ok(exe);
+    }
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let work = root.join(format!("tmp-linux-{}-{id}", std::process::id()));
+    let compile = || {
+        let failed = |e: std::io::Error| format!("{}: {e}", work.display());
+        std::fs::create_dir_all(&work).map_err(failed)?;
+        for (name, text) in SOURCES.iter().chain(LINUX_SOURCES) {
+            std::fs::write(work.join(name), text).map_err(failed)?;
+        }
+        let compiler = compiler_name(Platform::Linux64);
+        run_compiler(&bin, compiler, &work, "o depurador para Linux", |command| {
+            command.args(["-Tlinux", "-FU.", "-FE."]);
+            for folder in &packages.sources {
+                command.arg(format!("-Fu{}", folder.display())).arg(format!("-Fi{}", folder.display()));
+                let process = folder.join("fcl-proc331");
+                if process.is_dir() {
+                    command.arg(format!("-Fu{}", process.display())).arg(format!("-Fi{}", process.display()));
+                }
+            }
+            command.arg("PasCraftDebugger.lpr");
+        })?;
+        std::fs::create_dir_all(&target).map_err(failed)?;
+        std::fs::rename(work.join(LINUX_EXE), &exe).or_else(|e| match exe.is_file() {
+            true => Ok(()),
+            false => Err(failed(e)),
+        })
+    };
+    let result = compile();
+    let _ = std::fs::remove_dir_all(&work);
+    result.map(|()| exe)
+}
+
+/// Um nome para o terminal que o depurador e a janela de console combinam.
+fn terminal_id() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
+    format!("{}-{time}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Manda o programa e o depurador para o Linux, e conversa com ele pela mesma conexão. Quando ela
+/// acaba, o depurador encerra o programa.
+fn run_linux(
+    linux: &Linux,
+    program: &Path,
+    console: bool,
+    commands: Receiver<String>,
+    process: &Mutex<Running>,
+    send: &dyn Fn(Event),
+) -> Result<(), String> {
+    let helper = build_linux(&data_dir().join("debugger"))?;
+    linux.send(program, &linux.folder(program)?, process)?;
+    let folder = linux.helper_folder(&helper)?;
+    linux.send_once(&helper, &folder, process)?;
+    let path = quote(&format!("{folder}/{LINUX_EXE}"));
+    let id = terminal_id();
+    let script = if console { format!("exec {path} --console {id}") } else { format!("exec {path}") };
+    let (input, output, errors) = {
+        let mut process = process.lock().map_err(|e| e.to_string())?;
+        if process.closed {
+            return Ok(());
+        }
+        let failed = |e| format!("Não foi possível abrir o {}: {e}", linux.title());
+        if console {
+            let mut terminal = linux.command(&format!("exec {path} --terminal {id}"), true)?;
+            process.terminal = Some(terminal.spawn().map_err(failed)?);
+        }
+        let mut command = linux.command(&script, false)?;
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(failed)?;
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        process.child = Some(child);
+        match pipes {
+            (Some(input), Some(output), Some(errors)) => (input, output, errors),
+            _ => return Err("O depurador abriu sem entrada e saída.".into()),
+        }
+    };
+    let errors = thread::spawn(move || {
+        let mut text = Vec::new();
+        for line in BufReader::new(errors).split(b'\n').map_while(Result::ok) {
+            if text.len() < 16 * 1024 {
+                text.extend(line);
+                text.push(b'\n');
+            }
+        }
+        String::from_utf8_lossy(&text).replace('\0', "")
+    });
+    obey(input, commands);
+    let mut answered = false;
     for line in BufReader::new(output).split(b'\n') {
         let line = line.map_err(|e| e.to_string())?;
-        // O texto do programa pode não ser UTF-8
-        let line = String::from_utf8_lossy(&line);
-        let event = serde_json::from_str(&line)
-            .map_err(|e| format!("Resposta inválida do depurador: {e}"))?;
-        send(event);
+        // O shell da pessoa pode escrever algo ao entrar
+        if !answered && !line.starts_with(b"{") {
+            continue;
+        }
+        answered = true;
+        send(local(parse(&line)?));
     }
-    Ok(())
+    let child = {
+        let mut process = process.lock().map_err(|e| e.to_string())?;
+        if process.closed {
+            return Ok(());
+        }
+        process.child.take()
+    };
+    let code = child.and_then(|mut c| c.wait().ok()).and_then(|status| status.code()).unwrap_or(-1);
+    if code != 0 {
+        let text = errors.join().unwrap_or_default();
+        return Err(match code {
+            255 if matches!(linux, Linux::Ssh(_)) => explain_ssh(&text, linux.title()),
+            126 | 127 if !answered => format!(
+                "O depurador não abriu em {}. Ele precisa de um Linux de 64 bits. {}", linux.title(), text.trim()
+            ),
+            _ => format!("O depurador parou em {} com o código {code}. {}", linux.title(), text.trim()),
+        });
+    }
+    // O console espera o Enter, para dar tempo de ler o resultado
+    loop {
+        {
+            let mut process = process.lock().map_err(|e| e.to_string())?;
+            let open = process.terminal.as_mut().is_some_and(|t| matches!(t.try_wait(), Ok(None)));
+            if process.closed || !open {
+                return Ok(());
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// No Linux, as barras dos nomes dos arquivos chegam ao contrário.
+fn local(mut event: Event) -> Event {
+    if let Event::Paused { stack, .. } = &mut event {
+        for frame in stack.iter_mut().filter(|f| f.file.get(1..2) == Some(":")) {
+            frame.file = frame.file.replace('/', "\\");
+        }
+    }
+    event
 }
 
 #[cfg(test)]

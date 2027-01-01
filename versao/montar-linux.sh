@@ -7,7 +7,7 @@ destino="$1"
 versao=2.44
 soma=ce2017e059d63e67ddb9240e9d4ec49c2893605035cd60e92ad53177f4377237
 mkdir -p "$destino" ~/pascraft-ld
-for lib in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1; do
+for lib in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libutil.so.1; do
     # T, W e i são funções; B, D, R e V, variáveis
     nm -D --defined-only --without-symbol-versions "/lib/x86_64-linux-gnu/$lib" |
         awk '$2 ~ /^[TWi]$/ { print $3, "function" } $2 ~ /^[BDRV]$/ { print $3, "object" }' |
