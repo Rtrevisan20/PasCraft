@@ -18,13 +18,28 @@ const BUILT_IN: &[&str] = &["buildintf", "fcl", "freetypelaz", "ideintf", "lazut
 /// O pacote de banco de dados que vem com a IDE.
 pub const DATABASE: &str = "CraftDAC";
 
-/// Os pacotes da própria IDE: na pasta `componentes` ao lado dela ou, ao desenvolvê-la, na do
-/// repositório.
+/// Onde procurar uma pasta que vem com a IDE: ao lado dela e, ao desenvolvê-la, no repositório.
+fn own_folders(name: &str) -> Vec<PathBuf> {
+    let source = cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(name));
+    let exe = std::env::current_exe().unwrap_or_default();
+    [Some(exe.with_file_name(name)), repository(&exe).map(|f| f.join(name)), source]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// O repositório da IDE compilada em `target/release`. O caminho dele não fica no executável, que
+/// também vai para o instalador.
+fn repository(exe: &Path) -> Option<PathBuf> {
+    let target = exe.parent()?.parent()?;
+    let root = target.parent()?;
+    let ours = target.file_name()? == "target" && root.join("src/model/pascraft_packages.rs").is_file();
+    ours.then(|| root.to_owned())
+}
+
+/// Os pacotes da própria IDE, na pasta `componentes`.
 pub fn own_packages() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok()?.with_file_name("componentes");
-    let source =
-        cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes"));
-    [Some(beside), source].into_iter().flatten().find(|f| f.join("CraftDAC").is_dir())
+    own_folders("componentes").into_iter().find(|f| f.join("CraftDAC").is_dir())
 }
 
 /// O pacote do CraftDAC, os componentes de banco de dados.
@@ -65,11 +80,9 @@ pub struct PackageFinder {
     links: HashMap<String, PathBuf>,
 }
 
-/// O pacote do LMX: na pasta `lmx` ao lado da IDE ou, ao desenvolvê-la, na do repositório.
+/// O pacote do LMX, na pasta `lmx`.
 pub fn lmx_package() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok()?.with_file_name("lmx");
-    let source = cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("lmx"));
-    [Some(beside), source].into_iter().flatten().map(|f| f.join("LMX.lpk")).find(|f| f.is_file())
+    own_folders("lmx").into_iter().map(|f| f.join("LMX.lpk")).find(|f| f.is_file())
 }
 
 /// As DLLs que vêm na pasta de um pacote, e os textos de licença delas (`nome.LICENSE.txt`).
@@ -343,4 +356,19 @@ pub fn package_info(file: &Path) -> Result<PackageInfo, String> {
         description: value("Description").split_whitespace().collect::<Vec<_>>().join(" "),
         author: value("Author"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A IDE de `target/release` não tem `componentes` nem `lmx` ao lado: usa os do repositório.
+    #[test]
+    fn finds_the_repository_of_a_release_build() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(repository(&root.join("target/release/pascraft.exe")).as_deref(), Some(root));
+        assert_eq!(repository(&root.join("outra/release/pascraft.exe")), None);
+        assert_eq!(repository(Path::new(r"C:\Programas\PasCraft\pascraft.exe")), None);
+        assert_eq!(repository(Path::new("pascraft.exe")), None);
+    }
 }
