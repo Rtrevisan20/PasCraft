@@ -1,4 +1,4 @@
-unit LmxSkiaApi;
+unit LMX.Skia.Api;
 
 {$mode objfpc}{$H+}
 

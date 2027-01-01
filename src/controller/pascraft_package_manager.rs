@@ -15,7 +15,7 @@ use super::pascraft_host::probe;
 use super::pascraft_host_build::build_host;
 use super::pascraft_lazarus::lazarus_dir;
 use crate::model::pascraft_packages::{
-    PackageFinder, PackageInfo, PackageRef, database_package, own_packages, package_info,
+    PackageFinder, PackageInfo, PackageRef, database_package, own_package, own_packages, package_info,
 };
 
 /// Vêm com o Lazarus e aparecem em muitos projetos: já começam instalados.
@@ -192,10 +192,13 @@ fn installed_in(file: &Path, lazarus: &Path) -> Vec<PackageInfo> {
             Some(own) if path.ends_with("PasCraftDatabase.lpk") => return database_package(own),
             _ => path.replace(LAZARUS, &lazarus.to_string_lossy()),
         };
-        PathBuf::from(match &own {
+        let path = PathBuf::from(match &own {
             Some(own) => path.replace(OWN, &own.to_string_lossy()),
             None => path,
-        })
+        });
+        // Um pacote da IDE que mudou de pasta
+        let moved = || own_package(&path.file_stem()?.to_string_lossy());
+        if path.is_file() { path } else { moved().unwrap_or(path) }
     };
     let mut files: Vec<PathBuf> = Vec::new();
     if defaults {

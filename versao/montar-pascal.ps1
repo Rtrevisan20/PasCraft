@@ -1,6 +1,7 @@
 <#
-  Monta em target\release\pascal o compilador e as bibliotecas que vão junto com o PasCraft, para a IDE
-  não precisar do Lazarus instalado.
+  Monta o compilador e as bibliotecas que vão junto com o PasCraft, para a IDE não precisar do
+  Lazarus instalado: compilador, componentes\LCL e componentes\Lazarus.
+  -Pasta: a da IDE, onde fica o pascraft.exe.
   -Lazarus: um Lazarus já compilado com o Free Pascal que vai junto, com o código-fonte dos dois.
   -Fpc32: o Free Pascal de 32 bits, feito pelo montar-fpc32.ps1.
   -Compilador: a pasta `compiler` do código do Free Pascal. A licença dele pede que acompanhe.
@@ -10,10 +11,12 @@ param(
     [string]$Versao = '3.2.4',
     [string]$Compilador = "C:\fpcbuild-$Versao\fpcsrc\compiler",
     [string]$Fpc32 = (Join-Path (Split-Path $PSScriptRoot) 'target\fpc32'),
-    [string]$Destino = (Join-Path (Split-Path $PSScriptRoot) 'target\release\pascal')
+    [string]$Pasta = (Join-Path (Split-Path $PSScriptRoot) 'target\release')
 )
 $ErrorActionPreference = 'Stop'
 $alvo = 'x86_64-win64'
+# Montado com a divisão do Lazarus, que o lazbuild precisa. No fim, cada parte vai para o lugar dela
+$Destino = Join-Path $Pasta 'montagem'
 $alvo32 = 'i386-win32'
 if (-not (Test-Path "$Fpc32\bin\$alvo32\ppc386.exe")) { throw "Falta o Free Pascal de 32 bits em $Fpc32. Rode antes o montar-fpc32.ps1." }
 
@@ -116,6 +119,7 @@ Copy-Folder "$Lazarus\lcl\interfaces\win32" "$Destino\lcl\interfaces\win32"
 Copy-Folder "$Lazarus\packager\registration" "$Destino\packager\registration"
 Copy-Folder "$Lazarus\packager\units" "$Destino\packager\units"
 Copy-Item "$Lazarus\COPYING*" $Destino
+Copy-Item "$Lazarus\COPYING*" "$Destino\lcl"
 # O código de alguns pacotes usa os ícones daqui
 New-Item -ItemType Directory -Force "$Destino\images" | Out-Null
 Copy-Item "$Lazarus\images\*.res" "$Destino\images"
@@ -154,5 +158,12 @@ finally {
     Remove-Item Env:PASCRAFT_FPC
 }
 
-$size = (Get-ChildItem $Destino -Recurse -File | Measure-Object Length -Sum)
-"{0}: {1:N0} MB em {2:N0} arquivos, {3} pacotes" -f $Destino, ($size.Sum / 1MB), $size.Count, (Get-ChildItem "$Destino\packager\globallinks").Count
+$partes = [ordered]@{ "$Destino\fpc" = "$Pasta\compilador"; "$Destino\lcl" = "$Pasta\componentes\LCL"; $Destino = "$Pasta\componentes\Lazarus" }
+New-Item -ItemType Directory -Force "$Pasta\componentes" | Out-Null
+foreach ($parte in $partes.Keys) {
+    if (Test-Path $partes[$parte]) { Remove-Item $partes[$parte] -Recurse -Force }
+    Move-Item $parte $partes[$parte]
+}
+
+$size = (Get-ChildItem @($partes.Values) -Recurse -File | Measure-Object Length -Sum)
+"{0}: {1:N0} MB em {2:N0} arquivos, {3} pacotes" -f $Pasta, ($size.Sum / 1MB), $size.Count, (Get-ChildItem "$Pasta\componentes\Lazarus\packager\globallinks").Count

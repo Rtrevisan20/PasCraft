@@ -7,25 +7,25 @@ object DemoForm: TDemoForm
   ClientHeight = 260
   ClientWidth = 440
   LCLVersion = '4.2.0.0'
-  object PanelCard: TLmxPanel
+  object PanelCard: TLMXPanel
     Left = 32
     Top = 32
     Width = 376
     Height = 180
-    object LabelName: TLmxLabel
+    object LabelName: TLMXLabel
       Left = 24
       Top = 20
       Width = 320
       Height = 20
       Caption = 'Nome (ação, coração, você, pingüim):'
     end
-    object EditName: TLmxEdit
+    object EditName: TLMXEdit
       Left = 24
       Top = 46
       Width = 328
       Height = 32
     end
-    object ButtonOk: TLmxButton
+    object ButtonOk: TLMXButton
       Left = 24
       Top = 94
       Width = 120
@@ -33,7 +33,7 @@ object DemoForm: TDemoForm
       Caption = 'Confirmar'
       OnClick = ButtonOkClick
     end
-    object LabelResult: TLmxLabel
+    object LabelResult: TLMXLabel
       Left = 24
       Top = 138
       Width = 320

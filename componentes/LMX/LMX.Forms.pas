@@ -1,23 +1,23 @@
-unit LmxForms;
+unit LMX.Forms;
 
 {$mode objfpc}{$H+}
 // As mensagens do Windows trazem números que não cabem, de propósito
 {$R-}{$Q-}
 
 {
-  A janela e o programa do LMX, sem LCL. TLmxForm é uma janela do Windows que desenha a árvore
+  A janela e o programa do LMX, sem LCL. TLMXForm é uma janela do Windows que desenha a árvore
   de controles; Application a cria, mostra a primeira e atende as mensagens.
 }
 
 interface
 
 uses
-  Windows, Messages, Classes, SysUtils, LmxCanvas, LmxCanvasSkia, LmxControls;
+  Windows, Messages, Classes, SysUtils, LMX.Canvas, LMX.Skia.Canvas, LMX.Controls;
 
 type
-  { TLmxForm }
+  { TLMXForm }
 
-  TLmxForm = class(TLmxControl, ILmxHost)
+  TLMXForm = class(TLMXControl, ILMXHost)
   private
     FHandle: HWND;
     FScale: Single;
@@ -25,8 +25,8 @@ type
     FBitmap, FOldBitmap: HBITMAP;
     FMemory: HDC;
     FPixelWidth, FPixelHeight: Integer;
-    FSurface: ILmxCanvas;
-    FFocused, FHover, FCaptured: TLmxControl;
+    FSurface: ILMXCanvas;
+    FFocused, FHover, FCaptured: TLMXControl;
     FCaretShown: Boolean;
     FSurrogate: WideChar;
     FWheel: Integer;
@@ -45,22 +45,22 @@ type
     function SetPointer: Boolean;
     procedure Key(ACode: WPARAM);
     procedure FocusNext(AStep: Integer);
-    procedure CollectFocusable(AParent: TLmxControl; AList: TFPList);
+    procedure CollectFocusable(AParent: TLMXControl; AList: TFPList);
     function HandleMessage(AMessage: UINT; AWParam: WPARAM; ALParam: LPARAM; out AResult: LRESULT): Boolean;
-    // ILmxHost
+    // ILMXHost
     procedure Redraw;
-    procedure Focus(AControl: TLmxControl);
-    function Focused: TLmxControl;
+    procedure Focus(AControl: TLMXControl);
+    function Focused: TLMXControl;
     function CaretShown: Boolean;
     procedure CopyText(const AText: UnicodeString);
     function PasteText: UnicodeString;
     function Confirm(const AText: String): Boolean;
-    function Measure: ILmxCanvas;
+    function Measure: ILMXCanvas;
   protected
     procedure Notification(AComponent: TComponent; AOperation: TOperation); override;
     procedure SetCaption(const AValue: String); override;
-    function Host: ILmxHost; override;
-    procedure Paint(const ACanvas: ILmxCanvas); override;
+    function Host: ILMXHost; override;
+    procedure Paint(const ACanvas: ILMXCanvas); override;
   public
     // Lê o formulário (.lfm) com o nome da classe, se o programa tiver um
     constructor Create(AOwner: TComponent); override;
@@ -69,7 +69,7 @@ type
     procedure Hide;
     // Fecha: a principal encerra o programa, as outras só se escondem
     procedure Close;
-    procedure FocusControl(AControl: TLmxControl);
+    procedure FocusControl(AControl: TLMXControl);
     property Handle: HWND read FHandle;
     property Scale: Single read FScale;
     // O último desenho: BGRA, de cima para baixo
@@ -86,13 +86,13 @@ type
     property OnDestroy: TNotifyEvent read FOnDestroy write FOnDestroy;
   end;
 
-  TLmxFormClass = class of TLmxForm;
+  TLMXFormClass = class of TLMXForm;
 
-  { TLmxApplication }
+  { TLMXApplication }
 
-  TLmxApplication = class(TComponent)
+  TLMXApplication = class(TComponent)
   private
-    FMainForm: TLmxForm;
+    FMainForm: TLMXForm;
     FTitle: String;
   protected
     procedure Notification(AComponent: TComponent; AOperation: TOperation); override;
@@ -103,19 +103,19 @@ type
     procedure CreateForm(AClass: TComponentClass; out AForm);
     procedure Run;
     procedure Terminate;
-    property MainForm: TLmxForm read FMainForm;
+    property MainForm: TLMXForm read FMainForm;
     property Title: String read FTitle write FTitle;
   end;
 
 var
-  Application: TLmxApplication;
+  Application: TLMXApplication;
 
 procedure ShowMessage(const AText: String);
 
 implementation
 
 const
-  WindowClass = 'LmxForm';
+  WindowClass = 'LMXForm';
   CaretTimer = 1;
   WM_DPICHANGED = $02E0;
 
@@ -134,7 +134,7 @@ var
 procedure TSkipper.PropertyNotFound(AReader: TReader; AInstance: TPersistent;
   var APropName: String; AIsPath: Boolean; var AHandled, ASkip: Boolean);
 begin
-  if AInstance is TLmxForm then
+  if AInstance is TLMXForm then
   begin
     AHandled := True;
     ASkip := True;
@@ -144,12 +144,12 @@ end;
 function WindowProc(AWindow: HWND; AMessage: UINT; AWParam: WPARAM;
   ALParam: LPARAM): LRESULT; stdcall;
 var
-  Window: TLmxForm;
+  Window: TLMXForm;
 begin
   if AMessage = WM_NCCREATE then
     SetWindowLongPtr(AWindow, GWLP_USERDATA,
       LONG_PTR(PCreateStruct(ALParam)^.lpCreateParams));
-  Window := TLmxForm(GetWindowLongPtr(AWindow, GWLP_USERDATA));
+  Window := TLMXForm(GetWindowLongPtr(AWindow, GWLP_USERDATA));
   try
     if (Window <> nil) and Window.HandleMessage(AMessage, AWParam, ALParam, Result) then
       Exit;
@@ -196,22 +196,22 @@ begin
     PWideChar(UTF8Decode(Application.Title)), MB_OK);
 end;
 
-{ TLmxApplication }
+{ TLMXApplication }
 
-procedure TLmxApplication.Initialize;
+procedure TLMXApplication.Initialize;
 begin
   if FTitle = '' then
     FTitle := ChangeFileExt(ExtractFileName(ParamStr(0)), '');
 end;
 
-procedure TLmxApplication.Notification(AComponent: TComponent; AOperation: TOperation);
+procedure TLMXApplication.Notification(AComponent: TComponent; AOperation: TOperation);
 begin
   inherited Notification(AComponent, AOperation);
   if (AOperation = opRemove) and (AComponent = FMainForm) then
     FMainForm := nil;
 end;
 
-procedure TLmxApplication.CreateForm(AClass: TComponentClass; out AForm);
+procedure TLMXApplication.CreateForm(AClass: TComponentClass; out AForm);
 var
   Form: TComponent;
 begin
@@ -224,11 +224,11 @@ begin
     TComponent(AForm) := nil;
     raise;
   end;
-  if (FMainForm = nil) and (Form is TLmxForm) then
-    FMainForm := TLmxForm(Form);
+  if (FMainForm = nil) and (Form is TLMXForm) then
+    FMainForm := TLMXForm(Form);
 end;
 
-procedure TLmxApplication.Run;
+procedure TLMXApplication.Run;
 var
   Message: TMsg;
 begin
@@ -242,14 +242,14 @@ begin
   end;
 end;
 
-procedure TLmxApplication.Terminate;
+procedure TLMXApplication.Terminate;
 begin
   PostQuitMessage(0);
 end;
 
-{ TLmxForm }
+{ TLMXForm }
 
-constructor TLmxForm.Create(AOwner: TComponent);
+constructor TLMXForm.Create(AOwner: TComponent);
 var
   Stream: TResourceStream;
   Reader: TReader;
@@ -279,7 +279,7 @@ begin
     FOnCreate(Self);
 end;
 
-destructor TLmxForm.Destroy;
+destructor TLMXForm.Destroy;
 begin
   if Assigned(FOnDestroy) then
     FOnDestroy(Self);
@@ -289,7 +289,7 @@ begin
   inherited Destroy;
 end;
 
-procedure TLmxForm.Notification(AComponent: TComponent; AOperation: TOperation);
+procedure TLMXForm.Notification(AComponent: TComponent; AOperation: TOperation);
 begin
   inherited Notification(AComponent, AOperation);
   if AOperation <> opRemove then
@@ -302,44 +302,44 @@ begin
     FCaptured := nil;
 end;
 
-function TLmxForm.GetClientWidth: Integer;
+function TLMXForm.GetClientWidth: Integer;
 begin
   Result := Width;
 end;
 
-function TLmxForm.GetClientHeight: Integer;
+function TLMXForm.GetClientHeight: Integer;
 begin
   Result := Height;
 end;
 
-procedure TLmxForm.SetClientWidth(AValue: Integer);
+procedure TLMXForm.SetClientWidth(AValue: Integer);
 begin
   Width := AValue;
 end;
 
-procedure TLmxForm.SetClientHeight(AValue: Integer);
+procedure TLMXForm.SetClientHeight(AValue: Integer);
 begin
   Height := AValue;
 end;
 
-procedure TLmxForm.SetCaption(const AValue: String);
+procedure TLMXForm.SetCaption(const AValue: String);
 begin
   inherited SetCaption(AValue);
   if FHandle <> 0 then
     SetWindowTextW(FHandle, PWideChar(UTF8Decode(AValue)));
 end;
 
-function TLmxForm.Host: ILmxHost;
+function TLMXForm.Host: ILMXHost;
 begin
   Result := Self;
 end;
 
-procedure TLmxForm.Paint(const ACanvas: ILmxCanvas);
+procedure TLMXForm.Paint(const ACanvas: ILMXCanvas);
 begin
   ACanvas.Clear($FFF3F3F3);
 end;
 
-procedure TLmxForm.Show;
+procedure TLMXForm.Show;
 var
   GetDpi: TGetDpiForWindow;
 begin
@@ -363,20 +363,20 @@ begin
   ShowWindow(FHandle, SW_SHOWNORMAL);
 end;
 
-procedure TLmxForm.Hide;
+procedure TLMXForm.Hide;
 begin
   if FHandle <> 0 then
     ShowWindow(FHandle, SW_HIDE);
 end;
 
-procedure TLmxForm.Close;
+procedure TLMXForm.Close;
 begin
   if FHandle <> 0 then
     PostMessageW(FHandle, WM_CLOSE, 0, 0);
 end;
 
 { AFrame: o lugar que o Windows sugeriu ao mudar de tela, ou nil }
-procedure TLmxForm.ResizeWindow(AFrame: PRect);
+procedure TLMXForm.ResizeWindow(AFrame: PRect);
 var
   Client, Frame: TRect;
   W, H: Integer;
@@ -395,7 +395,7 @@ begin
   Redraw;
 end;
 
-procedure TLmxForm.FreeSurface;
+procedure TLMXForm.FreeSurface;
 begin
   FSurface := nil;
   if FMemory = 0 then
@@ -407,7 +407,7 @@ begin
   FBits := nil;
 end;
 
-procedure TLmxForm.NeedSurface;
+procedure TLMXForm.NeedSurface;
 var
   Info: Windows.TBitmapInfo;
   Client: TRect;
@@ -435,10 +435,10 @@ begin
   if FBitmap = 0 then
     RaiseLastOSError;
   FOldBitmap := SelectObject(FMemory, FBitmap);
-  FSurface := LmxCreateSurface(FBits, FPixelWidth, FPixelHeight, FPixelWidth * 4, FScale);
+  FSurface := LMXCreateSurface(FBits, FPixelWidth, FPixelHeight, FPixelWidth * 4, FScale);
 end;
 
-procedure TLmxForm.PaintWindow;
+procedure TLMXForm.PaintWindow;
 var
   Info: TPaintStruct;
   DC: HDC;
@@ -459,10 +459,10 @@ begin
   end;
 end;
 
-procedure TLmxForm.Mouse(AMessage: UINT; AParam: LPARAM);
+procedure TLMXForm.Mouse(AMessage: UINT; AParam: LPARAM);
 var
   X, Y: Single;
-  Hit, Up: TLmxControl;
+  Hit, Up: TLMXControl;
   Track: TTrackMouseEvent;
 begin
   X := SmallInt(LoWord(DWORD(AParam))) / FScale;
@@ -514,11 +514,11 @@ begin
 end;
 
 { A roda vai para quem está debaixo do mouse, e não para quem tem o foco }
-procedure TLmxForm.Wheel(ADelta: Integer; AParam: LPARAM);
+procedure TLMXForm.Wheel(ADelta: Integer; AParam: LPARAM);
 var
   P: TPoint;
   X, Y: Single;
-  Hit: TLmxControl;
+  Hit: TLMXControl;
   Steps: Integer;
 begin
   // Há mouses e touchpads que mandam um pedaço do passo de cada vez
@@ -539,11 +539,11 @@ begin
     Hit := Hit.Parent;
 end;
 
-function TLmxForm.SetPointer: Boolean;
+function TLMXForm.SetPointer: Boolean;
 var
   P: TPoint;
   X, Y: Single;
-  Hit: TLmxControl;
+  Hit: TLMXControl;
 begin
   GetCursorPos(P);
   ScreenToClient(FHandle, P);
@@ -555,11 +555,11 @@ begin
     SetCursor(LoadCursor(0, IDC_SIZEWE));
 end;
 
-procedure TLmxForm.Key(ACode: WPARAM);
+procedure TLMXForm.Key(ACode: WPARAM);
 var
   Shift, Control: Boolean;
 
-  procedure Send(AKey: TLmxKey);
+  procedure Send(AKey: TLMXKey);
   begin
     if FFocused <> nil then
       FFocused.KeyDown(AKey, Shift);
@@ -598,7 +598,7 @@ begin
   end;
 end;
 
-procedure TLmxForm.CollectFocusable(AParent: TLmxControl; AList: TFPList);
+procedure TLMXForm.CollectFocusable(AParent: TLMXControl; AList: TFPList);
 var
   I: Integer;
 begin
@@ -610,7 +610,7 @@ begin
   end;
 end;
 
-procedure TLmxForm.FocusNext(AStep: Integer);
+procedure TLMXForm.FocusNext(AStep: Integer);
 var
   List: TFPList;
   I: Integer;
@@ -623,18 +623,18 @@ begin
     I := List.IndexOf(FFocused);
     if (I < 0) and (AStep < 0) then
       I := 0;
-    Focus(TLmxControl(List[(I + AStep + List.Count) mod List.Count]));
+    Focus(TLMXControl(List[(I + AStep + List.Count) mod List.Count]));
   finally
     List.Free;
   end;
 end;
 
-procedure TLmxForm.FocusControl(AControl: TLmxControl);
+procedure TLMXForm.FocusControl(AControl: TLMXControl);
 begin
   Focus(AControl);
 end;
 
-procedure TLmxForm.Redraw;
+procedure TLMXForm.Redraw;
 begin
   // Qualquer mudança deixa o cursor aceso, para ele não sumir enquanto se digita
   FCaretShown := True;
@@ -644,7 +644,7 @@ begin
   InvalidateRect(FHandle, nil, False);
 end;
 
-procedure TLmxForm.Focus(AControl: TLmxControl);
+procedure TLMXForm.Focus(AControl: TLMXControl);
 begin
   if (FFocused <> nil) and (FFocused <> AControl) then
     FFocused.FocusLeft;
@@ -655,23 +655,23 @@ begin
   Redraw;
 end;
 
-function TLmxForm.Focused: TLmxControl;
+function TLMXForm.Focused: TLMXControl;
 begin
   Result := FFocused;
 end;
 
-function TLmxForm.CaretShown: Boolean;
+function TLMXForm.CaretShown: Boolean;
 begin
   Result := FCaretShown;
 end;
 
-function TLmxForm.Measure: ILmxCanvas;
+function TLMXForm.Measure: ILMXCanvas;
 begin
   NeedSurface;
   Result := FSurface;
 end;
 
-procedure TLmxForm.CopyText(const AText: UnicodeString);
+procedure TLMXForm.CopyText(const AText: UnicodeString);
 var
   Memory: HGLOBAL;
   Size: SizeUInt;
@@ -693,7 +693,7 @@ begin
   end;
 end;
 
-function TLmxForm.PasteText: UnicodeString;
+function TLMXForm.PasteText: UnicodeString;
 var
   Memory: HGLOBAL;
 begin
@@ -711,13 +711,13 @@ begin
   end;
 end;
 
-function TLmxForm.Confirm(const AText: String): Boolean;
+function TLMXForm.Confirm(const AText: String): Boolean;
 begin
   Result := MessageBoxW(FHandle, PWideChar(UTF8Decode(AText)), PWideChar(UTF8Decode(Application.Title)),
     MB_YESNO or MB_ICONQUESTION) = IDYES;
 end;
 
-function TLmxForm.HandleMessage(AMessage: UINT; AWParam: WPARAM; ALParam: LPARAM;
+function TLMXForm.HandleMessage(AMessage: UINT; AWParam: WPARAM; ALParam: LPARAM;
   out AResult: LRESULT): Boolean;
 var
   Typed: UnicodeString;
@@ -807,9 +807,7 @@ end;
 
 initialization
   RegisterFindGlobalComponentProc(@FindRoot);
-  // Os controles precisam estar registrados para o formulário (.lfm) os criar
-  RegisterClasses([TLmxPanel, TLmxLabel, TLmxEdit, TLmxButton]);
-  Application := TLmxApplication.Create(nil);
+  Application := TLMXApplication.Create(nil);
   AddExitProc(@FreeForms);
 
 finalization

@@ -1,5 +1,5 @@
 //! Projetos só do LMX: a paleta, o designer, a compilação e o programa pronto.
-//! Precisam da DLL do Skia em `lmx`: `sh lmx/baixar-skia.sh`.
+//! Precisam da DLL do Skia em `componentes/LMX`: `sh componentes/LMX/baixar-skia.sh`.
 
 mod common;
 
@@ -56,15 +56,15 @@ fn draws_and_moves_lmx_controls() {
         [bgra[2], bgra[1], bgra[0]]
     };
     let empty = pixel(&window, 100, 80);
-    window.add("TLmxPanel", 40.0, 40.0);
-    assert_eq!(window.position("LmxPanel1"), (40, 40));
+    window.add("TLMXPanel", 40.0, 40.0);
+    assert_eq!(window.position("LMXPanel1"), (40, 40));
     assert_eq!(pixel(&window, 100, 80), [255, 255, 255], "o painel é branco");
     assert!(pixel(&window, 140, 162)[0] < empty[0], "a sombra sai para fora do painel");
-    window.add("TLmxButton", 64.0, 64.0);
-    assert_eq!(window.designer().design.find("LmxButton1").unwrap().parent, "LmxPanel1");
-    assert_eq!(window.position("LmxButton1"), (24, 24));
+    window.add("TLMXButton", 64.0, 64.0);
+    assert_eq!(window.designer().design.find("LMXButton1").unwrap().parent, "LMXPanel1");
+    assert_eq!(window.position("LMXButton1"), (24, 24));
     let caption = window.designer().design.props.iter().find(|p| p.name == "Caption").unwrap();
-    assert_eq!(caption.value, "LmxButton1", "nasce com o próprio nome, como na LCL");
+    assert_eq!(caption.value, "LMXButton1", "nasce com o próprio nome, como na LCL");
     window.set("Caption", "Olá, ação");
     let blue = pixel(&window, 70, 80);
     assert!(blue[2] > blue[0], "{blue:?}");
@@ -78,16 +78,16 @@ fn draws_and_moves_lmx_controls() {
     window.frame(vec![Event::PointerMoved(to)]);
     window.button(to, false);
     window.settle();
-    assert_eq!(window.position("LmxPanel1"), (120, 88));
+    assert_eq!(window.position("LMXPanel1"), (120, 88));
     assert_eq!(pixel(&window, 150, 128), blue);
     assert_eq!(pixel(&window, 60, 60), empty, "o lugar antigo ficou limpo");
 
     window.set("Width", "240");
     window.run(Command::Save { overwrite: false });
     let lfm = window.lfm().replace("\r\n", "\n");
-    let panel = "  object LmxPanel1: TLmxPanel\n    Left = 120\n    Top = 88\n    Width = 240";
+    let panel = "  object LMXPanel1: TLMXPanel\n    Left = 120\n    Top = 88\n    Width = 240";
     assert!(lfm.contains(panel), "{lfm}");
-    assert!(lfm.contains("    object LmxButton1: TLmxButton\n      Left = 24\n"), "{lfm}");
+    assert!(lfm.contains("    object LMXButton1: TLMXButton\n      Left = 24\n"), "{lfm}");
 
     // Um componente da LCL não entra, e nada quebra
     window.view.choose_tool("TButton");
@@ -103,15 +103,15 @@ fn draws_and_moves_lmx_controls() {
 fn compiles_and_runs_without_the_lcl() {
     let dir = temp_dir("lmx programa");
     let mut window = window(&dir, ProjectKind::Lmx);
-    window.add("TLmxEdit", 40.0, 40.0);
+    window.add("TLMXEdit", 40.0, 40.0);
     window.set("Text", "coração");
     window.run(Command::NewUnit(NewUnit {
         unit: "Unit2".into(),
         form: Some(NewForm { name: "Form2".into(), origin: None, auto_create: true, module: false }),
     }));
     window.settle();
-    assert!(window.code().contains("TForm2 = class(TLmxForm)"), "{}", window.code());
-    window.add("TLmxButton", 40.0, 40.0);
+    assert!(window.code().contains("TForm2 = class(TLMXForm)"), "{}", window.code());
+    window.add("TLMXButton", 40.0, 40.0);
     compile(&mut window);
     let exe = window.view.workspace.project.as_ref().unwrap().executable.clone();
     let near = |name: &str| exe.with_file_name(name).is_file();
@@ -164,7 +164,7 @@ fn queries_a_database_without_the_lcl() {
     shown.sort_unstable();
     assert_eq!(shown, ["CraftDAC", "Data Access", "LMX"]);
 
-    window.add("TLmxEdit", 40.0, 100.0);
+    window.add("TLMXEdit", 40.0, 100.0);
     window.add("TCDConnection", 40.0, 40.0);
     window.set("DatabaseName", "ação.db");
     window.add("TCDQuery", 120.0, 40.0);
@@ -194,12 +194,12 @@ fn queries_a_database_without_the_lcl() {
     let lpr = lpi.with_extension("lpr");
     let source = std::fs::read_to_string(&lpr).unwrap();
     let begin = source.rfind("begin").unwrap();
-    let source = source[..begin].replacen("LmxForms,", "Classes, SysUtils, LmxForms,", 1)
+    let source = source[..begin].replacen("LMX.Forms,", "Classes, SysUtils, LMX.Forms,", 1)
         + "var\n  Answer: TStringList;\nbegin\n  Answer := TStringList.Create;\n  try\n    \
            Application.Initialize;\n    Application.CreateForm(TForm1, Form1);\n    \
            Form1.CDMemTable1.CopyFrom(Form1.CDQuery1);\n    Form1.CDQuery1.Close;\n    \
-           Form1.LmxEdit1.Text := Form1.CDMemTable1nome.AsString;\n    \
-           Answer.Text := Form1.LmxEdit1.Text;\n  except\n    on E: Exception do\n      \
+           Form1.LMXEdit1.Text := Form1.CDMemTable1nome.AsString;\n    \
+           Answer.Text := Form1.LMXEdit1.Text;\n  except\n    on E: Exception do\n      \
            Answer.Text := E.ClassName + ': ' + E.Message;\n  end;\n  \
            Answer.SaveToFile('resposta.txt');\nend.\n";
     std::fs::write(&lpr, source).unwrap();
@@ -231,7 +231,7 @@ fn shows_a_query_in_the_grid() {
     let mut window = Window::with_list(&dir.join("config"), Some(r#"{"packages": []}"#));
     window.run(Command::NewProject(project, ProjectKind::Lmx));
     window.settle();
-    window.add("TLmxDBGrid", 20.0, 100.0);
+    window.add("TLMXDBGrid", 20.0, 100.0);
     window.add("TCDConnection", 40.0, 40.0);
     let database = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dados/cliente.db");
     window.set("DatabaseName", database.to_str().unwrap());
@@ -251,11 +251,11 @@ fn shows_a_query_in_the_grid() {
         w.settle();
     };
     let item = |w: &mut Window, step: &'static str, index: usize| {
-        let (name, prop) = ("LmxDBGrid1".to_owned(), "Columns".to_owned());
+        let (name, prop) = ("LMXDBGrid1".to_owned(), "Columns".to_owned());
         w.run(Command::Design(Action::EditItem { name, prop, step, index }));
         w.settle();
     };
-    select(&mut window, "LmxDBGrid1");
+    select(&mut window, "LMXDBGrid1");
     window.set("DataSource", "DataSource1");
     item(&mut window, "add", 0);
     assert_eq!(prop(&window, "Columns.0.FieldName").kind, "text", "fechada, o nome é digitado");
@@ -273,7 +273,7 @@ fn shows_a_query_in_the_grid() {
     window.run(Command::Design(Action::AddFields { table: "CDMemTable1".into(), items }));
     window.settle();
     assert_eq!(window.designer().message, "");
-    select(&mut window, "LmxDBGrid1");
+    select(&mut window, "LMXDBGrid1");
     item(&mut window, "add", 0);
     let field = prop(&window, "Columns.0.FieldName");
     assert_eq!((field.kind.as_str(), field.options.as_slice()),
@@ -298,7 +298,7 @@ fn shows_a_query_in_the_grid() {
     window.run(Command::Save { overwrite: false });
     let lfm = window.lfm().replace("\r\n", "\n");
     assert!(lfm.contains("FieldName = 'nome'") && lfm.contains("Title = 'Cliente'"), "{lfm}");
-    assert!(window.code().contains("LmxDBGrid") && window.code().contains("DB"), "{}", window.code());
+    assert!(window.code().contains("LMX.DBGrids") && window.code().contains("DB"), "{}", window.code());
     compile(&mut window);
     let project = window.view.workspace.project.as_ref().unwrap();
     let (lpi, exe) = (project.file.clone(), project.executable.clone());
@@ -309,11 +309,11 @@ fn shows_a_query_in_the_grid() {
     let lpr = lpi.with_extension("lpr");
     let source = std::fs::read_to_string(&lpr).unwrap();
     let begin = source.rfind("begin").unwrap();
-    let source = source[..begin].replacen("LmxForms,", "Classes, SysUtils, LmxForms,", 1)
+    let source = source[..begin].replacen("LMX.Forms,", "Classes, SysUtils, LMX.Forms,", 1)
         + "var\n  Answer: TStringList;\nbegin\n  Answer := TStringList.Create;\n  try\n    \
            Application.Initialize;\n    Application.CreateForm(TForm1, Form1);\n    \
-           Answer.Add(IntToStr(Form1.LmxDBGrid1.ShownColumns));\n    \
-           Answer.Add(Form1.LmxDBGrid1.SelectedField.AsString);\n  except\n    on E: Exception do\n      \
+           Answer.Add(IntToStr(Form1.LMXDBGrid1.ShownColumns));\n    \
+           Answer.Add(Form1.LMXDBGrid1.SelectedField.AsString);\n  except\n    on E: Exception do\n      \
            Answer.Text := E.ClassName + ': ' + E.Message;\n  end;\n  \
            Answer.SaveToFile('resposta.txt');\nend.\n";
     std::fs::write(&lpr, source).unwrap();
@@ -350,7 +350,7 @@ fn frees_the_forms_before_the_units() {
     std::fs::write(lpr.with_file_name("late.pas"), late).unwrap();
     let source = std::fs::read_to_string(&lpr).unwrap();
     let begin = source.rfind("begin").unwrap();
-    let source = source[..begin].replacen("LmxForms,", "LmxForms, Late,", 1)
+    let source = source[..begin].replacen("LMX.Forms,", "LMX.Forms, Late,", 1)
         + "begin\n  Application.Initialize;\n  Application.CreateForm(TForm1, Form1);\n  \
            TGuard.Create(Form1);\nend.\n";
     std::fs::write(&lpr, source).unwrap();
@@ -365,6 +365,42 @@ fn frees_the_forms_before_the_units() {
     let _ = program.wait();
     let answer = std::fs::read_to_string(folder.join("resposta.txt")).expect("o formulário não foi liberado");
     assert_eq!(answer.trim(), "antes");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Um projeto da 0.3.0, com as units e as classes de antes: a IDE troca os nomes e guarda a cópia.
+#[test]
+fn converts_a_project_with_the_old_names() {
+    let dir = temp_dir("lmx antigo");
+    let mut window = window(&dir, ProjectKind::Lmx);
+    window.add("TLMXEdit", 40.0, 40.0);
+    window.run(Command::SaveAll { overwrite: false });
+    window.settle();
+    let project = window.view.workspace.project.as_ref().unwrap();
+    let (file, unit, main) = (project.file.clone(), project.main.with_file_name("unit1.pas"), project.main.clone());
+    let form = unit.with_extension("lfm");
+    let old = |path: &Path| {
+        let text = std::fs::read_to_string(path).unwrap();
+        let text = text.replace("LMX.Forms", "LmxForms").replace("LMX.Controls", "LmxControls");
+        let text = text.replace(", LMX.StdCtrls", "").replace("TLMX", "TLmx");
+        std::fs::write(path, &text).unwrap();
+        text
+    };
+    let before = old(&unit);
+    assert!(before.contains("LmxForms") && !before.contains("LMX."), "{before}");
+    assert!(old(&form).contains(": TLmxEdit") && old(&main).contains("LmxForms"));
+
+    // Sem desenhar a janela, que mostraria a pergunta
+    window.view.workspace.run(Command::Open(file.clone()));
+    assert_eq!(window.view.workspace.old_lmx.take(), Some(file.clone()));
+    window.view.workspace.rename_lmx(&file);
+    window.settle();
+    assert_eq!(window.view.workspace.old_lmx, None);
+    assert!(window.code().contains("class(TLMXForm)"), "{}", window.code());
+    let copy = file.with_file_name("antes-dos-nomes-novos-do-LMX").join(unit.file_name().unwrap());
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), before);
+    compile(&mut window);
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -20,6 +20,7 @@ use super::pascraft_project_search::PasCraftProjectSearch;
 use super::pascraft_session_manager::PasCraftSessionManager;
 use super::pascraft_unit_finder::PasCraftUnitFinder;
 use super::pascraft_versions::{PasCraftVersions, Version};
+use crate::model::pascraft_folders::belongs;
 use crate::model::pascraft_compile_progress::CompileProgress;
 use crate::model::pascraft_design::Component;
 use crate::model::pascraft_blocks::Blocks;
@@ -27,6 +28,7 @@ use crate::model::pascraft_build_modes::{Platform, change_all};
 use crate::model::pascraft_outputs::{set_platform, split_modes};
 use crate::model::pascraft_analysis::Completion;
 use crate::model::pascraft_files;
+use crate::model::pascraft_lmx_names;
 use crate::model::pascraft_format::format as format_code;
 use crate::model::pascraft_group::Group;
 use crate::model::pascraft_highlight::{Language, LineStates};
@@ -397,6 +399,8 @@ pub struct PasCraftWorkspace {
     just_opened: bool,
     /// Arquivo mudado por fora: a janela pergunta e repete o comando.
     pub conflict: Option<(PathBuf, Command)>,
+    /// O projeto que acabou de abrir tem os nomes antigos do LMX: a janela pergunta se troca.
+    pub old_lmx: Option<PathBuf>,
     /// O cursor mudou por comando da IDE, e a tela precisa ir até ele.
     pub reveal_cursor: bool,
     /// O editor dividido. None: um arquivo só na tela.
@@ -528,6 +532,7 @@ impl PasCraftWorkspace {
             removing_missing: false,
             status: String::new(),
             conflict: None,
+            old_lmx: None,
             reveal_cursor: false,
             split: None,
             build: None,
@@ -1255,7 +1260,7 @@ impl PasCraftWorkspace {
         let mut add = |path: PathBuf| {
             // O mesmo arquivo pode vir por caminhos diferentes
             let Ok(real) = path.canonicalize() else { return };
-            let outside = lazarus.as_ref().is_none_or(|l| !real.starts_with(l));
+            let outside = lazarus.as_ref().is_none_or(|l| !belongs(&real, l));
             if outside && known.insert(real) {
                 files.push(path);
             }
@@ -2443,10 +2448,23 @@ impl PasCraftWorkspace {
         if let Some(error) = unsaved {
             self.status = error;
         }
+        let old_names = self.project.as_ref().is_some_and(|p| !pascraft_lmx_names::renamed(p).is_empty());
+        self.old_lmx = old_names.then(|| file.to_owned());
         self.just_opened = true;
         self.removing_missing = false;
         self.ask_missing = false;
         self.ask_classes();
+    }
+
+    /// Troca os nomes antigos do LMX nos arquivos do projeto e o abre de novo.
+    pub fn rename_lmx(&mut self, file: &Path) {
+        let Some(project) = self.project.as_ref().filter(|p| same_file(&p.file, file)) else { return };
+        let result = pascraft_lmx_names::apply(project, &pascraft_lmx_names::renamed(project));
+        self.open_project(file);
+        self.status = match result {
+            Ok(copy) => format!("Nomes do LMX trocados. Os arquivos de antes estão em {}", copy.display()),
+            Err(error) => format!("Os nomes do LMX não foram trocados: {error}"),
+        };
     }
 
     fn open_file(&mut self, path: &Path) {
@@ -2457,7 +2475,7 @@ impl PasCraftWorkspace {
         let form_path = path.with_extension("lfm");
         // C:\lazarus é só para consultar
         let read_only = path.canonicalize().ok().is_some_and(|path| {
-            lazarus_dir().canonicalize().is_ok_and(|lazarus| path.starts_with(lazarus))
+            lazarus_dir().canonicalize().is_ok_and(|lazarus| belongs(&path, &lazarus))
         });
         let has_form = !read_only && has_extension(path, &["pas", "pp"]) && form_path.is_file();
         let form = has_form.then_some(form_path);
@@ -2837,7 +2855,7 @@ impl PasCraftWorkspace {
             return Err("já está no projeto.".into());
         }
         let in_lazarus = path.canonicalize().ok().zip(lazarus_dir().canonicalize().ok());
-        if in_lazarus.is_some_and(|(path, lazarus)| path.starts_with(lazarus)) {
+        if in_lazarus.is_some_and(|(path, lazarus)| belongs(&path, &lazarus)) {
             return Err("faz parte do Lazarus: basta citar no \"uses\".".into());
         }
         let open = self.documents.iter().find(|d| same_file(&d.path, path));

@@ -269,7 +269,7 @@ fn uses_a_package_that_comes_with_lazarus() {
 fn draws_our_own_components() {
     let dir = temp_dir("pacote nosso");
     let mut window = window(&dir);
-    let lpk = Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes/PasCraftUI.lpk");
+    let lpk = Path::new(env!("CARGO_MANIFEST_DIR")).join("componentes/PasCraftUI/PasCraftUI.lpk");
     install(&mut window, lpk).unwrap();
     assert!(in_palette(&window, "TPcButton") && in_palette(&window, "TPcPanel"));
     let pixel = |w: &Window, x: usize, y: usize| {

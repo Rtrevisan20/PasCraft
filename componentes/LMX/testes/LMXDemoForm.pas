@@ -1,19 +1,19 @@
-unit LmxDemoForm;
+unit LMXDemoForm;
 
 {$mode objfpc}{$H+}
 
 interface
 
 uses
-  Classes, LmxControls, LmxForms;
+  Classes, LMX.Controls, LMX.ExtCtrls, LMX.Forms, LMX.StdCtrls;
 
 type
-  TDemoForm = class(TLmxForm)
-    PanelCard: TLmxPanel;
-    LabelName: TLmxLabel;
-    EditName: TLmxEdit;
-    ButtonOk: TLmxButton;
-    LabelResult: TLmxLabel;
+  TDemoForm = class(TLMXForm)
+    PanelCard: TLMXPanel;
+    LabelName: TLMXLabel;
+    EditName: TLMXEdit;
+    ButtonOk: TLMXButton;
+    LabelResult: TLMXLabel;
     procedure ButtonOkClick(ASender: TObject);
   end;
 

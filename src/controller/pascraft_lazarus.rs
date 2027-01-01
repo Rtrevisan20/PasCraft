@@ -7,6 +7,7 @@ use std::sync::RwLock;
 
 use super::pascraft_host_build::{CREATE_NO_WINDOW, find_fpc};
 use crate::model::pascraft_build_modes::Platform;
+use crate::model::pascraft_folders::{bundled_lazarus, lcl};
 use crate::model::pascraft_packages::TARGET;
 
 const USUAL: &str = r"C:\lazarus";
@@ -37,9 +38,9 @@ pub fn use_lazarus(chosen: Option<&Path>) -> PathBuf {
     folder
 }
 
-/// O compilador e as bibliotecas que vêm com o PasCraft, na pasta `pascal` ao lado dele.
+/// O Lazarus que vem com o PasCraft, com o compilador e a LCL em pastas separadas.
 pub fn bundled() -> Option<PathBuf> {
-    let folder = std::env::current_exe().ok()?.with_file_name("pascal");
+    let folder = bundled_lazarus(std::env::current_exe().ok()?.parent()?);
     check_lazarus(&folder).is_ok().then_some(folder)
 }
 
@@ -49,7 +50,7 @@ pub fn can_build(lazarus: &Path, platform: Platform) -> Result<(), String> {
         return Ok(());
     }
     let compiler = find_fpc(lazarus).is_ok_and(|bin| bin.join("ppcross386.exe").is_file());
-    let lcl = lazarus.join("lcl").join("units").join(platform.target()).join("forms.ppu");
+    let lcl = lcl(lazarus).join("units").join(platform.target()).join("forms.ppu");
     match compiler && lcl.is_file() {
         true => Ok(()),
         false => Err(format!(
@@ -61,10 +62,10 @@ pub fn can_build(lazarus: &Path, platform: Platform) -> Result<(), String> {
 
 /// Diz o que falta para esta pasta servir.
 pub fn check_lazarus(folder: &Path) -> Result<(), String> {
-    if !folder.join("lcl").is_dir() {
+    if !lcl(folder).is_dir() {
         return Err(format!("O Lazarus não está em {}.", folder.display()));
     }
-    let lcl = folder.join("lcl").join("units").join(TARGET).join("forms.ppu");
+    let lcl = lcl(folder).join("units").join(TARGET).join("forms.ppu");
     if find_fpc(folder).is_err() || !lcl.is_file() {
         return Err(format!("O Lazarus de {} não é o de 64 bits para Windows.", folder.display()));
     }

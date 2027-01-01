@@ -701,7 +701,7 @@ pub fn missing_methods(source: &str, form_class: &str, linked: &[String]) -> Vec
     let parent = tokens.windows(5).find(|w| {
         w[0].is(form_class) && w[1].text == "=" && w[2].is("class") && w[3].text == "("
     });
-    let known = ["TForm", "TLmxForm", "TFrame", "TDataModule"];
+    let known = ["TForm", "TLMXForm", "TFrame", "TDataModule"];
     if !parent.is_some_and(|w| known.iter().any(|class| w[4].is(class))) {
         return Vec::new();
     }

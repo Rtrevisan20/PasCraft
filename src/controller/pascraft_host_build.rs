@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::model::pascraft_folders::{compilers, lcl};
 use crate::model::pascraft_files::is_pascal_identifier;
 use crate::model::pascraft_packages::{PackageFinder, PackageRef, PackageUse, TARGET, copy_libraries};
 
@@ -51,7 +52,7 @@ pub fn find_fpc(lazarus: &Path) -> Result<PathBuf, String> {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         name.split('.').map(|part| part.parse().unwrap_or(0)).collect()
     };
-    fs::read_dir(lazarus.join("fpc"))
+    fs::read_dir(compilers(lazarus))
         .into_iter()
         .flatten()
         .flatten()
@@ -104,7 +105,7 @@ pub fn run_fpc(
 /// Devolve o executável, compilando só quando algo mudou.
 pub fn build_host(lazarus: &Path, packages: &[PackageRef]) -> Result<PathBuf, String> {
     let bin = find_fpc(lazarus)?;
-    let lcl = lazarus.join("lcl").join("units").join(TARGET);
+    let lcl = lcl(lazarus).join("units").join(TARGET);
 
     let mut hasher = DefaultHasher::new();
     SOURCES.hash(&mut hasher);

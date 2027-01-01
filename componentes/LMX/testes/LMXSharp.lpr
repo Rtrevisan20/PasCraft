@@ -1,8 +1,8 @@
-program LmxSharp;
+program LMXSharp;
 
 {$mode objfpc}{$H+}
 {$apptype console}
-{$R LmxDemo.rc}
+{$R LMXDemo.rc}
 
 {
   Compara a nitidez do texto do LMX com a do Windows (GDI com ClearType), no mesmo tamanho.
@@ -11,7 +11,7 @@ program LmxSharp;
 }
 
 uses
-  Windows, SysUtils, LmxCanvas, LmxCanvasSkia;
+  Windows, SysUtils, LMX.Canvas, LMX.Skia.Canvas;
 
 const
   W = 900;
@@ -53,11 +53,11 @@ end;
 procedure Compare(AScale: Single);
 var
   Font: HFONT;
-  Canvas: ILmxCanvas;
+  Canvas: ILMXCanvas;
 begin
-  Canvas := LmxCreateSurface(Bits, W, H, W * 4, AScale);
+  Canvas := LMXCreateSurface(Bits, W, H, W * 4, AScale);
   Canvas.Clear($FFFFFFFF);
-  Canvas.DrawText(UTF8Encode(Sample), 8, 24, LmxFont('Segoe UI', 12), $FF000000);
+  Canvas.DrawText(UTF8Encode(Sample), 8, 24, LMXFont('Segoe UI', 12), $FF000000);
   Report(Format('LMX %.0f%%', [AScale * 100]));
   FillChar(Bits^, W * H * 4, 255);
   Font := CreateFontW(-Round(12 * AScale), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,

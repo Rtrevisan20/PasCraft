@@ -1,10 +1,10 @@
-unit LmxCanvas;
+unit LMX.Canvas;
 
 {$mode objfpc}{$H+}
 
 {
   A interface de desenho do LMX. Nenhum tipo do Skia aparece aqui: trocar de biblioteca é
-  escrever outra unit que registre a sua própria fábrica em LmxCreateSurface.
+  escrever outra unit que registre a sua própria fábrica em LMXCreateSurface.
 
   As medidas são em pontos (96 por polegada); a superfície aplica a escala da tela.
 }
@@ -12,53 +12,53 @@ unit LmxCanvas;
 interface
 
 type
-  TLmxColor = type Cardinal; // $AARRGGBB
+  TLMXColor = type Cardinal; // $AARRGGBB
 
-  TLmxRect = record
+  TLMXRect = record
     Left, Top, Right, Bottom: Single;
   end;
 
-  TLmxFont = record
+  TLMXFont = record
     Name: String;
     Size: Single;
     Bold: Boolean;
   end;
 
-  ILmxCanvas = interface
+  ILMXCanvas = interface
     ['{5B0B5C0E-6E0B-4C6B-9F2D-3C1B7F1A9D01}']
-    procedure Clear(AColor: TLmxColor);
+    procedure Clear(AColor: TLMXColor);
     procedure Save;
     procedure Restore;
     procedure Translate(AX, AY: Single);
-    procedure ClipRect(const ARect: TLmxRect);
-    procedure FillRound(const ARect: TLmxRect; ARadius: Single; AColor: TLmxColor);
-    procedure StrokeRound(const ARect: TLmxRect; ARadius, AWidth: Single; AColor: TLmxColor);
+    procedure ClipRect(const ARect: TLMXRect);
+    procedure FillRound(const ARect: TLMXRect; ARadius: Single; AColor: TLMXColor);
+    procedure StrokeRound(const ARect: TLMXRect; ARadius, AWidth: Single; AColor: TLMXColor);
     // ARect é a forma que faz a sombra
-    procedure Shadow(const ARect: TLmxRect; ARadius, ABlur: Single; AColor: TLmxColor);
+    procedure Shadow(const ARect: TLMXRect; ARadius, ABlur: Single; AColor: TLMXColor);
     // AY é a linha de base. AText em UTF-8
-    procedure DrawText(const AText: String; AX, AY: Single; const AFont: TLmxFont;
-      AColor: TLmxColor);
-    function TextWidth(const AText: String; const AFont: TLmxFont): Single;
+    procedure DrawText(const AText: String; AX, AY: Single; const AFont: TLMXFont;
+      AColor: TLMXColor);
+    function TextWidth(const AText: String; const AFont: TLMXFont): Single;
     // Os dois positivos, a partir da linha de base
-    procedure FontHeight(const AFont: TLmxFont; out AAscent, ADescent: Single);
+    procedure FontHeight(const AFont: TLMXFont; out AAscent, ADescent: Single);
   end;
 
   // ABits: 32 bits por ponto (BGRA), de cima para baixo. Tem que viver mais que a superfície
-  TLmxSurfaceFactory = function(ABits: Pointer; AWidth, AHeight, AStride: Integer;
-    AScale: Single): ILmxCanvas;
+  TLMXSurfaceFactory = function(ABits: Pointer; AWidth, AHeight, AStride: Integer;
+    AScale: Single): ILMXCanvas;
 
 var
-  LmxCreateSurface: TLmxSurfaceFactory = nil;
+  LMXCreateSurface: TLMXSurfaceFactory = nil;
 
-function LmxRect(ALeft, ATop, ARight, ABottom: Single): TLmxRect;
-function LmxInflate(const ARect: TLmxRect; AX, AY: Single): TLmxRect;
-function LmxOffset(const ARect: TLmxRect; AX, AY: Single): TLmxRect;
-function LmxFont(const AName: String; ASize: Single; ABold: Boolean = False): TLmxFont;
+function LMXRect(ALeft, ATop, ARight, ABottom: Single): TLMXRect;
+function LMXInflate(const ARect: TLMXRect; AX, AY: Single): TLMXRect;
+function LMXOffset(const ARect: TLMXRect; AX, AY: Single): TLMXRect;
+function LMXFont(const AName: String; ASize: Single; ABold: Boolean = False): TLMXFont;
 
 { Lê a letra que começa em AIndex e põe AIndex na seguinte. Um byte inválido vale $FFFD }
-function LmxNextChar(const AText: String; var AIndex: Integer): Cardinal;
+function LMXNextChar(const AText: String; var AIndex: Integer): Cardinal;
 { O texto em uma linha e dentro de AWidth, com "…" no fim se não couber inteiro }
-function LmxFitText(const ACanvas: ILmxCanvas; const AText: String; const AFont: TLmxFont;
+function LMXFitText(const ACanvas: ILMXCanvas; const AText: String; const AFont: TLMXFont;
   AWidth: Single): String;
 
 implementation
@@ -66,7 +66,7 @@ implementation
 uses
   SysUtils;
 
-function LmxRect(ALeft, ATop, ARight, ABottom: Single): TLmxRect;
+function LMXRect(ALeft, ATop, ARight, ABottom: Single): TLMXRect;
 begin
   Result.Left := ALeft;
   Result.Top := ATop;
@@ -74,24 +74,24 @@ begin
   Result.Bottom := ABottom;
 end;
 
-function LmxInflate(const ARect: TLmxRect; AX, AY: Single): TLmxRect;
+function LMXInflate(const ARect: TLMXRect; AX, AY: Single): TLMXRect;
 begin
-  Result := LmxRect(ARect.Left - AX, ARect.Top - AY, ARect.Right + AX, ARect.Bottom + AY);
+  Result := LMXRect(ARect.Left - AX, ARect.Top - AY, ARect.Right + AX, ARect.Bottom + AY);
 end;
 
-function LmxOffset(const ARect: TLmxRect; AX, AY: Single): TLmxRect;
+function LMXOffset(const ARect: TLMXRect; AX, AY: Single): TLMXRect;
 begin
-  Result := LmxRect(ARect.Left + AX, ARect.Top + AY, ARect.Right + AX, ARect.Bottom + AY);
+  Result := LMXRect(ARect.Left + AX, ARect.Top + AY, ARect.Right + AX, ARect.Bottom + AY);
 end;
 
-function LmxFont(const AName: String; ASize: Single; ABold: Boolean): TLmxFont;
+function LMXFont(const AName: String; ASize: Single; ABold: Boolean): TLMXFont;
 begin
   Result.Name := AName;
   Result.Size := ASize;
   Result.Bold := ABold;
 end;
 
-function LmxNextChar(const AText: String; var AIndex: Integer): Cardinal;
+function LMXNextChar(const AText: String; var AIndex: Integer): Cardinal;
 var
   First: Byte;
   Extra, I: Integer;
@@ -126,7 +126,7 @@ begin
   end;
 end;
 
-function LmxFitText(const ACanvas: ILmxCanvas; const AText: String; const AFont: TLmxFont;
+function LMXFitText(const ACanvas: ILMXCanvas; const AText: String; const AFont: TLMXFont;
   AWidth: Single): String;
 const
   Ellipsis = #$E2#$80#$A6; // …
@@ -153,7 +153,7 @@ begin
   while I <= Limit do
   begin
     Start := I;
-    Character := LmxNextChar(AText, I);
+    Character := LMXNextChar(AText, I);
     if not Joined(Character) and (Before <> $200D) then
     begin
       Cuts[Count] := Length(Text);

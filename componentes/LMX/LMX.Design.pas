@@ -1,4 +1,4 @@
-unit LmxDesign;
+unit LMX.Design;
 
 {$mode objfpc}{$H+}
 

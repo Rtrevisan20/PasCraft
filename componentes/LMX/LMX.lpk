@@ -15,37 +15,45 @@
     <Version Minor="1"/>
     <Files>
       <Item>
-        <Filename Value="LmxDesign.pas"/>
-        <UnitName Value="LmxDesign"/>
+        <Filename Value="LMX.Design.pas"/>
+        <UnitName Value="LMX.Design"/>
       </Item>
       <Item>
-        <Filename Value="LmxCanvas.pas"/>
-        <UnitName Value="LmxCanvas"/>
+        <Filename Value="LMX.Canvas.pas"/>
+        <UnitName Value="LMX.Canvas"/>
       </Item>
       <Item>
-        <Filename Value="LmxSkiaApi.pas"/>
-        <UnitName Value="LmxSkiaApi"/>
+        <Filename Value="LMX.Skia.Api.pas"/>
+        <UnitName Value="LMX.Skia.Api"/>
       </Item>
       <Item>
-        <Filename Value="LmxCanvasSkia.pas"/>
-        <UnitName Value="LmxCanvasSkia"/>
+        <Filename Value="LMX.Skia.Canvas.pas"/>
+        <UnitName Value="LMX.Skia.Canvas"/>
       </Item>
       <Item>
-        <Filename Value="LmxControls.pas"/>
-        <UnitName Value="LmxControls"/>
+        <Filename Value="LMX.Controls.pas"/>
+        <UnitName Value="LMX.Controls"/>
       </Item>
       <Item>
-        <Filename Value="LmxForms.pas"/>
-        <UnitName Value="LmxForms"/>
+        <Filename Value="LMX.StdCtrls.pas"/>
+        <UnitName Value="LMX.StdCtrls"/>
       </Item>
       <Item>
-        <Filename Value="LmxDBGrid.pas"/>
-        <UnitName Value="LmxDBGrid"/>
+        <Filename Value="LMX.ExtCtrls.pas"/>
+        <UnitName Value="LMX.ExtCtrls"/>
       </Item>
       <Item>
-        <Filename Value="LmxReg.pas"/>
+        <Filename Value="LMX.Forms.pas"/>
+        <UnitName Value="LMX.Forms"/>
+      </Item>
+      <Item>
+        <Filename Value="LMX.DBGrids.pas"/>
+        <UnitName Value="LMX.DBGrids"/>
+      </Item>
+      <Item>
+        <Filename Value="LMX.Reg.pas"/>
         <HasRegisterProc Value="True"/>
-        <UnitName Value="LmxReg"/>
+        <UnitName Value="LMX.Reg"/>
       </Item>
     </Files>
     <RequiredPkgs>

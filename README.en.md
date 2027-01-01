@@ -48,6 +48,7 @@ The first time you open a form, the IDE compiles its designer with FPC. This tak
 
 ## License
 
-GPL-3.0-or-later. The `host`, `plugins`, `componentes` and `lmx` folders are MIT, so commercial
-components and plugins are welcome. The programs you create belong to you.
+GPL-3.0-or-later. The `host`, `plugins` and `componentes` folders are MIT, so commercial
+components and plugins are welcome. `componentes/LCL` and `componentes/Lazarus` come from Lazarus and keep
+its licenses. The programs you create belong to you.
 The JetBrains Mono and IBM Plex Sans fonts in `assets` are under the SIL OFL 1.1.

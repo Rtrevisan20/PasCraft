@@ -16,7 +16,8 @@ código, compilar, executar e depurar. O plano está em [PLANO.md](PLANO.md).
 ## Instalar
 
 Precisa de Windows 10 ou mais novo, de 64 bits, e de uns 1,2 GB livres. Não precisa do Lazarus: o
-PasCraft traz o Free Pascal 3.2.4, a LCL do Lazarus 4.8 e os pacotes mais usados, na pasta `pascal`.
+PasCraft traz o Free Pascal 3.2.4, a LCL do Lazarus 4.8 e os pacotes mais usados, nas pastas
+`compilador`, `componentes/LCL` e `componentes/Lazarus`.
 Quem já tem um Lazarus de 64 bits pode usá-lo: a pasta é escolhida em **Opções**, e só é lida.
 
 Baixe o instalador ou o `.zip` na [página de versões](https://github.com/Rtrevisan20/PasCraft/releases).
@@ -32,7 +33,8 @@ Desinstalar mantém as suas opções, em `%LOCALAPPDATA%\PasCraft`.
 
 Compilada assim, a IDE usa o Lazarus instalado. Para usar a pasta própria, monte-a com
 `versao/montar-fpc32.ps1`, que compila o Free Pascal de 32 bits, e depois
-`versao/montar-pascal.ps1`, e ponha a `pascal` ao lado do `pascraft.exe`. A variável
+`versao/montar-pascal.ps1`, que põe o `compilador` e os `componentes` em `target/release`, ao lado
+do `pascraft.exe`. A variável
 `PASCRAFT_LAZARUS` escolhe outra pasta. `versao/gerar.ps1` faz tudo e cria o instalador e o
 `.zip`, com o Inno Setup 6 ou 7.
 
@@ -286,12 +288,12 @@ para o lado dos programas que as usam. As de 32 bits vão em pastas com `-32` no
 
 ### LMX
 
-O [LMX](lmx/LEIAME.md) é um framework visual próprio, desenhado pelo Skia e sem a LCL. É um protótipo,
+O [LMX](componentes/LMX/LEIAME.md) é um framework visual próprio, desenhado pelo Skia e sem a LCL. É um protótipo,
 com poucos controles: painel, rótulo, campo de texto, botão e uma grade que mostra e edita os dados de uma tabela. Só faz programas de 64 bits.
 
 ### Componentes personalizáveis
 
-O pacote [componentes/PasCraftUI.lpk](componentes/PasCraftUI.lpk) traz um botão e um painel com
+O pacote [componentes/PasCraftUI](componentes/PasCraftUI/PasCraftUI.lpk) traz um botão e um painel com
 cantos, degradê, borda e sombra, e o botão tem uma aparência para cada estado, com animação entre
 elas. Funciona no PasCraft e no Lazarus. É um protótipo: as propriedades ainda podem mudar.
 
@@ -317,7 +319,8 @@ elas. Funciona no PasCraft e no Lazarus. É um protótipo: as propriedades ainda
 
 ## Licença
 
-GPL-3.0 ou posterior. As pastas `host`, `plugins`, `componentes` e `lmx` usam a licença MIT, para aceitar
+GPL-3.0 ou posterior. As pastas `host`, `plugins` e `componentes` usam a licença MIT, para aceitar
 componentes, plugins e programas comerciais.
+As pastas `componentes/LCL` e `componentes/Lazarus` vêm do Lazarus, com as licenças dele.
 Os programas criados com a IDE pertencem a quem os fez.
 As fontes JetBrains Mono e IBM Plex Sans, em `assets`, usam a licença SIL OFL 1.1.

@@ -13,6 +13,7 @@ use pascraft::model::pascraft_layout::{Desk, Panel};
 use pascraft::controller::pascraft_designer::Action;
 use pascraft::controller::pascraft_host_build::{find_fpc, fpc_command};
 use pascraft::controller::pascraft_lazarus::lazarus_dir;
+use pascraft::model::pascraft_folders::expand_lazarus;
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_fields::{DATA, LOOKUP, NewField, TYPES};
 use pascraft::model::pascraft_messages::Severity;
@@ -25,16 +26,16 @@ fn run(program: &str, folder: &str) -> (String, u32) {
     let bin = find_fpc(&lazarus_dir()).unwrap();
     let lazarus = lazarus_dir();
     let lcl = [
-        "lcl/units/x86_64-win64/win32",
-        "lcl/units/x86_64-win64",
-        "components/lazutils/lib/x86_64-win64",
-        "components/freetype/lib/x86_64-win64",
-        "packager/units/x86_64-win64",
+        "$(LazarusDir)/lcl/units/x86_64-win64/win32",
+        "$(LazarusDir)/lcl/units/x86_64-win64",
+        "$(LazarusDir)/components/lazutils/lib/x86_64-win64",
+        "$(LazarusDir)/components/freetype/lib/x86_64-win64",
+        "$(LazarusDir)/packager/units/x86_64-win64",
     ];
     let compiled = fpc_command(&bin)
         .unwrap()
         .args(["-O1", "-gl", "-vew"])
-        .args(lcl.map(|folder| format!("-Fu{}", lazarus.join(folder).display())))
+        .args(lcl.map(|folder| format!("-Fu{}", expand_lazarus(folder, &lazarus))))
         .arg(format!("-Fu{}", source.display()))
         .arg(format!("-FE{}", out.display()))
         .arg(source.join("testes").join(program).with_extension("lpr"))

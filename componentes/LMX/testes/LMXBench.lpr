@@ -1,16 +1,16 @@
-program LmxBench;
+program LMXBench;
 
 {$mode objfpc}{$H+}
 {$apptype console}
 
 {
   Mede o desenho de um painel de 1920x1080 com sombra: LMX (Skia) e o protótipo da LCL.
-  Uso: LmxBench [arquivo.png]. O PNG mostra o painel do LMX, para conferir que saiu certo.
+  Uso: LMXBench [arquivo.png]. O PNG mostra o painel do LMX, para conferir que saiu certo.
 }
 
 uses
   Interfaces, Windows, SysUtils, Classes, Graphics, FPImage, FPWritePNG,
-  PasCraftUIStyle, PasCraftUIPaint, LmxCanvas, LmxCanvasSkia;
+  PasCraftUIStyle, PasCraftUIPaint, LMX.Canvas, LMX.Skia.Canvas;
 
 const
   W = 1920;
@@ -53,14 +53,14 @@ begin
     [AName, ATimes[Rounds div 2], ATimes[0], ATimes[Rounds * 95 div 100]]));
 end;
 
-procedure DrawPanel(const ACanvas: ILmxCanvas);
+procedure DrawPanel(const ACanvas: ILMXCanvas);
 var
-  Shape: TLmxRect;
+  Shape: TLMXRect;
 begin
   // As mesmas medidas do painel da LCL: raio 8, sombra 12, deslocada 4 para baixo
-  Shape := LmxRect(12, 8, W - 12, H - 16);
+  Shape := LMXRect(12, 8, W - 12, H - 16);
   ACanvas.Clear($FFF0F0F0);
-  ACanvas.Shadow(LmxOffset(Shape, 0, 4), 8, 12, $60000000);
+  ACanvas.Shadow(LMXOffset(Shape, 0, 4), 8, 12, $60000000);
   ACanvas.FillRound(Shape, 8, $FFFFFFFF);
   ACanvas.StrokeRound(Shape, 8, 1, $FFD0D0D0);
 end;
@@ -89,22 +89,22 @@ begin
   end;
 end;
 
-procedure MeasureLmx;
+procedure MeasureLMX;
 var
-  Canvas: ILmxCanvas;
+  Canvas: ILMXCanvas;
   Draw, Total: TTimes;
   I: Integer;
   Start: Double;
 begin
   Start := Now_;
-  Canvas := LmxCreateSurface(Bits, W, H, W * 4, 1);
+  Canvas := LMXCreateSurface(Bits, W, H, W * 4, 1);
   DrawPanel(Canvas);
   WriteLn(Format('LMX, primeiro desenho com a DLL: %.2f ms', [Now_ - Start]));
   for I := 0 to Rounds - 1 do
   begin
     Start := Now_;
     // Uma superfície por desenho, como na janela
-    Canvas := LmxCreateSurface(Bits, W, H, W * 4, 1);
+    Canvas := LMXCreateSurface(Bits, W, H, W * 4, 1);
     DrawPanel(Canvas);
     Draw[I] := Now_ - Start;
     SetDIBitsToDevice(Window, 0, 0, W, H, 0, 0, 0, H, Bits, Info, DIB_RGB_COLORS);
@@ -171,7 +171,7 @@ begin
   Target := CreateWindowEx(WS_EX_NOACTIVATE or WS_EX_TOOLWINDOW, 'STATIC', '',
     WS_POPUP or WS_VISIBLE, 0, 0, W, H, 0, 0, HInstance, nil);
   Window := GetDC(Target);
-  MeasureLmx;
+  MeasureLMX;
   if ParamCount > 0 then
     SavePng(ParamStr(1));
   MeasureLcl;

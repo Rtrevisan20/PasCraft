@@ -14,6 +14,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::pascraft_assistant::Setup;
 use super::pascraft_designer::Wake;
+use crate::model::pascraft_folders::belongs;
 use crate::model::pascraft_files::read_text;
 use crate::model::pascraft_library::{Library, Overlay};
 use crate::model::pascraft_project::Project;
@@ -157,7 +158,7 @@ fn work(
         let index = |others: &Units| {
             let origin = |path: &Path| match path {
                 path if path.starts_with(&source) => Origin::Fpc,
-                path if path.starts_with(lazarus) => Origin::Lazarus,
+                path if belongs(path, lazarus) => Origin::Lazarus,
                 _ => Origin::Library,
             };
             let project = read_mine.values().map(|unit| (unit, Origin::Project));

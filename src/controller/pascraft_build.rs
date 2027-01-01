@@ -168,7 +168,7 @@ fn compile(
         }
         if copy_libraries(&packages, target)? == 0 {
             return Err("Falta a libSkiaSharp.dll na pasta do LMX. Reinstale o PasCraft ou, no \
-                        repositório, rode: sh lmx/baixar-skia.sh".into());
+                        repositório, rode: sh componentes/LMX/baixar-skia.sh".into());
         }
     }
     create_resource(project)?;

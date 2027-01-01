@@ -1,13 +1,13 @@
-program LmxDemo;
+program LMXDemo;
 
 {$mode objfpc}{$H+}
 {$apptype gui}
-{$R LmxDemo.rc}
+{$R LMXDemo.rc}
 
 { A janela do protótipo: sem LCL }
 
 uses
-  LmxForms, LmxDemoForm;
+  LMX.Forms, LMXDemoForm;
 
 var
   Form: TDemoForm;

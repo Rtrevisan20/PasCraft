@@ -1,18 +1,18 @@
-program LmxGridTest;
+program LMXGridTest;
 
 {$mode objfpc}{$H+}
 {$apptype console}
-{$R LmxDemo.rc}
+{$R LMXDemo.rc}
 
 {
   Confere a grade e o texto do LMX em uma janela fora da tela, e grava em PNG o que apareceu.
-  Uso: LmxGridTest pasta. Usa o SQLite do Windows, na memória, e também o PostgreSQL da variável
+  Uso: LMXGridTest pasta. Usa o SQLite do Windows, na memória, e também o PostgreSQL da variável
   PASCRAFT_PG, se ela existir (a mesma do TesteServidores).
 }
 
 uses
   Windows, Messages, SysUtils, Classes, Math, DB, FPImage, FPWritePNG, CraftDAC.DB,
-  CraftDAC.Driver, CraftDAC.MemTable, CraftDAC.Table, LmxCanvas, LmxCanvasSkia, LmxControls, LmxForms, LmxDBGrid;
+  CraftDAC.Driver, CraftDAC.MemTable, CraftDAC.Table, LMX.Canvas, LMX.Skia.Canvas, LMX.Controls, LMX.ExtCtrls, LMX.StdCtrls, LMX.Forms, LMX.DBGrids;
 
 const
   Grin = #$F0#$9F#$98#$80;
@@ -20,8 +20,8 @@ const
   Row = 26;
 
 var
-  Form: TLmxForm;
-  Grid: TLmxDBGrid;
+  Form: TLMXForm;
+  Grid: TLMXDBGrid;
   Connection: TCDConnection;
   Query: TCDQuery;
   Table: TCDMemTable;
@@ -52,7 +52,7 @@ end;
 procedure Paint;
 begin
   // A janela fora da tela pode não receber o WM_PAINT: o desenho é pedido direto
-  Form.PaintTree((Form as ILmxHost).Measure);
+  Form.PaintTree((Form as ILMXHost).Measure);
   GdiFlush;
 end;
 
@@ -139,25 +139,25 @@ end;
 
 procedure TestText;
 var
-  Canvas: ILmxCanvas;
-  Font: TLmxFont;
+  Canvas: ILMXCanvas;
+  Font: TLMXFont;
   Text: String;
   Room: Integer;
   Fits: Boolean;
   I: Integer;
 begin
-  Canvas := (Form as ILmxHost).Measure;
-  Font := LmxFont('Segoe UI', 12);
-  Check('texto que cabe fica igual', 'João', LmxFitText(Canvas, 'João', Font, 100));
-  Check('quebra de linha vira um espaço', 'um dois', LmxFitText(Canvas, 'um'#13#10'dois', Font, 100));
-  Check('sem espaço nem para o sinal', '', LmxFitText(Canvas, 'João', Font, 3));
-  Check('vazio', '', LmxFitText(Canvas, '', Font, 50));
-  Text := LmxFitText(Canvas, 'Conceição da Conceição', Font, 70);
+  Canvas := (Form as ILMXHost).Measure;
+  Font := LMXFont('Segoe UI', 12);
+  Check('texto que cabe fica igual', 'João', LMXFitText(Canvas, 'João', Font, 100));
+  Check('quebra de linha vira um espaço', 'um dois', LMXFitText(Canvas, 'um'#13#10'dois', Font, 100));
+  Check('sem espaço nem para o sinal', '', LMXFitText(Canvas, 'João', Font, 3));
+  Check('vazio', '', LMXFitText(Canvas, '', Font, 50));
+  Text := LMXFitText(Canvas, 'Conceição da Conceição', Font, 70);
   Check('cortado termina com o sinal', #$E2#$80#$A6, Copy(Text, Length(Text) - 2, 3));
   Fits := True;
   for Room := 0 to 200 do
   begin
-    Text := LmxFitText(Canvas, 'Ação ' + Grin + 'é' + Grin + ' coração' + #$CC#$81 + ' fim', Font, Room);
+    Text := LMXFitText(Canvas, 'Ação ' + Grin + 'é' + Grin + ' coração' + #$CC#$81 + ' fim', Font, Room);
     Fits := Fits and (Canvas.TextWidth(Text, Font) <= Room)
       and (UTF8Encode(UTF8Decode(Text)) = Text) and (Pos('?', Text) = 0);
   end;
@@ -168,9 +168,9 @@ begin
     - Canvas.TextWidth('a', Font) - Canvas.TextWidth(Grin, Font) - Canvas.TextWidth('b', Font)) < 0.01);
   Text := StringOfChar('x', 5000000);
   I := GetTickCount64;
-  Text := LmxFitText(Canvas, Text, Font, 200);
+  Text := LMXFitText(Canvas, Text, Font, 200);
   Check('um texto de 5 MB não demora', GetTickCount64 - I < 200);
-  Check('byte inválido não trava', LmxFitText(Canvas, 'a'#$FF#$C3, Font, 200) <> '');
+  Check('byte inválido não trava', LMXFitText(Canvas, 'a'#$FF#$C3, Font, 200) <> '');
 end;
 
 procedure CreateData;
@@ -202,11 +202,11 @@ end;
 
 procedure TestGrid;
 var
-  Column: TLmxColumn;
+  Column: TLMXColumn;
   I, Width: Integer;
   Start: QWord;
 begin
-  Grid := TLmxDBGrid.Create(Form);
+  Grid := TLMXDBGrid.Create(Form);
   Grid.Parent := Form;
   Grid.SetBounds(10, 10, 560, 300);
   Form.FocusControl(Grid);
@@ -268,7 +268,7 @@ begin
   Check('Home', 'id', Grid.SelectedField.FieldName);
   Press(VK_END);
   Check('End', 'obs', Grid.SelectedField.FieldName);
-  Check('texto longo inteiro', 'Observação', Copy(LmxFieldText(Grid.SelectedField), 1, 12));
+  Check('texto longo inteiro', 'Observação', Copy(LMXFieldText(Grid.SelectedField), 1, 12));
   SavePng('grade-fim-da-linha.png');
   Press(VK_HOME);
   Check('clicar não mudou as colunas', Width, Grid.ShownColumns);
@@ -434,7 +434,7 @@ end;
 { Os mesmos passos em uma consulta e em uma tabela na memória }
 procedure TestEdit(AData: TDataSet; const AName: String);
 var
-  Edit: TLmxEdit;
+  Edit: TLMXEdit;
   Count: Integer;
 
   procedure GoTo_(AId: Integer; const AField: String);
@@ -457,10 +457,10 @@ var
 
 begin
   WriteLn('--- ', AName);
-  Grid := TLmxDBGrid.Create(Form);
+  Grid := TLMXDBGrid.Create(Form);
   Grid.Parent := Form;
   Grid.SetBounds(10, 10, 560, 300);
-  Edit := TLmxEdit.Create(Form);
+  Edit := TLMXEdit.Create(Form);
   Edit.Parent := Form;
   Edit.SetBounds(10, 330, 100, 32);
   Source := TDataSource.Create(Form);
@@ -476,7 +476,7 @@ begin
   Paint;
   Press(VK_ESCAPE);
   Check('Esc fecha', not Grid.Editing);
-  Check('e o foco volta', (Form as ILmxHost).Focused = Grid);
+  Check('e o foco volta', (Form as ILMXHost).Focused = Grid);
 
   Press(VK_RETURN);
   TypeText('José ' + Grin);
@@ -527,7 +527,7 @@ begin
   TypeText('12' + DefaultFormatSettings.DecimalSeparator + '5');
   Form.FocusControl(Edit);
   Check('sair da grade fecha a célula', not Grid.Editing);
-  Check('e o foco vai', (Form as ILmxHost).Focused = Edit);
+  Check('e o foco vai', (Form as ILMXHost).Focused = Edit);
   Check('com o valor', Abs(AData.FieldByName('saldo').AsFloat - 12.5) < 0.001);
   AData.Post;
   Press(VK_TAB);
@@ -539,7 +539,7 @@ begin
   Check('valor errado segura na célula', Grid.Editing);
   Check('e na linha', 5, Id);
   Click(50, 345);
-  Check('clicar fora também não sai', (Form as ILmxHost).Focused <> Edit);
+  Check('clicar fora também não sai', (Form as ILMXHost).Focused <> Edit);
   Press(VK_ESCAPE);
   Press(VK_ESCAPE);
   Check('Esc desfaz o valor errado', Abs(AData.FieldByName('saldo').AsFloat - 12.5) < 0.001);
@@ -653,7 +653,7 @@ begin
   AData.Open;
   TypeText('abc');
   Grid.Free;
-  Check('apagar a grade solta o foco', (Form as ILmxHost).Focused = nil);
+  Check('apagar a grade solta o foco', (Form as ILMXHost).Focused = nil);
   AData.Cancel;
   Press(VK_DOWN);
   Click(50, 345);
@@ -682,7 +682,7 @@ begin
   Query.Close;
   TestEdit(Memory, 'memoria');
   Source := TDataSource.Create(Form);
-  Grid := TLmxDBGrid.Create(Form);
+  Grid := TLMXDBGrid.Create(Form);
   Grid.Parent := Form;
   Grid.DataSource := Source;
 end;
@@ -728,7 +728,7 @@ begin
   Server.Execute('drop table lmx_cliente');
   Server.Execute('drop function lmx_editado()');
   Source := TDataSource.Create(Form);
-  Grid := TLmxDBGrid.Create(Form);
+  Grid := TLMXDBGrid.Create(Form);
   Grid.Parent := Form;
   Grid.DataSource := Source;
 end;
@@ -736,14 +736,14 @@ end;
 procedure TestStream;
 var
   Stream: TMemoryStream;
-  Other: TLmxDBGrid;
+  Other: TLMXDBGrid;
 begin
   Grid.Columns.Add.FieldName := 'nome';
   Grid.Columns[0].Title := 'Ação';
   Grid.Columns[0].Width := 90;
   Grid.Columns[0].ReadOnly := True;
   Stream := TMemoryStream.Create;
-  Other := TLmxDBGrid.Create(nil);
+  Other := TLMXDBGrid.Create(nil);
   try
     Stream.WriteComponent(Grid);
     Stream.Position := 0;
@@ -761,7 +761,7 @@ end;
 begin
   SetConsoleOutputCP(CP_UTF8);
   SetTextCodePage(Output, CP_UTF8);
-  Form := TLmxForm.Create(nil);
+  Form := TLMXForm.Create(nil);
   try
     Form.SetBounds(-3000, 0, 580, 420);
     Form.Show;

@@ -1667,6 +1667,14 @@ impl PasCraftMainView {
                 self.workspace.run(retry);
             }
         }
+        if let Some(file) = self.workspace.old_lmx.take()
+            && ask(
+                "Este projeto usa os nomes antigos do LMX, como LmxForms, e não compila nesta versão.\n\
+                 Trocar pelos novos, como LMX.Forms? Uma cópia dos arquivos fica na pasta do projeto.",
+            )
+        {
+            self.workspace.rename_lmx(&file);
+        }
         if ui.input(|i| i.viewport().close_requested()) && !self.can_discard() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }

@@ -1,18 +1,18 @@
-program LmxTest;
+program LMXTest;
 
 {$mode objfpc}{$H+}
 {$apptype console}
-{$R LmxDemo.rc}
+{$R LMXDemo.rc}
 
 {
   Confere a janela de demonstração sozinho: digita com as teclas de acento do teclado ABNT2,
   copia, cola, clica, e grava em PNG o que apareceu em 100% e em 150%.
-  Uso: LmxTest pasta. As mensagens vão só para a janela dele, sem mexer no resto do Windows.
+  Uso: LMXTest pasta. As mensagens vão só para a janela dele, sem mexer no resto do Windows.
 }
 
 uses
   Windows, Messages, SysUtils, Classes, FPImage, FPWritePNG,
-  LmxCanvas, LmxCanvasSkia, LmxControls, LmxForms, LmxDemoForm;
+  LMX.Canvas, LMX.Skia.Canvas, LMX.Controls, LMX.ExtCtrls, LMX.StdCtrls, LMX.Forms, LMXDemoForm;
 
 const
   Abnt2 = '00010416';
@@ -115,10 +115,10 @@ begin
   SavePng(IncludeTrailingPathDelimiter(ParamStr(1)) + AFile);
 end;
 
-procedure ClickAt(AControl: TLmxControl);
+procedure ClickAt(AControl: TLMXControl);
 var
   X, Y: Integer;
-  Up: TLmxControl;
+  Up: TLMXControl;
 begin
   X := AControl.Width div 2;
   Y := AControl.Height div 2;
@@ -194,7 +194,7 @@ begin
   Check('apagar', 'ãéôàç', Form.EditName.Text);
 
   // Área de transferência: guarda o texto que o usuário tinha e devolve no fim
-  Before := (Form as ILmxHost).PasteText;
+  Before := (Form as ILMXHost).PasteText;
   Press(Ord('A'), False, True);
   Press(Ord('X'), False, True);
   Check('recortar', '', Form.EditName.Text);
@@ -202,7 +202,7 @@ begin
   Press(Ord('V'), False, True);
   Check('colar', 'ãéôàçãéôàç', Form.EditName.Text);
   if Before <> '' then
-    (Form as ILmxHost).CopyText(Before);
+    (Form as ILMXHost).CopyText(Before);
 
   Form.EditName.Text := '';
   // Um símbolo de duas partes entra e sai inteiro

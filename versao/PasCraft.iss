@@ -45,7 +45,14 @@ Source: "{#Pasta}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [InstallDelete]
 ; Uma versão nova não pode misturar as bibliotecas dela com as da anterior
+Type: filesandordirs; Name: "{app}\compilador"
+Type: filesandordirs; Name: "{app}\componentes\LCL"
+Type: filesandordirs; Name: "{app}\componentes\Lazarus"
+; As pastas até a 0.3.0
 Type: filesandordirs; Name: "{app}\pascal"
+Type: filesandordirs; Name: "{app}\lmx"
+Type: files; Name: "{app}\componentes\PasCraftUI*"
+Type: files; Name: "{app}\LICENCAS-DE-TERCEIROS.txt"
 
 [Icons]
 Name: "{autoprograms}\PasCraft"; Filename: "{app}\pascraft.exe"

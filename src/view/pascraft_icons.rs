@@ -267,7 +267,7 @@ pub fn component_on_white(painter: &Painter, rect: Rect, class: &str) -> bool {
 
 fn component_with(pen: Pen, class: &str) -> bool {
     let name = class.strip_prefix('T').unwrap_or(class);
-    let name = name.strip_prefix("Lmx").unwrap_or(name);
+    let name = name.strip_prefix("LMX").unwrap_or(name);
     // Os ligados a banco de dados são os mesmos controles com uma marca
     let base = name.strip_prefix("DB").unwrap_or(name);
     let known = draw(&pen, base);
@@ -917,7 +917,7 @@ mod tests {
             assert!(component(&painter, rect, "TCDScript"));
             assert!(component(&painter, rect, "TCDTable"));
             assert!(component(&painter, rect, "TCDMonitor"));
-            assert!(component(&painter, rect, "TLmxDBGrid") && component(&painter, rect, "TLmxPanel"));
+            assert!(component(&painter, rect, "TLMXDBGrid") && component(&painter, rect, "TLMXPanel"));
             assert!(!component(&painter, rect, "TOutroPacote"));
         });
         output.textures_delta.clear();

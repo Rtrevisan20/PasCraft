@@ -1,4 +1,4 @@
-unit LmxCanvasSkia;
+unit LMX.Skia.Canvas;
 
 {$mode objfpc}{$H+}
 
@@ -7,15 +7,15 @@ unit LmxCanvasSkia;
 interface
 
 uses
-  LmxCanvas;
+  LMX.Canvas;
 
 function CreateSkiaSurface(ABits: Pointer; AWidth, AHeight, AStride: Integer;
-  AScale: Single): ILmxCanvas;
+  AScale: Single): ILMXCanvas;
 
 implementation
 
 uses
-  SysUtils, Math, LmxSkiaApi;
+  SysUtils, Math, LMX.Skia.Api;
 
 const
   // O Skia conta com infinito e NaN; o Free Pascal levantaria um erro. Fica desligado só
@@ -24,30 +24,30 @@ const
     exPrecision];
 
 type
-  TSkiaCanvas = class(TInterfacedObject, ILmxCanvas)
+  TSkiaCanvas = class(TInterfacedObject, ILMXCanvas)
   private
     FSurface, FCanvas, FPaint, FRound: TSkHandle;
-    procedure SetPaint(AColor: TLmxColor; AStyle: LongInt; AWidth: Single);
-    procedure DrawRound(const ARect: TLmxRect; ARadius: Single);
+    procedure SetPaint(AColor: TLMXColor; AStyle: LongInt; AWidth: Single);
+    procedure DrawRound(const ARect: TLMXRect; ARadius: Single);
   public
     constructor Create(ABits: Pointer; AWidth, AHeight, AStride: Integer; AScale: Single);
     destructor Destroy; override;
-    procedure Clear(AColor: TLmxColor);
+    procedure Clear(AColor: TLMXColor);
     procedure Save;
     procedure Restore;
     procedure Translate(AX, AY: Single);
-    procedure ClipRect(const ARect: TLmxRect);
-    procedure FillRound(const ARect: TLmxRect; ARadius: Single; AColor: TLmxColor);
-    procedure StrokeRound(const ARect: TLmxRect; ARadius, AWidth: Single; AColor: TLmxColor);
-    procedure Shadow(const ARect: TLmxRect; ARadius, ABlur: Single; AColor: TLmxColor);
-    procedure DrawText(const AText: String; AX, AY: Single; const AFont: TLmxFont;
-      AColor: TLmxColor);
-    function TextWidth(const AText: String; const AFont: TLmxFont): Single;
-    procedure FontHeight(const AFont: TLmxFont; out AAscent, ADescent: Single);
+    procedure ClipRect(const ARect: TLMXRect);
+    procedure FillRound(const ARect: TLMXRect; ARadius: Single; AColor: TLMXColor);
+    procedure StrokeRound(const ARect: TLMXRect; ARadius, AWidth: Single; AColor: TLMXColor);
+    procedure Shadow(const ARect: TLMXRect; ARadius, ABlur: Single; AColor: TLMXColor);
+    procedure DrawText(const AText: String; AX, AY: Single; const AFont: TLMXFont;
+      AColor: TLMXColor);
+    function TextWidth(const AText: String; const AFont: TLMXFont): Single;
+    procedure FontHeight(const AFont: TLMXFont; out AAscent, ADescent: Single);
   end;
 
   TCachedFont = record
-    Font: TLmxFont;
+    Font: TLMXFont;
     Handle: TSkHandle;
     // As fontes que já emprestaram uma letra a esta
     Spares: array of TSkHandle;
@@ -72,7 +72,7 @@ begin
 end;
 
 { A posição em Fonts }
-function FontIndex(const AFont: TLmxFont): Integer;
+function FontIndex(const AFont: TLMXFont): Integer;
 var
   I: Integer;
   Style, Typeface: TSkHandle;
@@ -142,7 +142,7 @@ begin
   while I <= Length(AText) do
   begin
     Start := I;
-    Character := LmxNextChar(AText, I);
+    Character := LMXNextChar(AText, I);
     case Character of
       // Estes não têm desenho: mudam a letra ao lado, e ficam com a fonte dela
       $200D, $FE00..$FE0F: Font := Result;
@@ -211,20 +211,20 @@ begin
   end;
 end;
 
-procedure TSkiaCanvas.SetPaint(AColor: TLmxColor; AStyle: LongInt; AWidth: Single);
+procedure TSkiaCanvas.SetPaint(AColor: TLMXColor; AStyle: LongInt; AWidth: Single);
 begin
   sk_paint_set_color(FPaint, AColor);
   sk_paint_set_style(FPaint, AStyle);
   sk_paint_set_stroke_width(FPaint, AWidth);
 end;
 
-procedure TSkiaCanvas.DrawRound(const ARect: TLmxRect; ARadius: Single);
+procedure TSkiaCanvas.DrawRound(const ARect: TLMXRect; ARadius: Single);
 begin
   sk_rrect_set_rect_xy(FRound, @ARect, ARadius, ARadius);
   sk_canvas_draw_rrect(FCanvas, FRound, FPaint);
 end;
 
-procedure TSkiaCanvas.Clear(AColor: TLmxColor);
+procedure TSkiaCanvas.Clear(AColor: TLMXColor);
 var
   Mask: TFPUExceptionMask;
 begin
@@ -272,7 +272,7 @@ begin
   end;
 end;
 
-procedure TSkiaCanvas.ClipRect(const ARect: TLmxRect);
+procedure TSkiaCanvas.ClipRect(const ARect: TLMXRect);
 var
   Mask: TFPUExceptionMask;
 begin
@@ -284,7 +284,7 @@ begin
   end;
 end;
 
-procedure TSkiaCanvas.FillRound(const ARect: TLmxRect; ARadius: Single; AColor: TLmxColor);
+procedure TSkiaCanvas.FillRound(const ARect: TLMXRect; ARadius: Single; AColor: TLMXColor);
 var
   Mask: TFPUExceptionMask;
 begin
@@ -297,8 +297,8 @@ begin
   end;
 end;
 
-procedure TSkiaCanvas.StrokeRound(const ARect: TLmxRect; ARadius, AWidth: Single;
-  AColor: TLmxColor);
+procedure TSkiaCanvas.StrokeRound(const ARect: TLMXRect; ARadius, AWidth: Single;
+  AColor: TLMXColor);
 var
   Mask: TFPUExceptionMask;
 begin
@@ -306,14 +306,14 @@ begin
   try
     SetPaint(AColor, SK_STYLE_STROKE, AWidth);
     // A borda fica toda dentro de ARect
-    DrawRound(LmxInflate(ARect, -AWidth / 2, -AWidth / 2), ARadius - AWidth / 2);
+    DrawRound(LMXInflate(ARect, -AWidth / 2, -AWidth / 2), ARadius - AWidth / 2);
   finally
     SetExceptionMask(Mask);
   end;
 end;
 
-procedure TSkiaCanvas.Shadow(const ARect: TLmxRect; ARadius, ABlur: Single;
-  AColor: TLmxColor);
+procedure TSkiaCanvas.Shadow(const ARect: TLMXRect; ARadius, ABlur: Single;
+  AColor: TLMXColor);
 var
   Filter: TSkHandle;
   Mask: TFPUExceptionMask;
@@ -332,8 +332,8 @@ begin
   end;
 end;
 
-procedure TSkiaCanvas.DrawText(const AText: String; AX, AY: Single; const AFont: TLmxFont;
-  AColor: TLmxColor);
+procedure TSkiaCanvas.DrawText(const AText: String; AX, AY: Single; const AFont: TLMXFont;
+  AColor: TLMXColor);
 var
   Mask: TFPUExceptionMask;
   Index, Start, Count: Integer;
@@ -359,7 +359,7 @@ begin
   end;
 end;
 
-function TSkiaCanvas.TextWidth(const AText: String; const AFont: TLmxFont): Single;
+function TSkiaCanvas.TextWidth(const AText: String; const AFont: TLMXFont): Single;
 var
   Mask: TFPUExceptionMask;
   Index, Start, Count: Integer;
@@ -383,7 +383,7 @@ begin
   end;
 end;
 
-procedure TSkiaCanvas.FontHeight(const AFont: TLmxFont; out AAscent, ADescent: Single);
+procedure TSkiaCanvas.FontHeight(const AFont: TLMXFont; out AAscent, ADescent: Single);
 var
   Metrics: TSkFontMetrics;
   Mask: TFPUExceptionMask;
@@ -403,12 +403,12 @@ begin
 end;
 
 function CreateSkiaSurface(ABits: Pointer; AWidth, AHeight, AStride: Integer;
-  AScale: Single): ILmxCanvas;
+  AScale: Single): ILMXCanvas;
 begin
   NeedSkia;
   Result := TSkiaCanvas.Create(ABits, AWidth, AHeight, AStride, AScale);
 end;
 
 initialization
-  LmxCreateSurface := @CreateSkiaSurface;
+  LMXCreateSurface := @CreateSkiaSurface;
 end.

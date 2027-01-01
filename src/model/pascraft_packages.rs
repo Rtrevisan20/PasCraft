@@ -5,7 +5,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::pascraft_build_modes::Platform;
-use super::pascraft_project::{Macros, attribute, expand_macros, items, parse_xml, split_paths};
+use super::pascraft_folders::{belongs, expand_lazarus, lcl};
+use super::pascraft_project::{LMX, Macros, attribute, expand_macros, items, parse_xml, split_paths};
 
 pub const TARGET: &str = "x86_64-win64";
 
@@ -80,9 +81,10 @@ pub struct PackageFinder {
     links: HashMap<String, PathBuf>,
 }
 
-/// O pacote do LMX, na pasta `lmx`.
-pub fn lmx_package() -> Option<PathBuf> {
-    own_folders("lmx").into_iter().map(|f| f.join("LMX.lpk")).find(|f| f.is_file())
+/// Um pacote da própria IDE, pelo nome: `componentes/Nome/Nome.lpk`.
+pub fn own_package(name: &str) -> Option<PathBuf> {
+    let file = own_packages()?.join(name).join(format!("{name}.lpk"));
+    file.is_file().then_some(file)
 }
 
 /// As DLLs que vêm na pasta de um pacote, e os textos de licença delas (`nome.LICENSE.txt`).
@@ -114,8 +116,8 @@ impl PackageFinder {
         let config = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("lazarus"));
         let mut finder = Self::new(lazarus, config.as_deref());
         // O LMX vem com a IDE, e não com o Lazarus
-        if let Some(file) = lmx_package() {
-            finder.links.entry("lmx".into()).or_insert(file);
+        if let Some(file) = own_package(LMX) {
+            finder.links.entry(LMX.to_lowercase()).or_insert(file);
         }
         // O projeto guarda o caminho do pacote de banco, e a IDE pode ter mudado de pasta
         let database = own_packages().as_deref().map(database_package);
@@ -163,7 +165,7 @@ impl PackageFinder {
             // nome-versão.lpl
             let Some((name, _)) = name.rsplit_once('-') else { continue };
             let Ok(text) = std::fs::read_to_string(&file) else { continue };
-            let path = text.trim().replace("$(LazarusDir)", &lazarus.to_string_lossy());
+            let path = expand_lazarus(text.trim(), lazarus);
             links.insert(name.to_owned(), path.into());
         }
         let user = config.map(|c| c.join("packagefiles.xml"));
@@ -173,7 +175,7 @@ impl PackageFinder {
             for item in items(&xml, &["UserPkgLinks"]) {
                 let (name, file) = (attribute(item, "Name"), attribute(item, "Filename"));
                 if let (Some(name), Some(file)) = (name, file) {
-                    let file = file.replace("$(LazarusDir)", &lazarus.to_string_lossy());
+                    let file = expand_lazarus(&file, lazarus);
                     if Path::new(&file).is_file() {
                         links.insert(name.to_lowercase(), file.into());
                     }
@@ -196,6 +198,8 @@ impl PackageFinder {
             result.uses_lcl |= key == "lcl";
             result.uses_ide |= key == "ideintf";
             let file = preferred.filter(|f| f.is_file()).or_else(|| self.links.get(&key).cloned());
+            // O projeto guarda o caminho, e o pacote da IDE pode ter mudado de pasta
+            let file = file.or_else(|| own_package(&name));
             let Some(file) = file else {
                 // O que um pacote do Lazarus pede e não está nos links vem com o FPC
                 let direct = packages.iter().any(|(p, _)| *p == name);
@@ -277,7 +281,7 @@ impl PackageFinder {
             e.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("ppu"))
         });
         // O do Lazarus vem pronto. O de outro lugar pode ter mudado, ou ser de outro FPC
-        let stale = !file.starts_with(&self.lazarus) && self.is_stale(folder, &output, &units);
+        let stale = !belongs(file, &self.lazarus) && self.is_stale(folder, &output, &units);
         let compiled = compiled && !stale;
         if stale {
             result.unit_paths.retain(|path| *path != output);
@@ -317,7 +321,7 @@ impl PackageFinder {
             let mut start = [0; 8];
             std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut start)).ok().map(|()| start)
         };
-        let forms = self.lazarus.join("lcl").join("units").join(self.platform.target()).join("forms.ppu");
+        let forms = lcl(&self.lazarus).join("units").join(self.platform.target()).join("forms.ppu");
         let current = version(&forms);
         units.iter().any(|unit| {
             let source = folder.join(unit);
@@ -362,7 +366,7 @@ pub fn package_info(file: &Path) -> Result<PackageInfo, String> {
 mod tests {
     use super::*;
 
-    /// A IDE de `target/release` não tem `componentes` nem `lmx` ao lado: usa os do repositório.
+    /// A IDE de `target/release` não tem os `componentes` dela ao lado: usa os do repositório.
     #[test]
     fn finds_the_repository_of_a_release_build() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));

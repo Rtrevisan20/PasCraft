@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use roxmltree::{Document, Node};
 
+use super::pascraft_folders::expand_lazarus;
 use super::pascraft_build_modes::{Platform, mode_in_use, modes, view};
 use super::pascraft_extension as extension;
 use super::pascraft_icon::default_icon;
@@ -74,8 +75,8 @@ pub fn expand_macros(text: &str, build: &Macros, output: &str) -> Option<String>
         .replace("$(LCLWidgetType)", "win32")
         .replace("$(BuildMode)", build.mode)
         .replace("$(ProjOutDir)", output)
-        .replace("$(ProjPath)", "")
-        .replace("$(LazarusDir)", &build.lazarus.to_string_lossy());
+        .replace("$(ProjPath)", "");
+    let text = expand_lazarus(&text, build.lazarus);
     (!text.contains("$(")).then_some(text)
 }
 
@@ -661,14 +662,14 @@ pub fn new_form_unit(unit: &str, form: &str) -> String {
 /// A unit de um formulário da LCL, como ela é em um projeto só do LMX.
 pub fn lmx_unit(source: &str) -> String {
     source
-        .replacen("Forms, Controls, Graphics, Dialogs", "LmxForms, LmxControls", 1)
+        .replacen("Forms, Controls, Graphics, Dialogs", "LMX.Forms, LMX.Controls", 1)
         .replacen("class(TForm)", &format!("class({LMX_FORM})"), 1)
 }
 
 fn program_source(name: &str, kind: ProjectKind) -> String {
     if kind == ProjectKind::Lmx {
         return format!(
-            "program {name};\n\n{{$mode objfpc}}{{$H+}}\n\nuses\n  LmxForms, Unit1;\n\n{{$R *.res}}\n\nbegin\n  \
+            "program {name};\n\n{{$mode objfpc}}{{$H+}}\n\nuses\n  LMX.Forms, Unit1;\n\n{{$R *.res}}\n\nbegin\n  \
              Application.Initialize;\n  Application.CreateForm(TForm1, Form1);\n  Application.Run;\nend.\n"
         );
     }
@@ -688,7 +689,7 @@ fn program_source(name: &str, kind: ProjectKind) -> String {
 
 /// O pacote do LMX e a classe de que os formulários dele herdam.
 pub const LMX: &str = "LMX";
-pub const LMX_FORM: &str = "TLmxForm";
+pub const LMX_FORM: &str = "TLMXForm";
 /// A página da paleta com o CraftDAC, os componentes de banco.
 pub const DATABASE_PAGE: &str = "CraftDAC";
 

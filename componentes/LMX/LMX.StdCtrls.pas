@@ -1,0 +1,405 @@
+unit LMX.StdCtrls;
+
+{$mode objfpc}{$H+}
+
+{ Os controles da StdCtrls da LCL: rótulo, botão e campo de texto }
+
+interface
+
+uses
+  Classes, SysUtils, LMX.Canvas, LMX.Controls;
+
+type
+  { TLMXLabel }
+
+  TLMXLabel = class(TLMXControl)
+  protected
+    procedure Paint(const ACanvas: ILMXCanvas); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+  published
+    property Caption;
+  end;
+
+  { TLMXButton }
+
+  TLMXButton = class(TLMXControl)
+  private
+    FHover, FPressed: Boolean;
+  protected
+    procedure Paint(const ACanvas: ILMXCanvas); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    function CanFocus: Boolean; override;
+    procedure MouseDown(AX, AY: Single; AExtend: Boolean); override;
+    procedure MouseMove(AX, AY: Single); override;
+    procedure MouseUp(AX, AY: Single); override;
+    procedure MouseLeave; override;
+    procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); override;
+    procedure KeyText(const AText: UnicodeString); override;
+  published
+    property Caption;
+    property OnClick;
+  end;
+
+  { TLMXEdit }
+
+  TLMXEdit = class(TLMXControl)
+  private
+    FText: UnicodeString;
+    FCaret, FAnchor: Integer; // letras antes do cursor e da outra ponta da seleção
+    FScroll: Single;
+    FSelecting: Boolean;
+    FMaxLength: Integer;
+    FOnChange: TNotifyEvent;
+    function GetText: String;
+    procedure SetText(const AValue: String);
+    function Next(AIndex, AStep: Integer): Integer;
+    function WidthTo(const ACanvas: ILMXCanvas; AIndex: Integer): Single;
+    function IndexAt(AX: Single): Integer;
+    procedure MoveTo(AIndex: Integer; AExtend: Boolean);
+    procedure Replace(const AText: UnicodeString);
+    function GetSelected: UnicodeString;
+  protected
+    FRadius: Single;
+    procedure Paint(const ACanvas: ILMXCanvas); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    function CanFocus: Boolean; override;
+    procedure MouseDown(AX, AY: Single; AExtend: Boolean); override;
+    procedure MouseMove(AX, AY: Single); override;
+    procedure MouseUp(AX, AY: Single); override;
+    procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); override;
+    procedure KeyText(const AText: UnicodeString); override;
+    property Selected: UnicodeString read GetSelected;
+    property Caret: Integer read FCaret;
+    // Quantas letras se pode digitar. Zero: sem limite
+    property MaxLength: Integer read FMaxLength write FMaxLength;
+  published
+    property Text: String read GetText write SetText;
+    property OnChange: TNotifyEvent read FOnChange write FOnChange;
+  end;
+
+implementation
+
+const
+  AccentHover = $FF3B7DB6;
+  AccentPressed = $FF225A8A;
+  Padding = 8;
+
+{ TLMXLabel }
+
+constructor TLMXLabel.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  SetBounds(0, 0, 160, 20);
+end;
+
+procedure TLMXLabel.Paint(const ACanvas: ILMXCanvas);
+begin
+  ACanvas.DrawText(Caption, 0, LMXBaseline(ACanvas, Height), LMXTextFont, LMXTextColor);
+end;
+
+{ TLMXButton }
+
+constructor TLMXButton.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  SetBounds(0, 0, 96, 32);
+end;
+
+function TLMXButton.CanFocus: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TLMXButton.Paint(const ACanvas: ILMXCanvas);
+var
+  Shape: TLMXRect;
+  Color: TLMXColor;
+begin
+  Shape := LMXRect(0, 0, Width, Height);
+  Color := LMXAccent;
+  if FPressed and FHover then
+    Color := AccentPressed
+  else if FHover then
+    Color := AccentHover;
+  ACanvas.FillRound(Shape, 6, Color);
+  if (Host <> nil) and (Host.Focused = Self) then
+    ACanvas.StrokeRound(LMXInflate(Shape, -2, -2), 4, 1, $FFFFFFFF);
+  ACanvas.DrawText(Caption, (Width - ACanvas.TextWidth(Caption, LMXTextFont)) / 2,
+    LMXBaseline(ACanvas, Height), LMXTextFont, $FFFFFFFF);
+end;
+
+procedure TLMXButton.MouseDown(AX, AY: Single; AExtend: Boolean);
+begin
+  FPressed := True;
+  Invalidate;
+end;
+
+procedure TLMXButton.MouseMove(AX, AY: Single);
+var
+  Inside: Boolean;
+begin
+  Inside := (AX >= 0) and (AY >= 0) and (AX < Width) and (AY < Height);
+  if Inside = FHover then
+    Exit;
+  FHover := Inside;
+  Invalidate;
+end;
+
+procedure TLMXButton.MouseUp(AX, AY: Single);
+var
+  Click: Boolean;
+begin
+  MouseMove(AX, AY);
+  Click := FPressed and FHover;
+  FPressed := False;
+  Invalidate;
+  if Click and Assigned(OnClick) then
+    OnClick(Self);
+end;
+
+procedure TLMXButton.MouseLeave;
+begin
+  FHover := False;
+  Invalidate;
+end;
+
+procedure TLMXButton.KeyDown(AKey: TLMXKey; AExtend: Boolean);
+begin
+  if (AKey = lkEnter) and Assigned(OnClick) then
+    OnClick(Self);
+end;
+
+procedure TLMXButton.KeyText(const AText: UnicodeString);
+begin
+  if (AText = ' ') and Assigned(OnClick) then
+    OnClick(Self);
+end;
+
+{ TLMXEdit }
+
+constructor TLMXEdit.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FRadius := 6;
+  SetBounds(0, 0, 200, 32);
+end;
+
+function TLMXEdit.CanFocus: Boolean;
+begin
+  Result := True;
+end;
+
+function TLMXEdit.GetText: String;
+begin
+  Result := UTF8Encode(FText);
+end;
+
+procedure TLMXEdit.SetText(const AValue: String);
+begin
+  FText := UTF8Decode(AValue);
+  FCaret := Length(FText);
+  FAnchor := FCaret;
+  Invalidate;
+end;
+
+function TLMXEdit.GetSelected: UnicodeString;
+begin
+  if FAnchor < FCaret then
+    Result := Copy(FText, FAnchor + 1, FCaret - FAnchor)
+  else
+    Result := Copy(FText, FCaret + 1, FAnchor - FCaret);
+end;
+
+{ A posição ao lado. Pula de uma vez os símbolos de duas partes }
+function TLMXEdit.Next(AIndex, AStep: Integer): Integer;
+begin
+  Result := AIndex + AStep;
+  if (Result > 0) and (Result < Length(FText)) and (Ord(FText[Result + 1]) >= $DC00)
+    and (Ord(FText[Result + 1]) <= $DFFF) then
+    Inc(Result, AStep);
+  if Result < 0 then
+    Result := 0;
+  if Result > Length(FText) then
+    Result := Length(FText);
+end;
+
+function TLMXEdit.WidthTo(const ACanvas: ILMXCanvas; AIndex: Integer): Single;
+begin
+  Result := ACanvas.TextWidth(UTF8Encode(Copy(FText, 1, AIndex)), LMXTextFont);
+end;
+
+function TLMXEdit.IndexAt(AX: Single): Integer;
+var
+  Canvas: ILMXCanvas;
+  Before, After: Single;
+  Following: Integer;
+begin
+  Result := 0;
+  if Host = nil then
+    Exit;
+  Canvas := Host.Measure;
+  AX := AX - Padding + FScroll;
+  Before := 0;
+  while Result < Length(FText) do
+  begin
+    Following := Next(Result, 1);
+    After := WidthTo(Canvas, Following);
+    if AX < (Before + After) / 2 then
+      Exit;
+    Before := After;
+    Result := Following;
+  end;
+end;
+
+procedure TLMXEdit.MoveTo(AIndex: Integer; AExtend: Boolean);
+begin
+  FCaret := AIndex;
+  if not AExtend then
+    FAnchor := AIndex;
+  Invalidate;
+end;
+
+procedure TLMXEdit.Replace(const AText: UnicodeString);
+var
+  First, Room: Integer;
+  Added: UnicodeString;
+begin
+  First := FCaret;
+  if FAnchor < First then
+    First := FAnchor;
+  Delete(FText, First + 1, Abs(FCaret - FAnchor));
+  Added := AText;
+  Room := FMaxLength - Length(FText);
+  if (FMaxLength > 0) and (Length(Added) > Room) then
+  begin
+    if Room < 0 then
+      Room := 0;
+    // Um símbolo de duas partes não entra pela metade
+    if (Room > 0) and (Ord(Added[Room]) >= $D800) and (Ord(Added[Room]) <= $DBFF) then
+      Dec(Room);
+    SetLength(Added, Room);
+  end;
+  Insert(Added, FText, First + 1);
+  MoveTo(First + Length(Added), False);
+  if Assigned(FOnChange) then
+    FOnChange(Self);
+end;
+
+procedure TLMXEdit.MouseDown(AX, AY: Single; AExtend: Boolean);
+begin
+  FSelecting := True;
+  MoveTo(IndexAt(AX), AExtend);
+end;
+
+procedure TLMXEdit.MouseMove(AX, AY: Single);
+begin
+  if FSelecting then
+    MoveTo(IndexAt(AX), True);
+end;
+
+procedure TLMXEdit.MouseUp(AX, AY: Single);
+begin
+  FSelecting := False;
+end;
+
+procedure TLMXEdit.KeyDown(AKey: TLMXKey; AExtend: Boolean);
+var
+  Pasted: UnicodeString;
+  I: Integer;
+begin
+  case AKey of
+    lkLeft: MoveTo(Next(FCaret, -1), AExtend);
+    lkRight: MoveTo(Next(FCaret, 1), AExtend);
+    lkHome, lkFirst: MoveTo(0, AExtend);
+    lkEnd, lkLast: MoveTo(Length(FText), AExtend);
+    lkBack, lkDelete, lkDeleteRow:
+    begin
+      if FCaret = FAnchor then
+        if AKey = lkBack then
+          FCaret := Next(FCaret, -1)
+        else
+          FCaret := Next(FCaret, 1);
+      if FCaret <> FAnchor then
+        Replace('');
+    end;
+    lkAll:
+    begin
+      FAnchor := 0;
+      MoveTo(Length(FText), True);
+    end;
+    lkCopy, lkCut:
+      if (FCaret <> FAnchor) and (Host <> nil) then
+      begin
+        Host.CopyText(Selected);
+        if AKey = lkCut then
+          Replace('');
+      end;
+    lkPaste:
+      if Host <> nil then
+      begin
+        Pasted := Host.PasteText;
+        // Uma linha só
+        for I := 1 to Length(Pasted) do
+          if Ord(Pasted[I]) < 32 then
+            Pasted[I] := ' ';
+        if Pasted <> '' then
+          Replace(Pasted);
+      end;
+  end;
+end;
+
+procedure TLMXEdit.KeyText(const AText: UnicodeString);
+begin
+  Replace(AText);
+end;
+
+procedure TLMXEdit.Paint(const ACanvas: ILMXCanvas);
+var
+  Shape: TLMXRect;
+  Focused: Boolean;
+  Position, Other, Swap, Visible, Base, Ascent, Descent: Single;
+begin
+  Focused := (Host <> nil) and (Host.Focused = Self);
+  Shape := LMXRect(0, 0, Width, Height);
+  ACanvas.FillRound(Shape, FRadius, $FFFFFFFF);
+  if Focused then
+    ACanvas.StrokeRound(Shape, FRadius, 2, LMXAccent)
+  else
+    ACanvas.StrokeRound(Shape, FRadius, 1, LMXLineColor);
+
+  Position := WidthTo(ACanvas, FCaret);
+  Visible := Width - 2 * Padding;
+  if Position - FScroll > Visible - 1 then
+    FScroll := Position - Visible + 1;
+  if Position < FScroll then
+    FScroll := Position;
+  Base := LMXBaseline(ACanvas, Height);
+  ACanvas.FontHeight(LMXTextFont, Ascent, Descent);
+  ACanvas.Save;
+  ACanvas.ClipRect(LMXRect(Padding - 1, 0, Width - Padding + 1, Height));
+  ACanvas.Translate(Padding - FScroll, 0);
+  if Focused and (FCaret <> FAnchor) then
+  begin
+    Other := WidthTo(ACanvas, FAnchor);
+    Swap := Position;
+    if Other < Swap then
+    begin
+      Swap := Other;
+      Other := Position;
+    end;
+    ACanvas.FillRound(LMXRect(Swap, Base - Ascent, Other, Base + Descent), 0, $FFB7D6EF);
+  end;
+  ACanvas.DrawText(Text, 0, Base, LMXTextFont, LMXTextColor);
+  if Focused and Host.CaretShown then
+    ACanvas.FillRound(LMXRect(Position, Base - Ascent, Position + 1, Base + Descent), 0,
+      LMXTextColor);
+  ACanvas.Restore;
+end;
+
+initialization
+  RegisterClasses([TLMXLabel, TLMXButton, TLMXEdit]);
+
+end.

@@ -37,20 +37,19 @@ try {
     New-Item -ItemType Directory "$files\componentes", "$files\plugins\organizar" | Out-Null
     # Só o que está no repositório, sem o que o Lazarus tenha compilado ali
     foreach ($file in git ls-files --cached --others --exclude-standard componentes plugins) {
+        if ($file -match '^componentes/LMX/(testes/|.*\.sh$|\.gitignore$)') { continue }
         $target = Join-Path $files $file
         New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
         Copy-Item $file $target
     }
 
-    # O LMX, para os projetos só dele. A DLL do Skia não está no Git
-    if (-not (Test-Path 'lmx\libSkiaSharp.dll')) { throw 'Falta a DLL do Skia. Rode: sh lmx/baixar-skia.sh' }
-    New-Item -ItemType Directory "$files\lmx" | Out-Null
-    Copy-Item 'lmx\LMX.lpk', 'lmx\libSkiaSharp.dll', 'lmx\libSkiaSharp.LICENSE.txt', 'lmx\LICENSE' "$files\lmx"
-    Get-ChildItem 'lmx\Lmx*.pas' | Where-Object Name -NE 'LmxDemoForm.pas' | Copy-Item -Destination "$files\lmx"
+    # A DLL do Skia, que o LMX usa, não está no Git
+    if (-not (Test-Path 'componentes\LMX\libSkiaSharp.dll')) { throw 'Falta a DLL do Skia. Rode: sh componentes/LMX/baixar-skia.sh' }
+    Copy-Item 'componentes\LMX\libSkiaSharp.dll' "$files\componentes\LMX"
 
     if (-not (Test-Path 'target\fpc32')) { & "$PSScriptRoot\montar-fpc32.ps1" -Fpc "$Lazarus\fpc\3.2.4\bin\x86_64-win64" }
     # O compilador, a LCL e os pacotes, para não precisar do Lazarus. As licenças vão lá dentro
-    & "$PSScriptRoot\montar-pascal.ps1" -Lazarus $Lazarus -Destino "$files\pascal"
+    & "$PSScriptRoot\montar-pascal.ps1" -Lazarus $Lazarus -Pasta $files
 
     # As licenças das bibliotecas pedem que o texto delas acompanhe o programa
     $used = cargo tree --locked -e normal --target x86_64-pc-windows-msvc --prefix none --format '{p}' |
@@ -87,7 +86,8 @@ try {
         $other = $missing | Where-Object { $_ -notmatch 'Apache-2.0' }
         if ($other) { throw "Falta o texto da licença de: $($other -join ', ')" }
     }
-    Set-Content "$files\LICENCAS-DE-TERCEIROS.txt" $text.ToString() -Encoding utf8
+    New-Item -ItemType Directory "$files\licencas" | Out-Null
+    Set-Content "$files\licencas\LICENCAS-DE-TERCEIROS.txt" $text.ToString() -Encoding utf8
 
     Compress-Archive $files "$out\PasCraft-$version.zip"
     & $Iscc /Qp "/DVersao=$version" "/DPasta=$files" "/DSaida=$out" "$PSScriptRoot\PasCraft.iss"
