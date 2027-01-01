@@ -328,7 +328,9 @@ herde de `TLogTarget`.
 ### LMX
 
 O [LMX](componentes/LMX/LEIAME.md) é um framework visual próprio, desenhado pelo Skia e sem a LCL. É um protótipo,
-com poucos controles: painel, rótulo, campo de texto, botão e uma grade que mostra e edita os dados de uma tabela. Só faz programas de 64 bits.
+com poucos controles: painel, rótulo, campo de texto, botão e uma grade que mostra e edita os dados de uma tabela.
+As propriedades e os eventos têm os nomes da LCL, e as cores, as linhas e os cantos se mudam no inspetor. Só faz
+programas de 64 bits.
 
 ### Componentes personalizáveis
 
