@@ -36,6 +36,18 @@ type
     lkPaste, lkUp, lkDown, lkPageUp, lkPageDown, lkFirst, lkLast, lkInsert, lkDeleteRow, lkEscape,
     lkF2);
 
+  // Os eventos do mouse e do teclado, com os nomes e os parâmetros da LCL
+  TMouseButton = (mbLeft, mbRight, mbMiddle, mbExtra1, mbExtra2);
+  TUTF8Char = String[7];
+  TMouseEvent = procedure(Sender: TObject; Button: TMouseButton; Shift: TShiftState;
+    X, Y: Integer) of object;
+  TMouseMoveEvent = procedure(Sender: TObject; Shift: TShiftState; X, Y: Integer) of object;
+  TMouseWheelEvent = procedure(Sender: TObject; Shift: TShiftState; WheelDelta: Integer;
+    MousePos: TPoint; var Handled: Boolean) of object;
+  TKeyEvent = procedure(Sender: TObject; var Key: Word; Shift: TShiftState) of object;
+  TKeyPressEvent = procedure(Sender: TObject; var Key: Char) of object;
+  TUTF8KeyPressEvent = procedure(Sender: TObject; var UTF8Key: TUTF8Char) of object;
+
   // Os números são os da LCL
   TCursor = -32768..32767;
 
@@ -134,7 +146,15 @@ type
     FChildren: TFPList;
     FLeft, FTop, FWidth, FHeight: Integer;
     FCaption: String;
-    FOnClick: TNotifyEvent;
+    FOnClick, FOnDblClick, FOnEnter, FOnExit, FOnResize, FOnMouseEnter, FOnMouseLeave: TNotifyEvent;
+    FOnMouseDown, FOnMouseUp: TMouseEvent;
+    FOnMouseMove: TMouseMoveEvent;
+    FOnMouseWheel: TMouseWheelEvent;
+    FOnKeyDown, FOnKeyUp: TKeyEvent;
+    FOnKeyPress: TKeyPressEvent;
+    FOnUTF8KeyPress: TUTF8KeyPressEvent;
+    FTabOrder: Integer; // -1: ninguém escolheu, e fica depois dos outros
+    FTabStop: Boolean;
     FAlign: TLMXAlign;
     FAnchors: TLMXAnchors;
     FMargins, FPadding: TLMXSpacing;
@@ -180,6 +200,12 @@ type
     procedure ArrangeParent;
     procedure NeedBase(AWidth, AHeight: Integer);
     procedure Place(ALeft, ATop, AWidth, AHeight: Integer);
+    function InTabOrder: Boolean;
+    // Os do mesmo pai que entram na ordem do Tab, já nela. Quem chama libera
+    function TabSiblings: TFPList;
+    procedure RenumberTabs(AList: TFPList);
+    function GetTabOrder: Integer;
+    procedure SetTabOrder(AValue: Integer);
     procedure SetParent(AValue: TLMXControl);
     procedure SetLeft(AValue: Integer);
     procedure SetTop(AValue: Integer);
@@ -215,7 +241,22 @@ type
     procedure TextFontChanged; virtual;
     function Host: ILMXHost; virtual;
     property Caption: String read FCaption write SetCaption;
+    property TabOrder: Integer read GetTabOrder write SetTabOrder default -1;
     property OnClick: TNotifyEvent read FOnClick write FOnClick;
+    property OnDblClick: TNotifyEvent read FOnDblClick write FOnDblClick;
+    property OnEnter: TNotifyEvent read FOnEnter write FOnEnter;
+    property OnExit: TNotifyEvent read FOnExit write FOnExit;
+    property OnResize: TNotifyEvent read FOnResize write FOnResize;
+    property OnMouseDown: TMouseEvent read FOnMouseDown write FOnMouseDown;
+    property OnMouseMove: TMouseMoveEvent read FOnMouseMove write FOnMouseMove;
+    property OnMouseUp: TMouseEvent read FOnMouseUp write FOnMouseUp;
+    property OnMouseEnter: TNotifyEvent read FOnMouseEnter write FOnMouseEnter;
+    property OnMouseLeave: TNotifyEvent read FOnMouseLeave write FOnMouseLeave;
+    property OnMouseWheel: TMouseWheelEvent read FOnMouseWheel write FOnMouseWheel;
+    property OnKeyDown: TKeyEvent read FOnKeyDown write FOnKeyDown;
+    property OnKeyPress: TKeyPressEvent read FOnKeyPress write FOnKeyPress;
+    property OnUTF8KeyPress: TUTF8KeyPressEvent read FOnUTF8KeyPress write FOnUTF8KeyPress;
+    property OnKeyUp: TKeyEvent read FOnKeyUp write FOnKeyUp;
     property Align: TLMXAlign read FAlign write SetAlign default alNone;
     property Anchors: TLMXAnchors read FAnchors write SetAnchors default [akTop, akLeft];
     property Margins: TLMXSpacing read FMargins write SetMargins;
@@ -255,10 +296,41 @@ type
     // A dica dele ou, se ele não tem, a de quem está em volta. Vazio: nenhuma
     function ShownHint: String;
     function CanFocus: Boolean; virtual;
+    // Leva o teclado para ele, se ele puder
+    procedure SetFocus;
+    function Focused: Boolean;
+    // Os de dentro na ordem do Tab. Quem chama libera
+    function TabChildren: TFPList;
+    procedure Click; virtual;
+    procedure DblClick; virtual;
+    // Falso: o segundo clique é um clique comum, como em um botão
+    function TakesDblClick: Boolean; virtual;
+    // O último MouseDown foi em um lugar que conta como clique
+    function Clickable: Boolean; virtual;
+    // Quem recebe os eventos das teclas digitadas nele
+    function KeyTarget: TLMXControl; virtual;
+    // Chamam os eventos. É o formulário quem usa
+    procedure DoEnter;
+    procedure DoExit;
+    procedure DoResize;
+    // Ele e os de dentro, quando o formulário aparece pela primeira vez
+    procedure ResizeTree;
+    procedure DoMouseDown(AButton: TMouseButton; AShift: TShiftState; AX, AY: Single);
+    procedure DoMouseMove(AShift: TShiftState; AX, AY: Single);
+    procedure DoMouseUp(AButton: TMouseButton; AShift: TShiftState; AX, AY: Single);
+    procedure DoMouseEnter;
+    procedure DoMouseLeave;
+    function DoMouseWheel(AShift: TShiftState; ADelta: Integer; AX, AY: Single): Boolean;
+    procedure DoKeyDown(var AKey: Word; AShift: TShiftState);
+    procedure DoKeyUp(var AKey: Word; AShift: TShiftState);
+    // AText fica vazio se um dos eventos recusar a letra
+    procedure DoKeyPress(var AText: UnicodeString);
     procedure MouseDown(AX, AY: Single; AExtend: Boolean); virtual;
     procedure MouseMove(AX, AY: Single); virtual;
     procedure MouseUp(AX, AY: Single); virtual;
     procedure MouseLeave; virtual;
+    // O Windows tirou o mouse dele com o botão apertado: uma mensagem apareceu, por exemplo
+    procedure MouseCancel; virtual;
     // ASteps: para baixo é positivo. Falso: quem está em volta recebe
     function MouseWheel(ASteps: Integer): Boolean; virtual;
     function CursorAt(AX, AY: Single): TCursor; virtual;
@@ -268,6 +340,7 @@ type
     function KeyTab(ABack: Boolean): Boolean; virtual;
     // O foco vai para outro controle. Uma exceção aqui o segura neste
     procedure FocusLeft; virtual;
+    property TabStop: Boolean read FTabStop write FTabStop default True;
     property Parent: TLMXControl read FParent write SetParent;
     property Children[AIndex: Integer]: TLMXControl read GetChild;
   published
@@ -312,6 +385,41 @@ type
     property ShowHint;
     /// <summary>Usa o ShowHint do pai.</summary>
     property ParentShowHint;
+    property OnClick;
+    /// <summary>O controle mudou de tamanho. Vem também quando o formulário aparece.</summary>
+    property OnResize;
+    property OnMouseDown;
+    property OnMouseMove;
+    property OnMouseUp;
+    property OnMouseEnter;
+    property OnMouseLeave;
+    /// <summary>A roda do mouse. Sem o Handled, ela segue para o controle e para quem está em
+    /// volta.</summary>
+    property OnMouseWheel;
+  end;
+
+  { TLMXFocusControl }
+
+  /// <summary>Um controle que recebe o teclado.</summary>
+  TLMXFocusControl = class(TLMXVisualControl)
+  public
+    function CanFocus: Boolean; override;
+  published
+    /// <summary>A vez do controle com o Tab, entre os que estão no mesmo lugar. Começa em 0.</summary>
+    property TabOrder;
+    /// <summary>Desligado, o Tab passa direto, e o controle só recebe o teclado com um clique.</summary>
+    property TabStop;
+    /// <summary>O controle recebeu o teclado.</summary>
+    property OnEnter;
+    /// <summary>O teclado foi para outro controle. Uma exceção aqui o segura neste.</summary>
+    property OnExit;
+    /// <summary>Uma tecla desceu. Key := 0 a cancela, e outro código entra no lugar dela.</summary>
+    property OnKeyDown;
+    /// <summary>Uma letra sem acento, ou uma tecla como o Enter. Key := #0 cancela a letra.</summary>
+    property OnKeyPress;
+    /// <summary>Qualquer letra, com acento também. Um texto vazio a cancela.</summary>
+    property OnUTF8KeyPress;
+    property OnKeyUp;
   end;
 
 const
@@ -616,6 +724,8 @@ begin
   FVisible := True;
   FEnabled := True;
   FOpacity := 1;
+  FTabOrder := -1;
+  FTabStop := True;
   inherited Create(AOwner);
 end;
 
@@ -824,6 +934,10 @@ procedure TLMXControl.SetDesignIndex(AIndex: Integer);
 var
   List: TFPList;
 begin
+  // A ordem do desenho não muda a do Tab
+  List := TabSiblings;
+  RenumberTabs(List);
+  List.Free;
   List := Siblings;
   try
     // Os soltos são desenhados e gravados na ordem do dono
@@ -896,6 +1010,9 @@ begin
   if AValue = FParent then
     Exit;
   Old := FParent;
+  // Em outro lugar, ele vai para o fim da ordem do Tab
+  if not (csLoading in ComponentState) and ((Old <> nil) or (csDesigning in ComponentState)) then
+    FTabOrder := -1;
   if Old <> nil then
   begin
     Old.Invalidate;
@@ -976,6 +1093,12 @@ begin
   if Resized then
     Arrange;
   Invalidate;
+  if Resized then
+  begin
+    // Uma mudança feita no evento é escolha do programa
+    FPlacing := False;
+    DoResize;
+  end;
 end;
 
 procedure TLMXControl.SetLeft(AValue: Integer);
@@ -1245,6 +1368,240 @@ begin
   Result := False;
 end;
 
+procedure TLMXControl.SetFocus;
+var
+  Shown: ILMXHost;
+begin
+  Shown := Host;
+  if (Shown <> nil) and CanFocus and IsVisible and IsEnabled then
+    Shown.Focus(Self);
+end;
+
+function TLMXControl.Focused: Boolean;
+var
+  Shown: ILMXHost;
+begin
+  Shown := Host;
+  Result := (Shown <> nil) and (Shown.Focused = Self);
+end;
+
+{ A ordem do Tab: os que têm um número, e depois os outros, como foram criados }
+procedure SortByTab(AList: TFPList);
+var
+  I, J: Integer;
+
+  function Place(AIndex: Integer): Integer;
+  begin
+    Result := TLMXControl(AList[AIndex]).FTabOrder;
+    if Result < 0 then
+      Result := MaxInt;
+  end;
+
+begin
+  for I := 1 to AList.Count - 1 do
+  begin
+    J := I;
+    while (J > 0) and (Place(J - 1) > Place(J)) do
+    begin
+      AList.Exchange(J - 1, J);
+      Dec(J);
+    end;
+  end;
+end;
+
+function TLMXControl.TabChildren: TFPList;
+begin
+  Result := TFPList.Create;
+  Result.Assign(FChildren);
+  SortByTab(Result);
+end;
+
+{ Um painel também tem a vez dele: a dos controles que estão dentro }
+function TLMXControl.InTabOrder: Boolean;
+begin
+  Result := CanFocus or AcceptsDesignChildren;
+end;
+
+function TLMXControl.TabSiblings: TFPList;
+var
+  I: Integer;
+begin
+  Result := Siblings;
+  for I := Result.Count - 1 downto 0 do
+    if not TLMXControl(Result[I]).InTabOrder then
+      Result.Delete(I);
+  SortByTab(Result);
+end;
+
+procedure TLMXControl.RenumberTabs(AList: TFPList);
+var
+  I: Integer;
+begin
+  for I := 0 to AList.Count - 1 do
+    TLMXControl(AList[I]).FTabOrder := I;
+end;
+
+function TLMXControl.GetTabOrder: Integer;
+var
+  List: TFPList;
+begin
+  Result := FTabOrder;
+  if (FParent = nil) and ((Owner = nil) or not (csDesigning in ComponentState)) then
+    Exit;
+  List := TabSiblings;
+  Result := List.IndexOf(Self);
+  List.Free;
+end;
+
+procedure TLMXControl.SetTabOrder(AValue: Integer);
+var
+  List: TFPList;
+begin
+  if (csLoading in ComponentState)
+    or (FParent = nil) and ((Owner = nil) or not (csDesigning in ComponentState)) then
+  begin
+    FTabOrder := AValue;
+    Exit;
+  end;
+  List := TabSiblings;
+  try
+    List.Remove(Self);
+    if (AValue < 0) or (AValue > List.Count) then
+      AValue := List.Count;
+    List.Insert(AValue, Self);
+    RenumberTabs(List);
+  finally
+    List.Free;
+  end;
+end;
+
+function TLMXControl.TakesDblClick: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TLMXControl.Click;
+begin
+  if Assigned(FOnClick) then
+    FOnClick(Self);
+end;
+
+procedure TLMXControl.DblClick;
+begin
+  if Assigned(FOnDblClick) then
+    FOnDblClick(Self);
+end;
+
+function TLMXControl.Clickable: Boolean;
+begin
+  Result := True;
+end;
+
+function TLMXControl.KeyTarget: TLMXControl;
+begin
+  Result := Self;
+end;
+
+procedure TLMXControl.DoEnter;
+begin
+  if Assigned(FOnEnter) then
+    FOnEnter(Self);
+end;
+
+procedure TLMXControl.DoExit;
+begin
+  if Assigned(FOnExit) then
+    FOnExit(Self);
+end;
+
+procedure TLMXControl.DoResize;
+begin
+  if Assigned(FOnResize) and (ComponentState * [csLoading, csDestroying] = []) then
+    FOnResize(Self);
+end;
+
+procedure TLMXControl.ResizeTree;
+var
+  I: Integer;
+begin
+  DoResize;
+  // Um evento pode tirar um controle daqui
+  for I := ChildCount - 1 downto 0 do
+    if I < ChildCount then
+      Children[I].ResizeTree;
+end;
+
+procedure TLMXControl.DoMouseDown(AButton: TMouseButton; AShift: TShiftState; AX, AY: Single);
+begin
+  if Assigned(FOnMouseDown) then
+    FOnMouseDown(Self, AButton, AShift, Floor(AX), Floor(AY));
+end;
+
+procedure TLMXControl.DoMouseMove(AShift: TShiftState; AX, AY: Single);
+begin
+  if Assigned(FOnMouseMove) then
+    FOnMouseMove(Self, AShift, Floor(AX), Floor(AY));
+end;
+
+procedure TLMXControl.DoMouseUp(AButton: TMouseButton; AShift: TShiftState; AX, AY: Single);
+begin
+  if Assigned(FOnMouseUp) then
+    FOnMouseUp(Self, AButton, AShift, Floor(AX), Floor(AY));
+end;
+
+procedure TLMXControl.DoMouseEnter;
+begin
+  if Assigned(FOnMouseEnter) then
+    FOnMouseEnter(Self);
+end;
+
+procedure TLMXControl.DoMouseLeave;
+begin
+  if Assigned(FOnMouseLeave) then
+    FOnMouseLeave(Self);
+end;
+
+function TLMXControl.DoMouseWheel(AShift: TShiftState; ADelta: Integer; AX, AY: Single): Boolean;
+begin
+  Result := False;
+  if Assigned(FOnMouseWheel) then
+    FOnMouseWheel(Self, AShift, ADelta, Point(Floor(AX), Floor(AY)), Result);
+end;
+
+procedure TLMXControl.DoKeyDown(var AKey: Word; AShift: TShiftState);
+begin
+  if Assigned(FOnKeyDown) then
+    FOnKeyDown(Self, AKey, AShift);
+end;
+
+procedure TLMXControl.DoKeyUp(var AKey: Word; AShift: TShiftState);
+begin
+  if Assigned(FOnKeyUp) then
+    FOnKeyUp(Self, AKey, AShift);
+end;
+
+procedure TLMXControl.DoKeyPress(var AText: UnicodeString);
+var
+  Letter: TUTF8Char;
+  Key: Char;
+begin
+  if (AText = '') or not (Assigned(FOnUTF8KeyPress) or Assigned(FOnKeyPress)) then
+    Exit;
+  Letter := UTF8Encode(AText);
+  if Assigned(FOnUTF8KeyPress) then
+    FOnUTF8KeyPress(Self, Letter);
+  // Uma letra com acento não cabe em um Char
+  if (Length(Letter) = 1) and Assigned(FOnKeyPress) then
+  begin
+    Key := Letter[1];
+    FOnKeyPress(Self, Key);
+    Letter := Key;
+  end;
+  if Letter = #0 then
+    Letter := '';
+  AText := UTF8Decode(Letter);
+end;
+
 procedure TLMXControl.MouseDown(AX, AY: Single; AExtend: Boolean);
 begin
 end;
@@ -1258,6 +1615,10 @@ begin
 end;
 
 procedure TLMXControl.MouseLeave;
+begin
+end;
+
+procedure TLMXControl.MouseCancel;
 begin
 end;
 
@@ -1288,6 +1649,13 @@ end;
 
 procedure TLMXControl.FocusLeft;
 begin
+end;
+
+{ TLMXFocusControl }
+
+function TLMXFocusControl.CanFocus: Boolean;
+begin
+  Result := True;
 end;
 
 function CursorToIdent(AValue: LongInt; var AIdent: String): Boolean;

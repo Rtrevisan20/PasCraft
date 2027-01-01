@@ -544,6 +544,88 @@ begin
   Drag(AX, AY, AX, AY);
 end;
 
+type
+  TCounter = class
+    Clicks, Doubles, Keys, Enters, Exits: Integer;
+    procedure Click(Sender: TObject);
+    procedure DblClick(Sender: TObject);
+    procedure KeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure Enter(Sender: TObject);
+    procedure Leave(Sender: TObject);
+  end;
+
+procedure TCounter.Click(Sender: TObject);
+begin
+  Inc(Clicks);
+end;
+
+procedure TCounter.DblClick(Sender: TObject);
+begin
+  Inc(Doubles);
+end;
+
+procedure TCounter.KeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  Inc(Keys);
+end;
+
+procedure TCounter.Enter(Sender: TObject);
+begin
+  Inc(Enters);
+end;
+
+procedure TCounter.Leave(Sender: TObject);
+begin
+  Inc(Exits);
+end;
+
+{ Os eventos da grade, que está na posição 10, 10 }
+procedure TestEvents(AEdit: TLMXEdit);
+var
+  Count: TCounter;
+
+  procedure DoubleClick(AX, AY: Integer);
+  begin
+    Click(AX, AY);
+    SendMessageW(Form.Handle, WM_LBUTTONDBLCLK, MK_LBUTTON,
+      MakeLParam(Round(AX * Form.Scale), Round(AY * Form.Scale)));
+    SendMessageW(Form.Handle, WM_LBUTTONUP, 0, MakeLParam(Round(AX * Form.Scale), Round(AY * Form.Scale)));
+  end;
+
+begin
+  Count := TCounter.Create;
+  Grid.OnClick := @Count.Click;
+  Grid.OnDblClick := @Count.DblClick;
+  Grid.OnKeyDown := @Count.KeyDown;
+  Grid.OnEnter := @Count.Enter;
+  Grid.OnExit := @Count.Leave;
+  DoubleClick(30, 100);
+  Check('dois cliques em uma linha', (Count.Clicks = 1) and (Count.Doubles = 1));
+  DoubleClick(30, 20);
+  Check('nos títulos não contam', (Count.Clicks = 1) and (Count.Doubles = 1));
+  DoubleClick(10 + Grid.Width - 6, 250);
+  Check('nem na barra', (Count.Clicks = 1) and (Count.Doubles = 1));
+  Grid.SelectedColumn := 1;
+  Count.Keys := 0;
+  Press(VK_F2);
+  Check('a célula abre', Grid.Editing);
+  Press(VK_RIGHT);
+  Check('as teclas da célula são da grade', Count.Keys = 2);
+  Press(VK_ESCAPE);
+  Check('abrir e fechar a célula não é sair da grade', not Grid.Editing and (Count.Enters = 0) and (Count.Exits = 0));
+  Press(VK_F2);
+  AEdit.SetFocus;
+  Check('sair dela com a célula aberta é', not Grid.Editing and (Count.Exits = 1));
+  Grid.SetFocus;
+  Check('e voltar', Count.Enters = 1);
+  Grid.OnClick := nil;
+  Grid.OnDblClick := nil;
+  Grid.OnKeyDown := nil;
+  Grid.OnEnter := nil;
+  Grid.OnExit := nil;
+  Count.Free;
+end;
+
 { Os mesmos passos em uma consulta e em uma tabela na memória }
 procedure TestEdit(AData: TDataSet; const AName: String);
 var
@@ -581,6 +663,7 @@ begin
   AData.Open;
   Grid.DataSource := Source;
   Form.FocusControl(Grid);
+  TestEvents(Edit);
 
   GoTo_(5, 'nome');
   Press(VK_F2);

@@ -93,7 +93,7 @@
 19. **LMX no padrão da LCL.** Units `LMX.Skia.Api` e tipos `TLMXColor` (feito). Depois: cada componente na
     página da paleta em que a LCL põe o equivalente, `TCDDataSource` no CraftDAC, e as propriedades da LCL em todos.
     Paleta nas páginas da LCL e `TCDDataSource`: prontos. `Align`, `Anchors`, margens e
-    aparência (cor, fonte, opacidade, cursor e dica): prontos. Faltam teclado e eventos, e as propriedades de cada um.
+    aparência (cor, fonte, opacidade, cursor e dica), teclado e eventos: prontos. Faltam as propriedades de cada um.
 20. **CraftArgon2. Feito.** A HD-Argon2Lib4D do dono, em `componentes/CraftArgon2`. Basta o `uses`.
 21. **CraftLog. Feito.** Log próprio, com o log4pascal (MIT) só de referência: níveis, várias threads, arquivo
     por dia ou tamanho, exceções com a pilha e outros destinos.

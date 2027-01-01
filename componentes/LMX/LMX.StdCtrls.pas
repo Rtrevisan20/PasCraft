@@ -19,6 +19,7 @@ type
     constructor Create(AOwner: TComponent); override;
   published
     property Caption;
+    property OnDblClick;
   end;
 
   { TLMXFocusLine }
@@ -49,7 +50,7 @@ type
 
   { TLMXButton }
 
-  TLMXButton = class(TLMXVisualControl)
+  TLMXButton = class(TLMXFocusControl)
   private
     FHover, FPressed: Boolean;
     FFocusLine: TLMXFocusLine;
@@ -61,23 +62,23 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    function CanFocus: Boolean; override;
     procedure MouseDown(AX, AY: Single; AExtend: Boolean); override;
     procedure MouseMove(AX, AY: Single); override;
     procedure MouseUp(AX, AY: Single); override;
     procedure MouseLeave; override;
+    function TakesDblClick: Boolean; override;
+    procedure MouseCancel; override;
     procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); override;
     procedure KeyText(const AText: UnicodeString); override;
   published
     property Caption;
     /// <summary>A linha por dentro do botão quando ele tem o foco.</summary>
     property FocusLine: TLMXFocusLine read FFocusLine write SetFocusLine;
-    property OnClick;
   end;
 
   { TLMXEdit }
 
-  TLMXEdit = class(TLMXVisualControl)
+  TLMXEdit = class(TLMXFocusControl)
   private
     FText: UnicodeString;
     FCaret, FAnchor: Integer; // letras antes do cursor e da outra ponta da seleção
@@ -99,10 +100,10 @@ type
     procedure Paint(const ACanvas: ILMXCanvas); override;
   public
     constructor Create(AOwner: TComponent); override;
-    function CanFocus: Boolean; override;
     procedure MouseDown(AX, AY: Single; AExtend: Boolean); override;
     procedure MouseMove(AX, AY: Single); override;
     procedure MouseUp(AX, AY: Single); override;
+    procedure MouseCancel; override;
     procedure KeyDown(AKey: TLMXKey; AExtend: Boolean); override;
     procedure KeyText(const AText: UnicodeString); override;
     function CursorAt(AX, AY: Single): TCursor; override;
@@ -113,6 +114,7 @@ type
   published
     property Text: String read GetText write SetText;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
+    property OnDblClick;
   end;
 
 implementation
@@ -218,9 +220,9 @@ begin
   SetBounds(0, 0, 96, 32);
 end;
 
-function TLMXButton.CanFocus: Boolean;
+function TLMXButton.TakesDblClick: Boolean;
 begin
-  Result := True;
+  Result := False;
 end;
 
 function TLMXButton.CoversParent: Boolean;
@@ -252,7 +254,7 @@ begin
   Style := TextFont;
   ACanvas.FillRound(Shape, ButtonRadius, Fill);
   // Com um espaço grande demais, a linha não cabe no botão
-  if (Host <> nil) and (Host.Focused = Self) and FocusLine.Visible and (FocusLine.Width > 0)
+  if Focused and FocusLine.Visible and (FocusLine.Width > 0)
     and (Min(Width, Height) > 2 * (FocusLine.Spacing + FocusLine.Width)) then
     ACanvas.StrokeRound(LMXInflate(Shape, -FocusLine.Spacing, -FocusLine.Spacing),
       Max(ButtonRadius - FocusLine.Spacing, FocusLine.Width / 2), FocusLine.Width,
@@ -279,15 +281,15 @@ begin
 end;
 
 procedure TLMXButton.MouseUp(AX, AY: Single);
-var
-  Click: Boolean;
 begin
   MouseMove(AX, AY);
-  Click := FPressed and FHover;
   FPressed := False;
   Invalidate;
-  if Click and Assigned(OnClick) then
-    OnClick(Self);
+end;
+
+procedure TLMXButton.MouseCancel;
+begin
+  MouseLeave;
 end;
 
 procedure TLMXButton.MouseLeave;
@@ -299,14 +301,14 @@ end;
 
 procedure TLMXButton.KeyDown(AKey: TLMXKey; AExtend: Boolean);
 begin
-  if (AKey = lkEnter) and Assigned(OnClick) then
-    OnClick(Self);
+  if AKey = lkEnter then
+    Click;
 end;
 
 procedure TLMXButton.KeyText(const AText: UnicodeString);
 begin
-  if (AText = ' ') and Assigned(OnClick) then
-    OnClick(Self);
+  if AText = ' ' then
+    Click;
 end;
 
 { TLMXEdit }
@@ -316,11 +318,6 @@ begin
   inherited Create(AOwner);
   FRadius := 6;
   SetBounds(0, 0, 200, 32);
-end;
-
-function TLMXEdit.CanFocus: Boolean;
-begin
-  Result := True;
 end;
 
 function TLMXEdit.GetText: String;
@@ -436,6 +433,11 @@ begin
   FSelecting := False;
 end;
 
+procedure TLMXEdit.MouseCancel;
+begin
+  FSelecting := False;
+end;
+
 procedure TLMXEdit.KeyDown(AKey: TLMXKey; AExtend: Boolean);
 var
   Pasted: UnicodeString;
@@ -502,12 +504,10 @@ end;
 procedure TLMXEdit.Paint(const ACanvas: ILMXCanvas);
 var
   Shape: TLMXRect;
-  Focused: Boolean;
   Position, Other, Swap, Room, Base, Ascent, Descent: Single;
   Style: TLMXFontData;
   Letters, Marked: TLMXColor;
 begin
-  Focused := (Host <> nil) and (Host.Focused = Self);
   Shape := LMXRect(0, 0, Width, Height);
   Style := TextFont;
   Letters := FontColor(LMXTextColor);

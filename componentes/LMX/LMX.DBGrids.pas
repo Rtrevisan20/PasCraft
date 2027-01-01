@@ -79,6 +79,7 @@ type
     procedure KeyText(const AText: UnicodeString); override;
     function KeyTab(ABack: Boolean): Boolean; override;
     procedure FocusLeft; override;
+    function KeyTarget: TLMXControl; override;
   end;
 
   TLMXGridDrag = (ldNone, ldColumn, ldVertical, ldHorizontal);
@@ -129,7 +130,7 @@ type
 
   { TLMXDBGrid }
 
-  TLMXDBGrid = class(TLMXVisualControl)
+  TLMXDBGrid = class(TLMXFocusControl)
   private
     FColumns: TLMXColumns;
     FLink: TLMXGridLink;
@@ -141,6 +142,7 @@ type
     FDragFrom: Single;      // onde o mouse pegou, a partir da borda da coluna ou da barra
     FRecNo, FCount: Integer; // zero: a tabela não sabe
     FReadOnly, FConfirmDelete: Boolean;
+    FOnRow: Boolean;         // o último clique foi em uma linha
     FAppearance: TLMXGridAppearance;
     FOldName: String;        // a propriedade solta que está sendo lida
     FEditor: TLMXCellEdit;
@@ -206,7 +208,9 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); override;
-    function CanFocus: Boolean; override;
+    // Só sobre uma linha: as barras e os títulos não contam
+    function Clickable: Boolean; override;
+    procedure MouseCancel; override;
     procedure MouseDown(AX, AY: Single; AExtend: Boolean); override;
     procedure MouseMove(AX, AY: Single); override;
     procedure MouseUp(AX, AY: Single); override;
@@ -233,6 +237,8 @@ type
     property ReadOnly: Boolean read FReadOnly write FReadOnly default False;
     /// <summary>Pergunta antes de excluir a linha com Ctrl+Delete.</summary>
     property ConfirmDelete: Boolean read FConfirmDelete write FConfirmDelete default True;
+    /// <summary>Dois cliques em uma linha. Os títulos e as barras não contam.</summary>
+    property OnDblClick;
     /// <summary>O zebrado, a cor da seleção e a dos títulos das colunas.</summary>
     property Appearance: TLMXGridAppearance read FAppearance write SetAppearance;
     /// <summary>A mesma de Appearance.TitleFont, com o nome da LCL. O inspetor mostra só aquela.</summary>
@@ -442,6 +448,12 @@ begin
     FGrid.SelectedColumn := Column + 1;
   if FGrid.SelectedColumn <> Column then
     FGrid.OpenEditor;
+end;
+
+{ As teclas da célula são da grade, como na LCL }
+function TLMXCellEdit.KeyTarget: TLMXControl;
+begin
+  Result := FGrid;
 end;
 
 procedure TLMXCellEdit.FocusLeft;
@@ -945,9 +957,14 @@ begin
   Result := Max(RowHeight, Round(TitleText.Size * 4 / 3) + 10) + 4;
 end;
 
-function TLMXDBGrid.CanFocus: Boolean;
+function TLMXDBGrid.Clickable: Boolean;
 begin
-  Result := True;
+  Result := FOnRow;
+end;
+
+procedure TLMXDBGrid.MouseCancel;
+begin
+  FDrag := ldNone;
 end;
 
 procedure TLMXDBGrid.MouseDown(AX, AY: Single; AExtend: Boolean);
@@ -963,6 +980,7 @@ var
   I, Row: Integer;
   Hit: Boolean;
 begin
+  FOnRow := False;
   FDragColumn := BorderAt(AX, AY);
   if FDragColumn >= 0 then
   begin
@@ -1009,6 +1027,7 @@ begin
   Row := Trunc(AY - Border - HeaderHeight) div RowHeight;
   if Row >= FLink.RecordCount then
     Exit;
+  FOnRow := True;
   Hit := False;
   for I := 0 to High(FShown) do
     if (AX - Border + FScrollX >= ColumnLeft(I))
@@ -1374,7 +1393,7 @@ end;
 procedure TLMXDBGrid.Paint(const ACanvas: ILMXCanvas);
 var
   Shape, Bar, Thumb: TLMXRect;
-  Focused: Boolean;
+  InUse: Boolean;
   I, Row, Rows, Active, ColumnX, RowY, First: Integer;
   X, Ascent, Descent: Single;
   Title: String;
@@ -1382,14 +1401,14 @@ var
   Letters: array[Boolean] of TLMXColor; // as da linha selecionada em True
 begin
   Shape := LMXRect(0, 0, Width, Height);
-  Focused := FEditing or (Host <> nil) and (Host.Focused = Self);
-  Selection := RowColors[Focused];
+  InUse := FEditing or Focused;
+  Selection := RowColors[InUse];
   Header := HeaderColor;
   Line := RowLineColor;
   Other := AlternateUsual;
   if Color <> clDefault then
   begin
-    Selection := RowOver[Focused];
+    Selection := RowOver[InUse];
     Header := LineOver;
     Line := LineOver;
     Other := AlternateOver;
@@ -1404,7 +1423,7 @@ begin
   begin
     Selection := LMXColor(FAppearance.SelectedColor, 0);
     Mark := LMXMix(Selection, $FF000000, 0.35);
-    if not Focused then
+    if not InUse then
       Selection := LMXMix(Selection, $FF000000 or Back, 0.5);
     if IsDark(Selection) then
       Letters[True] := $FFFFFFFF
@@ -1476,7 +1495,7 @@ begin
           if Rows > 0 then
             FLink.ActiveRecord := Active;
         end;
-      if Focused and (I = FColumn) and (Rows > 0) then
+      if InUse and (I = FColumn) and (Rows > 0) then
         ACanvas.StrokeRound(LMXRect(ColumnX, Border + HeaderHeight + Active * RowHeight,
           ColumnX + FShown[I].Width, Border + HeaderHeight + (Active + 1) * RowHeight - 1), 2, 1, Mark);
     end;
@@ -1498,7 +1517,7 @@ begin
     ACanvas.FillRound(Thumb, 3, ThumbColor);
   end;
   ACanvas.Restore;
-  if Focused then
+  if InUse then
     ACanvas.StrokeRound(Shape, 4, 1, Mark)
   else
     ACanvas.StrokeRound(Shape, 4, 1, LineColor);

@@ -48,7 +48,7 @@ fn draws_and_moves_lmx_controls() {
     assert_eq!(pages(&window), PAGES, "a paleta só tem o que o projeto pode usar");
     let has = |w: &Window, prop: &str| w.designer().design.props.iter().any(|p| p.name == prop);
     assert!(has(&window, "Caption") && has(&window, "OnCreate"));
-    assert!(!has(&window, "Align") && !has(&window, "OnActivate"), "só existem no TForm");
+    assert!(!has(&window, "Align") && !has(&window, "OnDropFiles"), "só existem no TForm");
 
     let pixel = |w: &Window, x: usize, y: usize| {
         let at = (y * w.designer().design.width + x) * 4;
@@ -665,6 +665,84 @@ fn changes_the_look_of_lmx_controls() {
     let _ = program.wait();
     let answer = std::fs::read_to_string(folder.join("resposta.txt")).expect("o programa não respondeu");
     assert_eq!(answer.trim(), "F0CAA6 True O nome FF000080 False -21 True True");
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn links_every_event_of_lmx_controls() {
+    use pascraft::controller::pascraft_designer::Action;
+    let dir = temp_dir("lmx eventos");
+    let mut window = window(&dir, ProjectKind::Lmx);
+    let events = |w: &Window| -> Vec<String> {
+        let props = w.designer().design.props.iter();
+        props.map(|p| p.name.clone()).filter(|name| name.starts_with("On")).collect()
+    };
+    let link = |w: &mut Window, name: &str, prop: &str| {
+        w.run(Command::Design(Action::LinkEvent { name: name.into(), prop: prop.into(), method: String::new() }));
+        w.settle();
+        assert_eq!(w.designer().message, "", "{name}.{prop}");
+    };
+    let order = |w: &Window| w.designer().design.props.iter().find(|p| p.name == "TabOrder").map(|p| p.value.clone());
+
+    let form = events(&window);
+    for name in ["OnClose", "OnCloseQuery", "OnActivate", "OnResize", "OnKeyDown", "OnMouseWheel"] {
+        assert!(form.iter().any(|e| e == name), "{name}: {form:?}");
+    }
+    let mut all = vec![("Form1".to_string(), form)];
+    let classes = ["TLMXLabel", "TLMXButton", "TLMXEdit", "TLMXPanel", "TLMXDBGrid"];
+    for (i, class) in classes.iter().enumerate() {
+        let (x, y) = [(16.0, 16.0), (16.0, 48.0), (16.0, 88.0), (240.0, 16.0), (16.0, 144.0)][i];
+        window.add(class, x, y);
+        window.settle();
+        let found = events(&window);
+        assert!(found.len() >= 9, "{class}: {found:?}");
+        assert_eq!(found.iter().any(|e| e == "OnDblClick"), *class != "TLMXButton", "{class}: {found:?}");
+        assert_eq!(found.iter().any(|e| e == "OnKeyPress"), !["TLMXLabel", "TLMXPanel"].contains(class), "{class}: {found:?}");
+        // O rótulo não entra na ordem do Tab
+        let expected = if i == 0 { None } else { Some((i - 1).to_string()) };
+        assert_eq!(order(&window), expected, "{class}");
+        all.push((format!("{}1", &class[1..]), found));
+    }
+
+    // A ordem do Tab não depende da ordem do desenho
+    window.run(Command::Design(Action::Select("LMXEdit1".into())));
+    window.settle();
+    window.set("TabOrder", "0");
+    window.settle();
+    assert_eq!(order(&window).as_deref(), Some("0"));
+    window.run(Command::Design(Action::Select("LMXButton1".into())));
+    window.settle();
+    assert_eq!(order(&window).as_deref(), Some("1"));
+
+    // Dois cliques em um campo de texto, no designer, continuam abrindo o OnChange
+    link(&mut window, "LMXEdit1", "");
+    assert!(window.code().contains("procedure TForm1.LMXEdit1Change"), "{}", window.code());
+    for (name, events) in all {
+        for event in events {
+            link(&mut window, &name, &event);
+        }
+    }
+    // Salvar apaga os métodos vazios
+    let body = "begin\n  if Sender = nil then Exit;\nend;";
+    let code = window.code().replace("begin\n\nend;", body).replace("begin\n  \nend;", body);
+    let index = window.view.workspace.active.unwrap();
+    let buffer = &mut window.view.workspace.documents[index].buffer;
+    buffer.select_all();
+    buffer.insert(&code);
+    window.run(Command::Save { overwrite: false });
+    let lfm = window.lfm();
+    assert!(lfm.contains("OnCloseQuery = FormCloseQuery"), "{lfm}");
+    assert!(lfm.contains("OnDblClick = LMXDBGrid1DblClick"), "{lfm}");
+
+    compile(&mut window);
+    let exe = window.view.workspace.project.as_ref().unwrap().executable.clone();
+    let mut program = Process::new(&exe).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let ended = program.try_wait().unwrap();
+    let _ = program.kill();
+    let _ = program.wait();
+    assert!(ended.is_none(), "o programa fechou sozinho: {ended:?}");
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

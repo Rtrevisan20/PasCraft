@@ -1269,6 +1269,9 @@ begin
     Exit('OnCreate');
   if (AComponent is TCustomEdit) or (AComponent is TCustomComboBox) then
     Exit('OnChange');
+  // Um campo de texto de outra biblioteca, como o do LMX
+  if IsPublishedProp(AComponent, 'OnChange') and IsPublishedProp(AComponent, 'Text') then
+    Exit('OnChange');
   for I := Low(Names) to High(Names) do
     if IsPublishedProp(AComponent, Names[I]) then
       Exit(Names[I]);

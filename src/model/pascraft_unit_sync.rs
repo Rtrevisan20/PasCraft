@@ -607,7 +607,9 @@ pub fn add_method(
     let line = code.matches('\n').count() - tail - 3;
     let mut units = Vec::new();
     if params.contains("TUTF8Char") {
-        units.push("LCLType");
+        // Um formulário do LMX não pode usar a LCL
+        let lmx = tokens.windows(3).any(|w| w[0].is("LMX") && w[1].text == "." && w[2].is("Forms"));
+        units.push(if lmx { "LMX.Controls" } else { "LCLType" });
     }
     let with_units = add_units(&code, &units);
     let line = line + with_units.matches('\n').count() - code.matches('\n').count();
@@ -924,6 +926,11 @@ mod tests {
         assert!(text.contains("Forms, LCLType;"));
         assert_eq!(text.split('\n').nth(line), Some("  "));
         assert!(add_method(&source, "TForm9", "F", "", "").is_none());
+        for uses in ["LMX.Forms", "LMX.Forms, LMX.Controls"] {
+            let lmx = source.replacen("Forms", uses, 1);
+            let (text, _) = add_method(&lmx, "TForm1", "F", "var K: TUTF8Char", "").unwrap();
+            assert!(text.contains("LMX.Forms, LMX.Controls;") && !text.contains("LCLType"), "{text}");
+        }
     }
 
     #[test]

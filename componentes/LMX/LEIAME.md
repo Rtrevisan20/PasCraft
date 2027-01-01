@@ -23,6 +23,21 @@ Como na LCL, no designer e no programa:
 - **`Cursor`**: com `crDefault`, é o do pai.
 - **`Hint`** aparece com `ShowHint` ligado no controle ou, pelo `ParentShowHint`, no formulário.
 
+## Teclado e eventos
+Os eventos têm os nomes e os parâmetros da LCL. Os tipos deles, como `TMouseButton`, estão em `LMX.Controls`.
+
+- **Em todos os controles:** `OnClick`, `OnResize`, `OnMouseDown`, `OnMouseMove`, `OnMouseUp`, `OnMouseEnter`, `OnMouseLeave` e `OnMouseWheel`. O `OnDblClick` está em todos menos no botão, em que dois cliques rápidos são dois `OnClick`.
+- **No botão, no campo de texto e na grade:** `TabOrder`, `TabStop`, `OnEnter`, `OnExit`, `OnKeyDown`, `OnKeyPress`, `OnUTF8KeyPress` e `OnKeyUp`.
+- **No painel:** `TabOrder`, que é a vez dos controles de dentro, `OnEnter` e `OnExit`, que avisam quando o teclado entra nele e sai.
+- **No formulário:** os do mouse e das teclas, `KeyPreview`, `OnActivate`, `OnDeactivate`, `OnHide`, `OnCloseQuery` e `OnClose`.
+
+O que convém saber:
+- **Segurar o foco:** no `OnExit`, chame o `SetFocus` do próprio controle ou gere uma exceção. O outro controle não recebe nenhum evento.
+- **Enter como Tab:** ligue o `KeyPreview` e, no `OnKeyDown` do formulário, troque `Key` de 13 para 9.
+- **Cancelar uma tecla:** `Key := 0` no `OnKeyDown` cancela também a letra. O Backspace, o Enter e os atalhos como o Ctrl+V só se cancelam ali, e não no `OnKeyPress`.
+- **Letras com acento** vêm só no `OnUTF8KeyPress`.
+- **Na grade,** `OnClick` e `OnDblClick` só valem sobre uma linha, e as teclas da célula aberta passam pelos eventos da grade.
+
 ## Botão e grade
 - **`FocusLine`**, no botão, é a linha por dentro de quem tem o foco: `Visible` liga e desliga, `Color` é a cor, `Width`, a espessura, e `Spacing`, o espaço até a borda.
 - **`Appearance`**, na grade, junta as cores dela:

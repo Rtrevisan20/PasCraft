@@ -25,6 +25,13 @@ type
   published
     /// <summary>O espaço entre a borda e os controles de dentro que usam o Align.</summary>
     property Padding;
+    /// <summary>A vez do painel com o Tab, que passa pelos controles de dentro.</summary>
+    property TabOrder;
+    property OnDblClick;
+    /// <summary>O teclado entrou em um controle de dentro.</summary>
+    property OnEnter;
+    /// <summary>O teclado saiu dos controles de dentro.</summary>
+    property OnExit;
     // 0: sem sombra. Ela sai para fora do painel
     property ShadowBlur: Integer read FShadowBlur write SetShadowBlur default 16;
   end;
