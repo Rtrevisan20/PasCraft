@@ -126,7 +126,7 @@ impl PasCraftShortcutsView {
                 || shortcuts.label(**s).to_lowercase().contains(&filter)
         };
         let list: Vec<Shortcut> = Shortcut::ALL.iter().filter(shown).copied().collect();
-        egui::ScrollArea::vertical().auto_shrink(false).max_height(330.0).show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let mut last = "";
             for shortcut in list {
                 if shortcut.group() != last {

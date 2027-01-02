@@ -23,6 +23,13 @@ fn free_name(own: &[Template]) -> String {
     names.into_iter().find(|name| !taken.iter().any(|t| t.name.eq_ignore_ascii_case(name))).unwrap_or_default()
 }
 
+/// O código no espaço que sobra, menos o que vem embaixo dele.
+fn code_field(ui: &mut Ui, code: TextEdit, below: f32) {
+    let height = (ui.available_height() - below).max(60.0);
+    let code = code.code_editor().desired_width(f32::INFINITY).min_size(vec2(0.0, height));
+    ScrollArea::vertical().id_salt("template-code").max_height(height).show(ui, |ui| ui.add(code));
+}
+
 impl PasCraftTemplatesView {
     pub fn show(&mut self, ui: &mut Ui, own: &mut Vec<Template>) {
         let help = "Escreva o nome no código e aperte Tab, ou use o atalho \"Inserir um template\" para ver a lista.";
@@ -58,8 +65,9 @@ impl PasCraftTemplatesView {
         if !list.iter().any(|t| t.name == self.chosen) {
             self.chosen = list.first().map(|t| t.name.clone()).unwrap_or_default();
         }
+        let height = ui.available_height();
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(150.0, 330.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.allocate_ui_with_layout(vec2(150.0, height), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ScrollArea::vertical().id_salt("templates").auto_shrink(false).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     for template in &list {
@@ -75,14 +83,15 @@ impl PasCraftTemplatesView {
                 });
             });
             ui.separator();
-            ui.vertical(|ui| {
+            let size = vec2(ui.available_width(), height);
+            ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
                 if let Some(index) = own.iter().position(|t| t.name == self.chosen) {
                     self.edit(ui, own, index);
                 } else if let Some(template) = list.iter().find(|t| t.name == self.chosen) {
                     let text = format!("Vem com a IDE: {}.", template.description);
                     ui.label(RichText::new(text).color(theme::weak_text()));
                     let mut code = template.code.as_str();
-                    ui.add(TextEdit::multiline(&mut code).code_editor().desired_width(f32::INFINITY).desired_rows(12));
+                    code_field(ui, TextEdit::multiline(&mut code), 34.0);
                     if ui.button("Personalizar").on_hover_text("Cria um seu, que vale no lugar deste").clicked() {
                         own.push(template.clone());
                     }
@@ -128,11 +137,8 @@ impl PasCraftTemplatesView {
         });
         let code = TextEdit::multiline(&mut template.code)
             .id(egui::Id::unique("template-code"))
-            .code_editor()
-            .hint_text("for |I| := 0 to |Fim| do\nbegin\n  |\nend;")
-            .desired_width(f32::INFINITY)
-            .desired_rows(12);
-        ScrollArea::vertical().id_salt("template-code").max_height(210.0).show(ui, |ui| ui.add(code));
+            .hint_text("for |I| := 0 to |Fim| do\nbegin\n  |\nend;");
+        code_field(ui, code, 44.0);
         let help = "|Nome| é um campo: Tab vai para o próximo, e os de mesmo nome recebem o mesmo texto. \
                     Um | sozinho é onde o cursor termina.";
         ui.add(egui::Label::new(RichText::new(help).small().color(theme::weak_text())).wrap());

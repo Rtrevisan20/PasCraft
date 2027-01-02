@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
-use eframe::egui::{self, RichText, Slider, Ui};
+use eframe::egui::{self, Rect, RichText, Sense, Slider, Ui, UiBuilder, Vec2, vec2};
 
 use super::pascraft_designer_view::ICON_NAMES;
 use super::pascraft_paths_view::path_list;
@@ -20,6 +20,22 @@ use crate::model::pascraft_options::{
     EditorOptions, FONT_SIZE, INDENT, LINE_HEIGHT, MARGIN, MINIMAP_WIDTH, Options, Rgb, THEMES, Theme,
     ZOOM,
 };
+
+/// O tamanho da janela enquanto a pessoa não o muda, e o menor possível.
+const SIZE: Vec2 = vec2(860.0, 560.0);
+const MIN_SIZE: Vec2 = vec2(640.0, 400.0);
+const LIST_WIDTH: f32 = 180.0;
+
+const PAGES: [(Page, &str); 8] = [
+    (Page::Appearance, "Aparência"),
+    (Page::Editor, "Editor"),
+    (Page::Format, "Formatação"),
+    (Page::Templates, "Templates"),
+    (Page::Shortcuts, "Atalhos"),
+    (Page::Uses, "Uses"),
+    (Page::Library, "Library Path"),
+    (Page::Linux, "Conexões Linux"),
+];
 
 const BUILT_IN_FONT: &str = "JetBrains Mono (padrão)";
 
@@ -39,6 +55,9 @@ pub enum Page {
 #[derive(Default)]
 pub struct PasCraftOptionsView {
     pub open: bool,
+    /// O tamanho no último quadro, e se ele mudou desde que foi guardado.
+    size: Option<Vec2>,
+    resized: bool,
     pub shortcuts: PasCraftShortcutsView,
     pub page: Page,
     pub templates: PasCraftTemplatesView,
@@ -107,7 +126,9 @@ fn library(ui: &mut Ui, options: &mut Options) {
     ui.add(egui::Label::new(RichText::new(text).color(theme::weak_text())).wrap());
     ui.add_space(6.0);
     let mut list: Vec<String> = options.library.iter().map(|p| p.display().to_string()).collect();
-    path_list(ui, &mut list, Path::new(""), 220.0, |folder| folder.display().to_string());
+    // Embaixo ficam os botões
+    let height = (ui.available_height() - 40.0).max(90.0);
+    path_list(ui, &mut list, Path::new(""), height, |folder| folder.display().to_string());
     options.library = list.into_iter().map(PathBuf::from).collect();
 }
 
@@ -117,54 +138,99 @@ impl PasCraftOptionsView {
             return;
         }
         let mut open = true;
+        let screen = ctx.content_rect();
+        let size = options.options_size.map_or(SIZE, |(x, y)| vec2(x, y));
+        let size = size.min(screen.size() - vec2(20.0, 20.0)).max(MIN_SIZE);
         // Sem bloquear a janela: dá para ver o código mudando
-        egui::Window::new("Opções da IDE")
+        let shown = egui::Window::new("Opções da IDE")
             .id(egui::Id::unique("options"))
             .open(&mut open)
             .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .resizable(true)
+            .default_size(size)
+            .min_size(MIN_SIZE)
+            .default_pos(screen.center() - size / 2.0)
             .show(ctx, |ui| {
-                ui.set_width(600.0);
-                ui.horizontal_wrapped(|ui| {
-                    for (page, text) in [
-                        (Page::Appearance, "Aparência"),
-                        (Page::Editor, "Editor"),
-                        (Page::Format, "Formatação"),
-                        (Page::Templates, "Templates"),
-                        (Page::Shortcuts, "Atalhos"),
-                        (Page::Uses, "Uses"),
-                        (Page::Library, "Library Path"),
-                        (Page::Linux, "Conexões Linux"),
-                    ] {
-                        let text = RichText::new(text).heading();
-                        if ui.selectable_value(&mut self.page, page, text).clicked() {
+                // O conteúdo ocupa o que a janela tem, e nunca pede mais: só a pessoa muda o tamanho
+                let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                let (left, right) = rect.split_left_right_at_x(rect.left() + LIST_WIDTH);
+                let line = ui.visuals().widgets.noninteractive.bg_stroke;
+                ui.painter().vline(left.right(), rect.y_range(), line);
+                let mut part = |rect: Rect, name: &str| {
+                    let mut part = ui.new_child(UiBuilder::new().id_salt(name).max_rect(rect));
+                    part.shrink_clip_rect(rect);
+                    part
+                };
+                self.list(&mut part(left.with_max_x(left.right() - 8.0), "list"));
+                self.content(&mut part(right.with_min_x(right.left() + 14.0), "page"), options);
+            });
+        if !open {
+            self.close();
+        } else if let Some(size) = shown.map(|s| s.response.rect.size()) {
+            self.resized |= self.size.replace(size).is_some_and(|old| old != size);
+            // No fim do arraste, e não a cada movimento
+            if self.resized && !ctx.input(|i| i.pointer.any_down()) {
+                self.resized = false;
+                options.options_size = Some((size.x, size.y));
+            }
+        }
+    }
+
+    /// As páginas, uma embaixo da outra.
+    fn list(&mut self, ui: &mut Ui) {
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            let weak = |text: &str| RichText::new(text).small().color(theme::weak_text());
+            ui.hyperlink_to(
+                RichText::new("Código e novas versões").small(),
+                "https://github.com/Rtrevisan20/PasCraft",
+            );
+            ui.label(weak("GPL-3.0 ou posterior"));
+            ui.label(weak(concat!("PasCraft ", env!("CARGO_PKG_VERSION"))));
+            ui.add_space(6.0);
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                egui::ScrollArea::vertical().id_salt("pages").auto_shrink(false).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (page, text) in PAGES {
+                        let row = egui::Button::selectable(self.page == page, (text, egui::Atom::grow()));
+                        if ui.add(row.min_size(vec2(ui.available_width(), 26.0))).clicked() {
+                            self.page = page;
                             self.shortcuts.cancel();
                         }
                     }
                 });
-                ui.separator();
-                match self.page {
+            });
+        });
+    }
+
+    fn content(&mut self, ui: &mut Ui, options: &mut Options) {
+        let title = PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| p.1);
+        ui.label(RichText::new(title).heading());
+        ui.add_space(6.0);
+        if !self.error.is_empty() {
+            ui.add(egui::Label::new(RichText::new(&self.error).color(theme::error())).wrap());
+        }
+        match self.page {
+            // Estas têm uma lista, que rola sozinha
+            Page::Shortcuts => self.shortcuts.show(ui, &mut options.shortcuts),
+            Page::Templates => self.templates.show(ui, &mut options.templates),
+            Page::Library => library(ui, options),
+            page => {
+                // Uma rolagem para cada página: trocar de página não herda a posição da outra
+                egui::ScrollArea::vertical().id_salt(title).auto_shrink(false).show(ui, |ui| match page {
                     Page::Appearance => self.appearance(ui, options),
                     Page::Editor => self.editor(ui, &mut options.editor),
-                    Page::Shortcuts => self.shortcuts.show(ui, &mut options.shortcuts),
                     Page::Format => format(ui, &mut options.format, options.editor.indent),
-                    Page::Templates => self.templates.show(ui, &mut options.templates),
                     Page::Uses => uses(ui, &mut options.uses),
-                    Page::Library => library(ui, options),
                     Page::Linux => self.linux.show(ui, &mut options.linux),
-                }
-                if !self.error.is_empty() {
-                    ui.colored_label(theme::error(), &self.error);
-                }
-            });
-        if !open {
-            self.close();
+                    Page::Shortcuts | Page::Templates | Page::Library => {}
+                });
+            }
         }
     }
 
     pub fn close(&mut self) {
         self.open = false;
+        self.size = None;
         self.shortcuts.cancel();
         self.name = None;
         self.error.clear();
@@ -214,12 +280,6 @@ impl PasCraftOptionsView {
         self.theme_buttons(ui, options);
         ui.separator();
         self.colors(ui, options);
-        ui.separator();
-        let version = concat!("PasCraft ", env!("CARGO_PKG_VERSION"), " - GPL-3.0 ou posterior");
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(version).color(theme::weak_text()));
-            ui.hyperlink_to("Código e novas versões", "https://github.com/Rtrevisan20/PasCraft");
-        });
     }
 
     fn theme_buttons(&mut self, ui: &mut Ui, options: &mut Options) {
@@ -283,31 +343,29 @@ impl PasCraftOptionsView {
             let help = "Para mudar as cores, copie o tema.";
             ui.label(RichText::new(help).color(theme::weak_text()));
         }
-        egui::ScrollArea::vertical().max_height(330.0).show(ui, |ui| {
-            let mut last = "";
-            for (group, label, color) in colors.entries() {
-                if group != last {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(group).color(theme::accent()));
-                    last = group;
-                }
-                ui.horizontal(|ui| {
-                    let mut channels = color.channels();
-                    if own {
-                        ui.color_edit_button_srgb(&mut channels);
-                    } else {
-                        // Um botão desativado sairia apagado, com outra cor
-                        let [r, g, b] = channels;
-                        let size = ui.spacing().interact_size;
-                        egui::color_picker::show_color(ui, egui::Color32::from_rgb(r, g, b), size);
-                    }
-                    *color = Rgb::from_channels(channels);
-                    ui.label(label);
-                    let text = RichText::new(String::from(*color)).monospace();
-                    ui.label(text.color(theme::weak_text()));
-                });
+        let mut last = "";
+        for (group, label, color) in colors.entries() {
+            if group != last {
+                ui.add_space(6.0);
+                ui.label(RichText::new(group).color(theme::accent()));
+                last = group;
             }
-        });
+            ui.horizontal(|ui| {
+                let mut channels = color.channels();
+                if own {
+                    ui.color_edit_button_srgb(&mut channels);
+                } else {
+                    // Um botão desativado sairia apagado, com outra cor
+                    let [r, g, b] = channels;
+                    let size = ui.spacing().interact_size;
+                    egui::color_picker::show_color(ui, egui::Color32::from_rgb(r, g, b), size);
+                }
+                *color = Rgb::from_channels(channels);
+                ui.label(label);
+                let text = RichText::new(String::from(*color)).monospace();
+                ui.label(text.color(theme::weak_text()));
+            });
+        }
         if let Some(theme) = options.own_theme() {
             theme.colors = colors;
         }

@@ -5,7 +5,7 @@ mod common;
 use std::path::Path;
 
 use common::{Window, temp_dir};
-use eframe::egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
+use eframe::egui::{Event, Id, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
 use pascraft::controller::pascraft_options_manager::{export_theme, import_theme};
 use pascraft::controller::pascraft_workspace::Command;
 use pascraft::model::pascraft_options::{Options, Palette, Rgb, Theme};
@@ -121,6 +121,52 @@ fn adjusts_the_editor() {
     assert!(window.code().contains("\n    begin\n"));
     window.key_with(Key::Tab, Modifiers::SHIFT);
     assert!(window.code().contains("\nbegin\n"));
+    drop(window);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Só quem muda o tamanho das opções é a pessoa, pela borda.
+#[test]
+fn the_window_keeps_its_size() {
+    let dir = temp_dir("tamanho");
+    let mut window = open(&dir);
+    window.view.options.open = true;
+    let area = |w: &mut Window| {
+        for _ in 0..8 {
+            w.frame(vec![]);
+        }
+        w.ctx.memory(|m| m.area_rect(Id::unique("options"))).unwrap()
+    };
+    let first = area(&mut window);
+    let pages = ["Editor", "Formatação", "Templates", "Atalhos", "Uses", "Library Path", "Conexões Linux", "Aparência"];
+    for page in pages {
+        let button = window.find_text(page).unwrap();
+        window.click(button);
+        assert_eq!(area(&mut window), first, "{page}");
+    }
+    assert!(!dir.join("config/options.json").exists(), "trocar de página não é mudar o tamanho");
+
+    let corner = first.right_bottom() - vec2(1.0, 1.0);
+    let drag = |w: &mut Window, by| {
+        w.frame(vec![Event::PointerMoved(corner)]);
+        w.button(corner, true);
+        w.frame(vec![Event::PointerMoved(corner + by / 2.0)]);
+        w.frame(vec![Event::PointerMoved(corner + by)]);
+        w.button(corner + by, false);
+    };
+    drag(&mut window, vec2(-90.0, -60.0));
+    let smaller = area(&mut window);
+    assert!((first.size() - smaller.size() - vec2(90.0, 60.0)).length() < 3.0, "{first:?} {smaller:?}");
+    for page in pages {
+        let button = window.find_text(page).unwrap();
+        window.click(button);
+        assert_eq!(area(&mut window), smaller, "{page}");
+    }
+    drop(window);
+
+    let mut window = open(&dir);
+    window.view.options.open = true;
+    assert!((area(&mut window).size() - smaller.size()).length() < 2.0, "vale também depois de reabrir a IDE");
     drop(window);
     let _ = std::fs::remove_dir_all(dir);
 }

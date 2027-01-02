@@ -283,6 +283,8 @@ pub struct Options {
     pub debug_layout: Option<Layout>,
     /// Troca para o de depuração ao depurar, e volta no fim.
     pub follow_debugger: bool,
+    /// O tamanho da janela de opções, se a pessoa o mudou.
+    pub options_size: Option<(f32, f32)>,
     /// Onde os programas de Linux são executados.
     pub linux: LinuxOptions,
 }
@@ -315,6 +317,7 @@ impl Default for Options {
             shortcuts: Shortcuts::default(),
             uses: UsesOptions::default(),
             format: FormatOptions::default(),
+            options_size: None,
             linux: LinuxOptions::default(),
             templates: Vec::new(),
             layout: Layout::default(),
